@@ -3,9 +3,9 @@ SORI documentation
 FILE: sori/README.md
 -->
 
-# [SORI](https://github.com/maravento)
+# [Sori ERP](https://github.com/sorierp)
 
-[![status-experimental](https://img.shields.io/badge/status-experimental-orange.svg)](https://github.com/maravento)
+[![status-experimental](https://img.shields.io/badge/status-experimental-orange.svg)](https://github.com/sorierp)
 
 <table width="100%">
   <tr>
@@ -18,7 +18,7 @@ FILE: sori/README.md
   </tr>
 </table>
 
-[<img src="img/sori.png" width="100%" alt="SORI sign-in page in Spanish and English">](https://www.maravento.com)
+[<img src="img/sori.png" width="100%" alt="SORI sign-in page in Spanish and English">](https://sorierp.com)
 
 <!-- markdownlint-disable MD033 -->
 
