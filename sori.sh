@@ -3,113 +3,116 @@
 #
 ################################################################################
 #
-# sori -- instalador de SORI
+# sori -- SORI installer
 # FILE: sori.sh
 #
-# USO:
-# COMANDO                                ACCION
-# sudo bash sori.sh               Mostrar el menú
-# sudo bash sori.sh --instalar    Instalar
-# sudo bash sori.sh --actualizar  Actualizar
-# sudo bash sori.sh --desinstalar Desinstalar
+# USAGE:
+# COMMAND                        ACTION
+# sudo bash sori.sh              Show the menu
+# sudo bash sori.sh --install    Install
+# sudo bash sori.sh --update     Update
+# sudo bash sori.sh --uninstall  Uninstall
+# sudo bash sori.sh --status     Show the status
+# sudo bash sori.sh --demo       Load the demo company (bd/demo.mdb)
 #
-# REGISTRO: sorinstalar.log (junto al script)
+# LOG: sori.log (next to the script)
 #
 ################################################################################
 
 set -uo pipefail
 
-# verificar root
+# root check
 if [ "$(id -u)" != "0" ]; then
-    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: Este script debe ejecutarse como root -abortar" >&2
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: This script must be run as root -abort" >&2
     exit 1
 fi
 
 # ------------------------------------------------------------------------------
-# REQUISITOS
+# REQUIREMENTS
 # ------------------------------------------------------------------------------
 
-# registro
-dir_script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-archivo_log="${dir_script}/sorinstalar.log"
-{ > "$archivo_log"; } 2>/dev/null || true
-registrar() {
+# logging
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+log_file="${script_dir}/sori.log"
+log() {
     local msg="$(date '+%Y-%m-%d %H:%M:%S') $1"
-    echo "$msg" >> "$archivo_log" 2>/dev/null || true
+    echo "$msg" >> "$log_file" 2>/dev/null || true
     if [[ "$1" == ERROR:* ]]; then echo "$msg" >&2; else echo "$msg"; fi
 }
-informar() { registrar "INFO: $*"; }
-advertir() { registrar "ADVERTENCIA: $*"; }
-fallar()  { registrar "ERROR: $*"; }
-abortar() { fallar "$*"; exit 1; }
+info() { log "INFO: $*"; }
+warn() { log "WARNING: $*"; }
+err()  { log "ERROR: $*"; }
+abort() { err "$*"; exit 1; }
 
-# evitar ejecuciones simultáneas
-bloqueo_script="/var/lock/$(basename "$0" .sh).lock"
-(umask 077; : >> "$bloqueo_script")
-exec 200>"$bloqueo_script"
+# prevent overlapping runs
+script_lock="/var/lock/$(basename "$0" .sh).lock"
+(umask 077; : >> "$script_lock")
+exec 200>"$script_lock"
 if ! flock -n 200; then
-    registrar "ERROR: el script $(basename "$0") ya se está ejecutando -abortar"
+    log "ERROR: script $(basename "$0") is already running -abort"
     exit 1
 fi
 
-# dependencias
-for cmd_dep in apt-get dpkg dpkg-query systemctl openssl ss; do
-    if ! command -v "$cmd_dep" >/dev/null 2>&1; then
-        registrar "ERROR: la dependencia '$cmd_dep' no está instalada -abortar"
+{ > "$log_file"; } 2>/dev/null || true
+
+# dependencies
+for dep_cmd in apt-get dpkg dpkg-query systemctl openssl ss; do
+    if ! command -v "$dep_cmd" >/dev/null 2>&1; then
+        log "ERROR: dependency '$dep_cmd' is not installed -abort"
         exit 1
     fi
 done
 
-# verificar interfaces con IPv4
-listar_interfaces() {
+# check ipv4 interfaces
+list_ifaces() {
     ip -br link show 2>/dev/null | awk '$1 != "lo" {sub(/@.*/, "", $1); printf "%s %s\n", $1, ($2 == "UP") ? "UP" : "DOWN"}'
 }
 
-listar_interfaces_ipv4() {
-    local interfaz estado
-    while read -r interfaz estado; do
-        [ "$estado" = UP ] || continue
-        if ip -4 -o addr show dev "$interfaz" scope global 2>/dev/null \
+list_ipv4_ifaces() {
+    local iface state
+    while read -r iface state; do
+        [ "$state" = UP ] || continue
+        if ip -4 -o addr show dev "$iface" scope global 2>/dev/null \
             | awk '$4 != "" {found=1} END {exit !found}'; then
-            printf '%s\n' "$interfaz"
+            printf '%s\n' "$iface"
         fi
-    done < <(listar_interfaces)
+    done < <(list_ifaces)
 }
 
-verificar_interfaces_ipv4() {
-    local max_intentos=24 intento=1
+check_ipv4_interfaces() {
+    local max_attempts=24 attempt=1
 
-    while (( intento <= max_intentos )); do
-        if [ -n "$(listar_interfaces_ipv4)" ]; then
+    while (( attempt <= max_attempts )); do
+        if [ -n "$(list_ipv4_ifaces)" ]; then
             return 0
         fi
-        if (( intento == 1 )); then
-            registrar "INFO: esperando una interfaz con IPv4..."
+        if (( attempt == 1 )); then
+            log "INFO: waiting for an interface with IPv4..."
         fi
-        intento=$((intento + 1))
+        attempt=$((attempt + 1))
         sleep 5
     done
 
-    registrar "ERROR: no hay interfaz con IPv4 -abortar"
+    log "ERROR: no interface with IPv4 -abort"
     exit 1
 }
 
-# verificar internet
-verificar_internet() {
-    local max_intentos=24 intento=1
+# check internet
+check_internet() {
+    local max_attempts=24 attempt=1
 
-    while (( intento <= max_intentos )); do
+    while (( attempt <= max_attempts )); do
         if getent hosts www.google.com >/dev/null 2>&1; then
             return 0
         fi
-        if (( intento == 1 )); then
-            registrar "INFO: esperando internet..."
+        if (( attempt == 1 )); then
+            log "INFO: waiting for internet..."
         fi
-        intento=$((intento + 1))
+        attempt=$((attempt + 1))
         sleep 5
     done
 
-    registrar "ERROR: sin conexión a internet -abortar"
+    log "ERROR: no internet connection -abort"
     exit 1
 }
 
@@ -117,175 +120,218 @@ verificar_internet() {
 # VARIABLES
 # ------------------------------------------------------------------------------
 
-origen_web="${dir_script}/web"
-origen_bd="${dir_script}/bd"
-origen_herramientas="${dir_script}/herramientas"
-dir_instalacion="/var/www/sori"
-dir_conf="/etc/sori"
-archivo_entorno="${dir_conf}/sori.env"
-archivo_vhost="/etc/apache2/sites-available/sori.conf"
-puerto_interfaz="10600"
-bd_nombre="sori"
-bd_usuario="sori"
-bd_socket="/run/mysqld/mysqld.sock"
-dir_respaldo="/etc/bak/sori"
-# Ajustes que se escriben en sori.env con estos valores por defecto
-ajustes_entorno=(SESION_TIEMPO_MAX=7200 INGRESO_INTENTOS_MAX=5 INGRESO_VENTANA_MINUTOS=10
-              INGRESO_INTENTOS_DIAS=1 DETALLE_FILAS_LIMITE=500)
-# Paquetes que necesita el proyecto: servidor web, PHP, base de datos, lector de Access, herramientas de respaldo
-paquetes_proyecto=(apache2 libapache2-mod-php php-cli php-mysql mariadb-server mariadb-client
+web_src="${script_dir}/web"
+db_src="${script_dir}/bd"
+tools_src="${script_dir}/tools"
+install_dir="/var/www/sori"
+conf_dir="/etc/sori"
+env_file="${conf_dir}/sori.env"
+vhost_file="/etc/apache2/sites-available/sori.conf"
+ui_port="10600"
+db_name="sori"
+db_user="sori"
+db_socket="/run/mysqld/mysqld.sock"
+backup_dir="/etc/bak/sori"
+# Settings written to sori.env with these default values
+env_settings=(EXTRAS=hotel,nomina,taller,registro SESSION_MAX=7200 LOGIN_ATTEMPTS=5 LOGIN_WINDOW=10
+              LOGIN_DAYS=1 DETAIL_ROWS=500)
+# Packages the project needs: web server, PHP, database, Access reader, backup tools
+project_pkgs=(apache2 libapache2-mod-php php-cli php-mysql mariadb-server mariadb-client
               mdbtools curl zip cron)
 
 # ------------------------------------------------------------------------------
-# FUNCIONES
+# FUNCTIONS
 # ------------------------------------------------------------------------------
 
-reintentar_cmd() {
+retry_cmd() {
     [ "$#" -ge 2 ] || return 2
-    local etiqueta_reintento="$1" intento_reintento estado_reintento
+    local retry_label="$1" retry_attempt retry_status
     shift
-    for intento_reintento in 1 2 3; do
+    for retry_attempt in 1 2 3; do
         if "$@"; then
             return 0
         else
-            estado_reintento=$?
+            retry_status=$?
         fi
-        [ "$intento_reintento" -lt 3 ] || return "$estado_reintento"
-        if declare -F registrar >/dev/null; then
-            registrar "INFO: $etiqueta_reintento: reintento $((intento_reintento + 1))/3" >&2
+        [ "$retry_attempt" -lt 3 ] || return "$retry_status"
+        if declare -F log >/dev/null; then
+            log "INFO: $retry_label: retry $((retry_attempt + 1))/3" >&2
         else
             printf '%s INFO: %s: retry %s/3\n' \
-                "$(date '+%Y-%m-%d %H:%M:%S')" "$etiqueta_reintento" \
-                "$((intento_reintento + 1))" >&2
+                "$(date '+%Y-%m-%d %H:%M:%S')" "$retry_label" \
+                "$((retry_attempt + 1))" >&2
         fi
         sleep 5
     done
 }
 
-# Hace una pregunta donde Enter significa no
-preguntar_no() {
-    local respuesta_no
-    read -r -p "$1 [s/N]: " respuesta_no
-    case "${respuesta_no:-n}" in
-        s|S|y|Y) return 0 ;;
+# Ask a question where Enter means no
+ask_no() {
+    local answer_no
+    read -r -p "$1 [y/N]: " answer_no
+    case "${answer_no:-n}" in
+        y|Y) return 0 ;;
         *) return 1 ;;
     esac
 }
 
-# El proyecto está instalado cuando existe cualquiera de sus rutas
-esta_instalado() {
-    [ -d "$dir_instalacion" ] || [ -f "$archivo_entorno" ] || [ -f "$archivo_vhost" ]
+# The project is installed when any of its paths exists
+is_installed() {
+    [ -d "$install_dir" ] || [ -f "$env_file" ] || [ -f "$vhost_file" ]
 }
 
-# Verifica que existan en el repositorio todos los archivos que necesita la copia del código
-verificar_origenes() {
-    local item_origen
-    for item_origen in "${origen_web}/aplicacion/abono.php" \
-                       "${origen_web}/aplicacion/biblioteca.php" \
-                       "${origen_web}/aplicacion/compra.php" \
-                       "${origen_web}/aplicacion/consultas_modulos.php" \
-                       "${origen_web}/aplicacion/contabilidad.php" \
-                       "${origen_web}/aplicacion/devolucion_compra.php" \
-                       "${origen_web}/aplicacion/devolucion_venta.php" \
-                       "${origen_web}/aplicacion/escritura.php" \
-                       "${origen_web}/aplicacion/factura.php" \
-                       "${origen_web}/aplicacion/informe_exportar.php" \
-                       "${origen_web}/aplicacion/informes.php" \
-                       "${origen_web}/aplicacion/modulos.php" \
-                       "${origen_web}/aplicacion/pago_proveedor.php" \
-                       "${origen_web}/aplicacion/pantallas.php" \
-                       "${origen_web}/aplicacion/pedido.php" \
-                       "${origen_web}/aplicacion/producto.php" \
-                       "${origen_web}/aplicacion/tercero.php" \
-                       "${origen_web}/aplicacion/vistas/abono_nuevo.php" \
-                       "${origen_web}/aplicacion/vistas/admin.php" \
-                       "${origen_web}/aplicacion/vistas/compra_nueva.php" \
-                       "${origen_web}/aplicacion/vistas/contabilidad_formulario.php" \
-                       "${origen_web}/aplicacion/vistas/detalle.php" \
-                       "${origen_web}/aplicacion/vistas/devolucion_compra_nueva.php" \
-                       "${origen_web}/aplicacion/vistas/devolucion_venta_nueva.php" \
-                       "${origen_web}/aplicacion/vistas/diseno.php" \
-                       "${origen_web}/aplicacion/vistas/documento_nuevo.php" \
-                       "${origen_web}/aplicacion/vistas/informes.php" \
-                       "${origen_web}/aplicacion/vistas/ingreso.php" \
-                       "${origen_web}/aplicacion/vistas/inicio.php" \
-                       "${origen_web}/aplicacion/vistas/lista.php" \
-                       "${origen_web}/aplicacion/vistas/pago_proveedor_nuevo.php" \
-                       "${origen_web}/aplicacion/vistas/pendiente.php" \
-                       "${origen_web}/aplicacion/vistas/producto_formulario.php" \
-                       "${origen_web}/aplicacion/vistas/tercero_formulario.php" \
-                       "${origen_web}/publico/index.php" \
-                       "${origen_web}/publico/recursos/contabilidad.js" \
-                       "${origen_web}/publico/recursos/documento.js" \
-                       "${origen_web}/publico/recursos/sori.css" \
-                       "${origen_web}/publico/recursos/sori.js" \
-                       "${origen_web}/publico/recursos/tercero.js" \
-                       "${origen_bd}/esquema.sql" \
-                       "${origen_bd}/control.sql" \
-                       "${origen_herramientas}/sorientorno.sh" \
-                       "${origen_herramientas}/sorimigrar.php" \
-                       "${origen_herramientas}/sorirespaldo.sh"; do
-        [ -f "$item_origen" ] || abortar "el origen no es un archivo: $(basename "$item_origen") -abortar"
+# Check that the repository has every file the code copy needs
+check_sources() {
+    local source_item
+    for source_item in "${web_src}/app/accounting/accounting.php" \
+                       "${web_src}/app/accounting/form_close.php" \
+                       "${web_src}/app/accounting/form_transfer.php" \
+                       "${web_src}/app/accounting/form_reconcile.php" \
+                       "${web_src}/app/accounting/form_accounting.php" \
+                       "${web_src}/app/accounting/report_export.php" \
+                       "${web_src}/app/accounting/reports.php" \
+                       "${web_src}/app/accounting/reports_page.php" \
+                       "${web_src}/app/contacts/contact.php" \
+                       "${web_src}/app/contacts/form_contact.php" \
+                       "${web_src}/app/core/admin.php" \
+                       "${web_src}/app/core/design.php" \
+                       "${web_src}/app/core/detail.php" \
+                       "${web_src}/app/core/home.php" \
+                       "${web_src}/app/core/library.php" \
+                       "${web_src}/app/core/list.php" \
+                       "${web_src}/app/core/login.php" \
+                       "${web_src}/app/core/module_queries.php" \
+                       "${web_src}/app/core/modules.php" \
+                       "${web_src}/app/core/pending.php" \
+                       "${web_src}/app/core/print.php" \
+                       "${web_src}/app/core/query.php" \
+                       "${web_src}/app/core/query_page.php" \
+                       "${web_src}/app/core/screens.php" \
+                       "${web_src}/app/core/security.php" \
+                       "${web_src}/app/core/security_page.php" \
+                       "${web_src}/app/core/write.php" \
+                       "${web_src}/app/expenses/expense.php" \
+                       "${web_src}/app/expenses/page.php" \
+                       "${web_src}/app/expenses/routes.php" \
+                       "${web_src}/app/extras/hotel/logic.php" \
+                       "${web_src}/app/extras/hotel/page.php" \
+                       "${web_src}/app/extras/hotel/routes.php" \
+                       "${web_src}/app/extras/payroll/logic.php" \
+                       "${web_src}/app/extras/payroll/page.php" \
+                       "${web_src}/app/extras/payroll/receipt.php" \
+                       "${web_src}/app/extras/payroll/routes.php" \
+                       "${web_src}/app/inventory/form_count.php" \
+                       "${web_src}/app/inventory/form_movement.php" \
+                       "${web_src}/app/inventory/movement.php" \
+                       "${web_src}/app/invoices/credit_note.php" \
+                       "${web_src}/app/invoices/form_creditnote.php" \
+                       "${web_src}/app/invoices/form_document.php" \
+                       "${web_src}/app/invoices/invoice.php" \
+                       "${web_src}/app/invoices/invoice_cashier.php" \
+                       "${web_src}/app/invoices/invoice_print.php" \
+                       "${web_src}/app/orders/order.php" \
+                       "${web_src}/app/payments/form_payment.php" \
+                       "${web_src}/app/payments/payment.php" \
+                       "${web_src}/app/products/form_product.php" \
+                       "${web_src}/app/products/form_prices.php" \
+                       "${web_src}/app/products/form_recipe.php" \
+                       "${web_src}/app/products/recipe.php" \
+                       "${web_src}/app/products/product.php" \
+                       "${web_src}/app/purchases/debit_note.php" \
+                       "${web_src}/app/purchases/form_debitnote.php" \
+                       "${web_src}/app/purchases/form_provpay.php" \
+                       "${web_src}/app/purchases/form_purchase.php" \
+                       "${web_src}/app/purchases/provider_payment.php" \
+                       "${web_src}/app/purchases/purchase.php" \
+                       "${web_src}/app/remission/form_return.php" \
+                       "${web_src}/app/remission/remission.php" \
+                       "${web_src}/app/extras/registry/form_registry.php" \
+                       "${web_src}/app/extras/registry/registry.php" \
+                       "${web_src}/app/extras/service/form_svcorder.php" \
+                       "${web_src}/app/extras/service/service_order.php" \
+                       "${web_src}/public/index.php" \
+                       "${web_src}/public/img/icons/LICENSE.txt" \
+                       "${web_src}/public/resources/cashier.js" \
+                       "${web_src}/public/resources/accounting.js" \
+                       "${web_src}/public/resources/document.js" \
+                       "${web_src}/public/resources/print.css" \
+                       "${web_src}/public/resources/print.js" \
+                       "${web_src}/public/resources/order.js" \
+                       "${web_src}/public/resources/sori.css" \
+                       "${web_src}/public/resources/sori.js" \
+                       "${web_src}/public/resources/contact.js" \
+                       "${web_src}/app/accounting/budget.php" \
+                       "${web_src}/app/accounting/form_budget.php" \
+                       "${web_src}/app/bonos/bono.php" \
+                       "${web_src}/app/bonos/form_issue.php" \
+                       "${web_src}/app/core/search.php" \
+                       "${web_src}/app/core/search_page.php" \
+                       "${web_src}/app/purchases/price_request.php" \
+                       "${web_src}/app/purchases/form_price_request.php" \
+                       "${web_src}/app/recaudos/recaudo.php" \
+                       "${web_src}/app/recaudos/form_direct.php" \
+                       "${db_src}/schema.sql" \
+                       "${db_src}/tables.sql" \
+                       "${db_src}/control.sql" \
+                       "${tools_src}/sori_env.sh" \
+                       "${tools_src}/sori_imp.php" \
+                       "${tools_src}/soribk.sh"; do
+        [ -f "$source_item" ] || abort "source is not a file: $(basename "$source_item") -abort"
     done
 }
 
-# Copia el código. Aquí nunca se tocan el .env ni las bases de datos.
-copiar_codigo() {
-    install -d -m 755 "$dir_instalacion" || abortar "no se puede crear $dir_instalacion -abortar"
-    rm -rf "${dir_instalacion}/publicoo" "${dir_instalacion}/aplicacion" "${dir_instalacion}/bd" "${dir_instalacion}/herramientas"
-    cp -a "${origen_web}/publico" "${origen_web}/aplicacion" "$origen_bd" "$origen_herramientas" "${dir_instalacion}/" \
-        || abortar "no se puede copiar el código a $dir_instalacion -abortar"
-    chown -R root:root "$dir_instalacion"
-    chmod -R go-w "$dir_instalacion"
-    chmod 750 "${dir_instalacion}/herramientas/sorirespaldo.sh" || abortar "no se pueden fijar los permisos del script de respaldo -abortar"
-    informar "actualizado ${dir_instalacion}"
+# Copy the code. The .env and the databases are never touched here.
+copy_code() {
+    install -d -m 755 "$install_dir" || abort "cannot create $install_dir -abort"
+    rm -rf "${install_dir}/public" "${install_dir}/app" "${install_dir}/bd" "${install_dir}/tools"
+    cp -a "${web_src}/public" "${web_src}/app" "$db_src" "$tools_src" "${install_dir}/" \
+        || abort "cannot copy the code to $install_dir -abort"
+    chown -R root:root "$install_dir"
+    chmod -R go-w "$install_dir"
+    chmod 750 "${install_dir}/tools/soribk.sh" || abort "cannot set permissions on the backup script -abort"
+    info "updated ${install_dir}"
 }
 
-# Ejecuta SQL como administrador de la base de datos por el socket local
-sql_admin() {
-    mariadb "$@"
+# Server time zone: dates follow the place where the company works
+detect_timezone() {
+    local zone
+    zone=$(timedatectl show -p Timezone --value 2>/dev/null) || zone=""
+    [[ "$zone" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || abort "cannot detect the server time zone -abort"
+    echo "$zone"
 }
 
-# Zona horaria del servidor: las fechas siguen el lugar donde trabaja la empresa
-detectar_zona_horaria() {
-    local zona
-    zona=$(timedatectl show -p Timezone --value 2>/dev/null) || zona=""
-    [[ "$zona" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || abortar "no se puede detectar la zona horaria del servidor -abortar"
-    echo "$zona"
-}
-
-escribir_entorno() {
-    local bd_clave="$1" zona_servidor
-    zona_servidor=$(detectar_zona_horaria) || exit 1
-    install -d -m 750 -o root -g www-data "$dir_conf" || abortar "no se puede crear $dir_conf -abortar"
-    cat > "$archivo_entorno" <<EOF
+write_env() {
+    local db_pass="$1" server_zone
+    server_zone=$(detect_timezone) || exit 1
+    install -d -m 750 -o root -g www-data "$conf_dir" || abort "cannot create $conf_dir -abort"
+    cat > "$env_file" <<EOF
 # =============================================================================
-# Base de datos
-BD_SOCKET=${bd_socket}
-BD_NOMBRE=${bd_nombre}
-BD_USUARIO=${bd_usuario}
-BD_CLAVE=${bd_clave}
+# Database
+DB_SOCKET=${db_socket}
+DB_NAME=${db_name}
+DB_USER=${db_user}
+DB_PASS=${db_pass}
 # =============================================================================
-# Ajustes
-ZONA_HORARIA=${zona_servidor}
-$(printf '%s\n' "${ajustes_entorno[@]}")
-# Respaldo
-RESPALDO_DIR=${dir_respaldo}
+# Settings
+TIMEZONE=${server_zone}
+$(printf '%s\n' "${env_settings[@]}")
+# Backup
+BACKUP_DIR=${backup_dir}
 # =============================================================================
 EOF
-    chown root:www-data "$archivo_entorno"
-    chmod 640 "$archivo_entorno"
-    informar "sori.env escrito"
+    chown root:www-data "$env_file"
+    chmod 640 "$env_file"
+    info "sori.env written"
 }
 
-escribir_vhost() {
-    cat > "$archivo_vhost" <<EOF
-# Interfaz de SORI. Escucha solo en la máquina local; se publica con un túnel.
-Listen 127.0.0.1:${puerto_interfaz}
-<VirtualHost 127.0.0.1:${puerto_interfaz}>
+write_vhost() {
+    cat > "$vhost_file" <<EOF
+# SORI interface. It listens only on the local machine; publish it with a tunnel.
+Listen 127.0.0.1:${ui_port}
+<VirtualHost 127.0.0.1:${ui_port}>
     ServerName localhost
-    DocumentRoot ${dir_instalacion}/publico
-    <Directory ${dir_instalacion}/publico>
+    DocumentRoot ${install_dir}/public
+    <Directory ${install_dir}/public>
         Options -Indexes -MultiViews
         AllowOverride None
         Require all granted
@@ -299,191 +345,244 @@ Listen 127.0.0.1:${puerto_interfaz}
     CustomLog \${APACHE_LOG_DIR}/sori-access.log combined
 </VirtualHost>
 EOF
-    informar "sori.conf escrito"
+    info "sori.conf written"
 }
 
-recargar_apache() {
-    apache2ctl configtest >/dev/null 2>&1 || abortar "falló la prueba de configuración de apache2 -abortar"
-    systemctl reload apache2 || abortar "no se puede recargar apache2 -abortar"
+reload_apache() {
+    apache2ctl configtest >/dev/null 2>&1 || abort "apache2 configuration test failed -abort"
+    systemctl reload apache2 || abort "cannot reload apache2 -abort"
 }
 
-# Instala los paquetes que necesita el proyecto y aún faltan
-instalar_paquetes() {
-    local paquetes_faltantes=() nombre_paquete comando_red
-    for nombre_paquete in "${paquetes_proyecto[@]}"; do
-        [ "$(dpkg-query -W -f='${db:Status-Status}' "$nombre_paquete" 2>/dev/null)" = "installed" ] || paquetes_faltantes+=("$nombre_paquete")
+# Install the packages the project needs that are still missing
+install_packages() {
+    local missing_pkgs=() pkg_name net_cmd
+    for pkg_name in "${project_pkgs[@]}"; do
+        [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg_name" 2>/dev/null)" = "installed" ] || missing_pkgs+=("$pkg_name")
     done
-    if [ "${#paquetes_faltantes[@]}" -gt 0 ]; then
-        for comando_red in ip awk getent; do
-            if ! command -v "$comando_red" >/dev/null 2>&1; then
-                abortar "falta el comando de red '$comando_red' -abortar"
+    if [ "${#missing_pkgs[@]}" -gt 0 ]; then
+        for net_cmd in ip awk getent; do
+            if ! command -v "$net_cmd" >/dev/null 2>&1; then
+                abort "network command '$net_cmd' is missing -abort"
             fi
         done
-        verificar_interfaces_ipv4
-        verificar_internet
-        reintentar_cmd "actualizar índice de paquetes" apt-get update -qq \
-            || abortar "no se puede actualizar el índice de paquetes -abortar"
-        reintentar_cmd "instalar paquetes" env DEBIAN_FRONTEND=noninteractive \
-            apt-get install -y -qq "${paquetes_faltantes[@]}" \
-            || abortar "falló la instalación de paquetes -abortar"
-        informar "paquetes instalados: ${paquetes_faltantes[*]}"
+        check_ipv4_interfaces
+        check_internet
+        retry_cmd "update package index" apt-get update -qq \
+            || abort "cannot update the package index -abort"
+        retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive \
+            apt-get install -y -qq "${missing_pkgs[@]}" \
+            || abort "package installation failed -abort"
+        info "packages installed: ${missing_pkgs[*]}"
     fi
 }
 
-hacer_instalar() {
-    # ¿Ya está instalado? Se verifica antes que cualquier otra cosa
-    if esta_instalado; then
-        abortar "SORI ya está instalado; use --actualizar o --desinstalar -abortar"
+do_install() {
+    # Already installed? Checked before anything else
+    if is_installed; then
+        abort "SORI is already installed; use --update or --uninstall -abort"
     fi
-    verificar_origenes
-    if ss -ltnH "sport = :${puerto_interfaz}" | grep -q .; then
-        abortar "el puerto ${puerto_interfaz} ya está en uso -abortar"
+    check_sources
+    if ss -ltnH "sport = :${ui_port}" | grep -q .; then
+        abort "port ${ui_port} is already in use -abort"
     fi
 
-    # Paquetes
-    instalar_paquetes
+    # Packages
+    install_packages
 
-    # Base de datos
+    # Database
     systemctl is-active --quiet mariadb || systemctl enable --now mariadb \
-        || abortar "no se puede iniciar mariadb -abortar"
-    local bd_clave clave_admin hash_admin
-    bd_clave="$(openssl rand -hex 16)"
-    clave_admin="$(openssl rand -hex 8)"
-    sql_admin <<EOF || abortar "no se puede crear el usuario de la base de datos -abortar"
-CREATE DATABASE IF NOT EXISTS \`${bd_nombre}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE OR REPLACE USER '${bd_usuario}'@'localhost' IDENTIFIED BY '${bd_clave}';
-GRANT SELECT, INSERT, UPDATE, DELETE ON \`${bd_nombre}\`.* TO '${bd_usuario}'@'localhost';
-GRANT SELECT, INSERT, UPDATE, DELETE ON \`${bd_nombre}\\_%\`.* TO '${bd_usuario}'@'localhost';
+        || abort "cannot start mariadb -abort"
+    local db_pass admin_pass admin_hash
+    db_pass="$(openssl rand -hex 16)"
+    admin_pass="$(openssl rand -hex 8)"
+    mariadb <<EOF || abort "cannot create the database user -abort"
+CREATE DATABASE IF NOT EXISTS \`${db_name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE OR REPLACE USER '${db_user}'@'localhost' IDENTIFIED BY '${db_pass}';
+GRANT SELECT, INSERT, UPDATE, DELETE ON \`${db_name}\`.* TO '${db_user}'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON \`${db_name}\\_%\`.* TO '${db_user}'@'localhost';
 FLUSH PRIVILEGES;
 EOF
-    sql_admin "$bd_nombre" < "${origen_bd}/control.sql" \
-        || abortar "no se pueden crear las tablas de control -abortar"
-    hash_admin="$(php -r 'echo password_hash(trim(fgets(STDIN)), PASSWORD_DEFAULT);' <<< "$clave_admin")"
-    [ -n "$hash_admin" ] || abortar "no se puede cifrar la clave del administrador -abortar"
-    sql_admin "$bd_nombre" <<EOF || abortar "no se puede crear el administrador -abortar"
+    mariadb "$db_name" < "${db_src}/control.sql" \
+        || abort "cannot create the control tables -abort"
+    admin_hash="$(php -r 'echo password_hash(trim(fgets(STDIN)), PASSWORD_DEFAULT);' <<< "$admin_pass")"
+    [ -n "$admin_hash" ] || abort "cannot hash the admin password -abort"
+    mariadb "$db_name" <<EOF || abort "cannot create the admin user -abort"
 INSERT INTO sori_usuarios (cliente_id, usuario, nombre, clave_hash, rol)
-VALUES (NULL, 'admin', 'Administrador', '${hash_admin}', 'admin');
+VALUES (NULL, 'admin', 'Administrador', '${admin_hash}', 'admin');
 EOF
-    informar "base de datos ${bd_nombre} creada"
+    info "database ${db_name} created"
 
-    # Archivos y configuración
-    copiar_codigo
-    escribir_entorno "$bd_clave"
-    bash "${dir_instalacion}/herramientas/sorirespaldo.sh" --instalar \
-        || abortar "no se puede registrar el cron de respaldo -abortar"
+    # Files and configuration
+    copy_code
+    write_env "$db_pass"
+    bash "${install_dir}/tools/soribk.sh" --install \
+        || abort "cannot register the backup cron -abort"
 
     # Apache
-    escribir_vhost
-    a2ensite sori >/dev/null || abortar "no se puede habilitar el sitio -abortar"
-    recargar_apache
+    write_vhost
+    a2ensite sori >/dev/null || abort "cannot enable the site -abort"
+    reload_apache
     if ! curl -fsS -o /dev/null --retry 5 --retry-connrefused --retry-delay 1 \
-            "http://127.0.0.1:${puerto_interfaz}/ingresar"; then
-        abortar "la interfaz no responde en el puerto ${puerto_interfaz} -abortar"
+            "http://127.0.0.1:${ui_port}/ingresar"; then
+        abort "the interface does not answer on port ${ui_port} -abort"
     fi
-    informar "sori instalado"
-    echo "clave de admin: ${clave_admin}"
+    info "sori installed"
+    echo "admin password: ${admin_pass}"
 }
 
-hacer_actualizar() {
-    esta_instalado || abortar "SORI no está instalado; use --instalar -abortar"
-    verificar_origenes
-    [ -w "$dir_instalacion" ] || abortar "destino sin permiso de escritura: $dir_instalacion -abortar"
-    [ -f "$archivo_entorno" ] || abortar "el destino no es un archivo: $(basename "$archivo_entorno") -abortar"
+do_update() {
+    is_installed || abort "SORI is not installed; use --install -abort"
+    check_sources
+    [ -w "$install_dir" ] || abort "destination is not writable: $install_dir -abort"
+    [ -f "$env_file" ] || abort "destination is not a file: $(basename "$env_file") -abort"
 
-    instalar_paquetes
-    bash "${origen_herramientas}/sorirespaldo.sh" || abortar "falló el respaldo -abortar"
-    copiar_codigo
-    bash "${dir_instalacion}/herramientas/sorirespaldo.sh" --instalar \
-        || abortar "no se puede registrar el cron de respaldo -abortar"
-    sql_admin "$bd_nombre" < "${origen_bd}/control.sql" \
-        || abortar "no se pueden actualizar las tablas de control -abortar"
-    recargar_apache
-    informar "sori actualizado"
+    local client_dbs
+    client_dbs="$(mariadb -N -e "SHOW DATABASES LIKE '${db_name}\\_%'")" \
+        || abort "cannot list client databases -abort"
+
+    install_packages
+    bash "${tools_src}/soribk.sh" || abort "backup failed -abort"
+    copy_code
+    bash "${install_dir}/tools/soribk.sh" --install \
+        || abort "cannot register the backup cron -abort"
+    mariadb "$db_name" < "${db_src}/control.sql" \
+        || abort "cannot update the control tables -abort"
+    # Tables that only SORI has go into every client database
+    local client_db
+    while read -r client_db; do
+        [ -n "$client_db" ] || continue
+        mariadb "$client_db" < "${db_src}/tables.sql" \
+            || abort "cannot update the tables of $client_db -abort"
+    done <<< "$client_dbs"
+    reload_apache
+    info "sori updated"
 }
 
-hacer_desinstalar() {
-    esta_instalado || abortar "SORI no está instalado -abortar"
+do_uninstall() {
+    is_installed || abort "SORI is not installed -abort"
 
-    if ! preguntar_no "¿Eliminar SORI?"; then
-        informar "desinstalación cancelada"
+    if ! ask_no "Remove SORI?"; then
+        info "uninstall cancelled"
         return 0
     fi
 
-    bash "${dir_instalacion}/herramientas/sorirespaldo.sh" --desinstalar || advertir "no se puede quitar el cron de respaldo -alerta"
+    bash "${install_dir}/tools/soribk.sh" --uninstall || warn "cannot remove the backup cron -alert"
     a2dissite sori >/dev/null 2>&1 || true
-    rm -f "$archivo_vhost"
+    rm -f "$vhost_file"
     if apache2ctl configtest >/dev/null 2>&1; then
-        systemctl reload apache2 || advertir "no se puede recargar apache2 -alerta"
+        systemctl reload apache2 || warn "cannot reload apache2 -alert"
     fi
-    rm -rf "$dir_instalacion" "$dir_conf"
+    rm -rf "$install_dir" "$conf_dir"
 
-    # Los datos del cliente se eliminan solo con una confirmación aparte y explícita
-    local lista_bd_cliente
-    lista_bd_cliente="$(sql_admin -N -e "SHOW DATABASES LIKE '${bd_nombre}\\_%'" 2>/dev/null; \
-                     sql_admin -N -e "SHOW DATABASES LIKE '${bd_nombre}'" 2>/dev/null)"
-    if [ -n "$lista_bd_cliente" ]; then
-        if preguntar_no "Eliminar las bases de datos ($(echo "$lista_bd_cliente" | paste -sd' ')) y el usuario ${bd_usuario}?"; then
-            local item_bd
-            while IFS= read -r item_bd; do
-                sql_admin -e "DROP DATABASE \`${item_bd}\`" \
-                    || abortar "no se puede eliminar la base de datos ${item_bd} -abortar"
-            done <<< "$lista_bd_cliente"
-            sql_admin -e "DROP USER IF EXISTS '${bd_usuario}'@'localhost'" || true
-            informar "bases de datos eliminadas"
+    # Client data is removed only after a separate, explicit confirmation
+    local client_dbs
+    client_dbs="$(mariadb -N -e "SHOW DATABASES LIKE '${db_name}\\_%'" 2>/dev/null; \
+                     mariadb -N -e "SHOW DATABASES LIKE '${db_name}'" 2>/dev/null)"
+    if [ -n "$client_dbs" ]; then
+        if ask_no "Remove the databases ($(echo "$client_dbs" | paste -sd' ')) and the user ${db_user}?"; then
+            local db_item
+            while IFS= read -r db_item; do
+                mariadb -e "DROP DATABASE \`${db_item}\`" \
+                    || abort "cannot remove database ${db_item} -abort"
+            done <<< "$client_dbs"
+            mariadb -e "DROP USER IF EXISTS '${db_user}'@'localhost'" || true
+            info "databases removed"
         else
-            informar "bases de datos conservadas"
+            info "databases kept"
         fi
     fi
-    informar "sori desinstalado"
+    info "sori uninstalled"
+}
+
+# Show the SORI status without changing anything
+do_status() {
+    if ! is_installed; then
+        warn "SORI is not installed -alert"
+        return 0
+    fi
+    [ -d "$install_dir" ] && info "code installed in ${install_dir}" || warn "code missing in ${install_dir} -alert"
+    [ -f "$env_file" ] && info "configuration in ${env_file}" || warn "${env_file} is missing -alert"
+    [ -e /etc/apache2/sites-enabled/sori.conf ] && info "site sori enabled in apache2" || warn "site sori is not enabled in apache2 -alert"
+    systemctl is-active --quiet apache2 && info "apache2 active" || warn "apache2 is not active -alert"
+    systemctl is-active --quiet mariadb && info "mariadb active" || warn "mariadb is not active -alert"
+    if ss -ltn 2>/dev/null | awk -v p="127.0.0.1:${ui_port}" '$4 == p {f=1} END {exit !f}'; then
+        info "interface listening on 127.0.0.1:${ui_port}"
+    else
+        warn "nothing listens on 127.0.0.1:${ui_port} -alert"
+    fi
+    [ -f /etc/cron.d/sori ] && info "backup cron registered" || warn "no backup cron -alert"
+    local client_total
+    if client_total="$(mariadb -N -e "SELECT COUNT(*) FROM ${db_name}.sori_clientes" 2>/dev/null)"; then
+        info "registered clients: ${client_total}"
+    else
+        warn "cannot read the control database ${db_name} -alert"
+    fi
+}
+
+# Load bd/demo.mdb as the client "demo", with fictitious data to get to know SORI
+do_demo() {
+    is_installed || abort "SORI is not installed; use --install first -abort"
+    [ -f "${script_dir}/bd/demo.mdb" ] || abort "bd/demo.mdb not found -abort"
+    info "loading the demo company"
+    php "${install_dir}/tools/sori_imp.php" --client demo --name "Empresa Demo" \
+        --source "${script_dir}/bd/demo.mdb" --replace \
+        || abort "cannot load the demo company -abort"
+    info "demo loaded; sign in with the user demo"
 }
 
 # ------------------------------------------------------------------------------
 # MENU
 # ------------------------------------------------------------------------------
 
-# Menú interactivo que se muestra cuando el script corre sin argumentos
-mostrar_menu() {
+# Interactive menu shown when the script runs without arguments
+show_menu() {
     while true; do
         echo ""
-        echo "==== Menú de instalación de SORI ===="
-        echo "1) Instalar"
-        echo "2) Actualizar"
-        echo "3) Desinstalar"
-        echo "4) Salir"
-        read -r -p "Seleccione una opción [4]: " opcion_menu
+        echo "==== SORI Installation Menu ===="
+        echo "1) Install"
+        echo "2) Update"
+        echo "3) Uninstall"
+        echo "4) Status"
+        echo "5) Load demo"
+        echo "6) Exit"
+        read -r -p "Select option [6]: " menu_option
         echo ""
-        opcion_menu="${opcion_menu:-4}"
-        case "$opcion_menu" in
-            1) hacer_instalar || exit 1; break ;;
-            2) hacer_actualizar || exit 1; break ;;
-            3) hacer_desinstalar || exit 1; break ;;
-            4) break ;;
-            *) informar "opción no válida -reintentar" ;;
+        menu_option="${menu_option:-6}"
+        case "$menu_option" in
+            1) do_install || exit 1; break ;;
+            2) do_update || exit 1; break ;;
+            3) do_uninstall || exit 1; break ;;
+            4) do_status || exit 1; break ;;
+            5) do_demo || exit 1; break ;;
+            6) break ;;
+            *) info "invalid option -retry" ;;
         esac
     done
 }
 
 # ------------------------------------------------------------------------------
-# ACCIONES
+# ACTIONS
 # ------------------------------------------------------------------------------
 
-informar "sorinstalar start..."
+info "sori start..."
 
-# Ejecuta la acción dada en la línea de comandos, o muestra el menú
+# Run the action given on the command line, or show the menu
 case "${1:-}" in
-    --instalar) hacer_instalar || exit 1 ;;
-    --actualizar) hacer_actualizar || exit 1 ;;
-    --desinstalar) hacer_desinstalar || exit 1 ;;
-    "") mostrar_menu ;;
+    --install) do_install || exit 1 ;;
+    --update) do_update || exit 1 ;;
+    --uninstall) do_uninstall || exit 1 ;;
+    --status) do_status || exit 1 ;;
+    --demo) do_demo || exit 1 ;;
+    "") show_menu ;;
     *)
-        fallar "opción no válida -abortar"
-        echo "Uso: $(basename "$0") [--instalar|--actualizar|--desinstalar]"
+        err "invalid option -abort"
+        echo "Usage: $(basename "$0") [--install|--update|--uninstall|--status|--demo]"
         exit 1
         ;;
 esac
 
 # ------------------------------------------------------------------------------
-# FIN
+# END
 # ------------------------------------------------------------------------------
 
-informar "sorinstalar done"
+info "sori done"

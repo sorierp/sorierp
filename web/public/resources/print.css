@@ -1,0 +1,39 @@
+/* FILE: public/resources/print.css */
+/* Print stylesheet of the invoice: three formats, letter, half letter and POS */
+body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; background: #eee; }
+.print-bar { padding: 8px 12px; background: #1e3a5f; }
+.print-bar button, .print-bar a { margin-right: 12px; color: #fff; background: none; border: 1px solid #fff; padding: 4px 10px; font-size: 14px; text-decoration: none; cursor: pointer; }
+.invoice { position: relative; background: #fff; margin: 12px auto; padding: 14px 18px; box-sizing: border-box; font-size: 12px; }
+.invoice h1 { margin: 0; font-size: 16px; text-align: center; }
+.invoice h2 { margin: 8px 0; font-size: 13px; text-align: center; }
+.invoice header p, .invoice footer p { margin: 2px 0; text-align: center; }
+.invoice .resolution { font-size: 10px; }
+.invoice dl { display: grid; grid-template-columns: max-content 1fr; gap: 1px 12px; margin: 6px 0; }
+.invoice dt { font-weight: bold; }
+.invoice dd { margin: 0; }
+.invoice table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.invoice th, .invoice td { padding: 2px 4px; border-bottom: 1px solid #999; text-align: left; vertical-align: top; }
+.invoice .num { text-align: right; white-space: nowrap; }
+.invoice .totals { grid-template-columns: 1fr max-content; justify-content: end; }
+.invoice .totals dt { text-align: right; }
+.invoice .totals dd { text-align: right; min-width: 90px; }
+.invoice .total { font-size: 14px; }
+.invoice .cufe { font-size: 9px; word-break: break-all; }
+.invoice .cancelled { position: absolute; top: 40%; left: 0; right: 0; text-align: center; font-size: 36px; color: rgba(200, 0, 0, 0.25); transform: rotate(-20deg); pointer-events: none; }
+.format-carta .invoice { width: 8.5in; min-height: 11in; font-size: 13px; }
+.format-especial1 .invoice, .format-especial2 .invoice { width: 8.5in; min-height: 11in; font-size: 13px; }
+.format-especial1 .invoice th:nth-child(5), .format-especial1 .invoice td:nth-child(5) { display: none; }
+.format-especial2 .invoice footer::after { content: "Elaboró: ____________________          Recibí: ____________________"; display: block; margin-top: 60px; font-size: 12px; }
+.format-media .invoice { width: 5.5in; min-height: 8.5in; font-size: 11px; }
+.format-post { background: #fff; }
+.format-post .invoice { width: 80mm; padding: 4px; font-family: "Courier New", monospace; font-size: 11px; }
+.format-post .invoice th:nth-child(1), .format-post .invoice td:nth-child(1),
+.format-post .invoice th:nth-child(4), .format-post .invoice td:nth-child(4),
+.format-post .invoice th:nth-child(5), .format-post .invoice td:nth-child(5) { display: none; }
+@media print {
+    body { background: #fff; }
+    .print-bar { display: none; }
+    .invoice { margin: 0; box-shadow: none; min-height: 0 !important; }
+    .format-carta { }
+}
+@page { margin: 8mm; }

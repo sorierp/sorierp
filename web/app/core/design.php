@@ -1,0 +1,55 @@
+<?php
+// Page layout: header, user area and footer shared by all views
+// FILE: app/core/design.php
+$who = user();
+?>
+<!DOCTYPE html>
+<html lang="es-CO">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="theme-color" content="#1e3a5f">
+    <title>SORI ERP · <?= e('Sistema de Operaciones y Recursos Integrales') ?></title>
+    <link rel="stylesheet" href="/resources/sori.css">
+</head>
+<body>
+<div class="main-container">
+    <div class="header">
+        <div class="logo"><i class="fas fa-cubes"></i></div>
+        <div class="group-title">
+            <h1>SORI ERP</h1>
+            <div class="subtitle"><?= e('Sistema de Operaciones y Recursos Integrales') ?></div>
+        </div>
+        <?php if ($who): ?>
+        <form class="user-box" method="post" action="/salir">
+            <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+            <span><i class="fas fa-user"></i> <?= e(is_support() ? trim($who['nombre'] . ' · ' . ($who['cliente_nombre'] ?? ''), ' ·') : ($who['cliente_nombre'] ?? $who['nombre'])) ?></span>
+            <?php if (is_support()): ?>
+            <a class="btn-small" href="/admin"><?= e('Clientes') ?></a>
+            <?php if (is_admin()): ?><a class="btn-small" href="/seguridad"><?= e('Seguridad') ?></a><?php endif; ?>
+            <?php endif; ?>
+            <button type="submit" class="btn-small"><?= e('Salir') ?></button>
+        </form>
+        <?php endif; ?>
+    </div>
+
+    <?php if (!empty($_SESSION['aviso'])): ?>
+        <p class="notice"><i class="fas fa-circle-info"></i> <?= e($_SESSION['aviso']) ?></p>
+        <?php unset($_SESSION['aviso']); ?>
+    <?php endif; ?>
+
+    <?php if ($who && $who['codigo_cliente'] !== null && empty($home_page)): ?>
+    <form class="search-bar" method="get" action="/buscar">
+        <input type="search" name="q" value="<?= e(is_string($q ?? null) ? $q : '') ?>" maxlength="60" placeholder="<?= e('Buscar cliente, proveedor, producto o número de factura') ?>" aria-label="<?= e('Buscar') ?>">
+        <button type="submit" class="btn-small"><?= e('Buscar') ?></button>
+    </form>
+    <?php endif; ?>
+
+    <?= $content ?>
+
+    <div class="sori-footer">SORI ERP · maravento.com</div>
+</div>
+<script src="/resources/sori.js"></script>
+</body>
+</html>

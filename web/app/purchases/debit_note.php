@@ -1,0 +1,321 @@
+<?php
+// SORI writes: a return of goods to a supplier. It follows the previous program, checked against real data:
+// the return is a type 3 document (T611 with lines in T612) that points to the purchase by its type and number,
+// the returned quantities leave the stock totals and, when the company posts online, the accounting document
+// credits the stock accounts and the tax, and debits the payment method, minus the returned withholding.
+// FILE: app/purchases/debit_note.php
+declare(strict_types=1);
+
+const TYPE_DEBITNOTE = '3';
+
+// A purchase with its supplier and what was already returned. Null if it does not exist.
+function purchase_doc(PDO $bd, string $company_id, string $type, string $num, string $year = ''): ?array
+{
+    $st = $bd->prepare(
+        "SELECT h.T611Agno AS documento_anio, h.T611TipoTransaccion AS tipo, h.T611NumeroDoc AS numero, h.T611Fecha AS fecha, h.T611CodProveedor AS proveedor,
+                h.T611NumFactura AS factura, h.T611Anular AS anulado, h.T611PorcRenta AS retencion_porcentaje, h.T611ValorTtFactura AS total,
+                h.T611ValorReteRenta AS retencion_renta, h.T611ValorReteIVA AS retencion_iva, h.T611ValorReteICA AS retencion_ica, h.T611FechaVence AS vencimiento,
+                p.T616Cartera AS credito, p.T616Nombre AS pago_nombre, " . contact_name('t') . " AS nombre
+         FROM T611DOCUMENTO h
+         LEFT JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = h.T611FormaPago
+         JOIN T617TIPOTRANSACCION x ON x.T617Codigo = h.T611TipoTransaccion AND x.T617Tipo = 'E' AND x.T617Nombre LIKE 'COMPRA%'
+         LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = h.T611CodEmpresa AND t.T12Nit = h.T611CodProveedor
+         WHERE h.T611CodEmpresa = ? AND h.T611TipoTransaccion = ? AND h.T611NumeroDoc = ?
+           AND (? = '' OR h.T611Agno = ?)
+         ORDER BY h.T611Agno DESC LIMIT 1"
+    );
+    $st->execute([$company_id, $type, $num, $year, $year]);
+    $c = $st->fetch();
+    return $c ?: null;
+}
+
+// The lines of a purchase with what is left to return of each one
+function debitnote_lines(PDO $bd, string $company_id, array $purchase): array
+{
+    $st = $bd->prepare(
+        'SELECT m.T612Consecutivo AS linea_no, m.T612CodArticulo AS codigo_articulo, m.T612Cantidad AS cantidad, m.T612ValorArticulo AS costo, m.T612PorcIVA AS tarifa,
+                m.T612ValorDescuento AS descuento, TRIM(m.T612CodCentro) AS bodega,
+                (SELECT c.T603Nombre FROM T603CONCEPTO c WHERE c.T603CodEmpresa = m.T612CodEmpresa AND c.T603Codigo = m.T612CodArticulo LIMIT 1) AS nombre,
+                (SELECT TRIM(c.T603Tipo) FROM T603CONCEPTO c WHERE c.T603CodEmpresa = m.T612CodEmpresa AND c.T603Codigo = m.T612CodArticulo LIMIT 1) AS articulo_tipo,
+                (SELECT COALESCE(SUM(' . num_sql('r.T612Cantidad') . "), 0) FROM T612MOVIMIENTO r
+                   JOIN T611DOCUMENTO h ON h.T611CodEmpresa = r.T612CodEmpresa AND h.T611Agno = r.T612Agno
+                        AND h.T611TipoTransaccion = r.T612TipoTransaccion AND h.T611NumeroDoc = r.T612NumeroDoc
+                  WHERE h.T611TipoTransaccion = '3' AND h.T611Anular <> 'S' AND h.T611CodEmpresa = m.T612CodEmpresa
+                    AND h.T611Prefijo = m.T612TipoTransaccion AND h.T611NumFactura = m.T612NumeroDoc AND r.T612CodArticulo = m.T612CodArticulo) AS devuelto
+         FROM T612MOVIMIENTO m WHERE m.T612CodEmpresa = ? AND m.T612Agno = ? AND m.T612TipoTransaccion = ? AND m.T612NumeroDoc = ?
+         ORDER BY CAST(m.T612Consecutivo AS UNSIGNED)"
+    );
+    $st->execute([$company_id, $purchase['documento_anio'], $purchase['tipo'], $purchase['numero']]);
+    return $st->fetchAll();
+}
+
+// Accounting document of a supplier return: the mirror of the purchase, with its own setup row (process 2, type 3)
+function debitnote_post(PDO $bd, string $company_id, array $purchase, array $lines, string $num, string $payment, bool $credit, float $withholding_amount, DateTimeImmutable $d): void
+{
+    $year = $d->format('Y');
+    $date = $d->format('d/m/Y');
+    $group = $bd->prepare('SELECT T623CodGrupo FROM T623CONCEPTOxGRUPO WHERE T623CodEmpresa = ? AND T623CodConcepto = ? ORDER BY T623CodGrupo LIMIT 1');
+    $registry_row = $bd->prepare("SELECT * FROM T620CONCEPTOCONTAB WHERE T620CodEmpresa = ? AND T620Agno = ? AND T620CodGrupo = ? AND T620CodProceso = '2' AND T620TipoTransaccion = '3' LIMIT 1");
+    $credits = [];
+    $document_type = null;
+    $debit_account = null;
+    $withholding_account = '';
+    foreach ($lines as $n => $l) {
+        $group->execute([$company_id, $l['codigo_articulo']]);
+        $g = $group->fetchColumn();
+        if ($g === false) {
+            throw new DocError(str_replace('{n}', (string) ($n + 1), 'El ítem {n} no tiene grupo contable.'));
+        }
+        $registry_row->execute([$company_id, $year, $g]);
+        $c = $registry_row->fetch();
+        if (!$c) {
+            throw new DocError('No hay configuración contable para la devolución de este grupo.');
+        }
+        $td = trim((string) $c['T620CodTipoDocContab']);
+        if ($td === '' || ($document_type !== null && $document_type !== $td)) {
+            throw new DocError('Los ítems usan tipos de documento contable distintos.');
+        }
+        $document_type = $td;
+        $idx = null;
+        for ($k = 1; $k <= 4; $k++) {
+            if (trim((string) $c["T620Cuenta$k"]) !== '' && abs((float) $c["T620PorcIVA$k"] - $l['tarifa']) < 0.01) {
+                $idx = $k;
+                break;
+            }
+        }
+        if ($idx === null) {
+            throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
+        }
+        $acct = trim((string) $c["T620Cuenta$idx"]);
+        $credits[$acct] = ($credits[$acct] ?? 0.0) + $l['cantidad'] * $l['costo'];
+        if ($l['iva'] > 0) {
+            $tax_account = trim((string) $c["T620CuentaImp$idx"]);
+            if ($tax_account === '') {
+                throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
+            }
+            $credits[$tax_account] = ($credits[$tax_account] ?? 0.0) + $l['iva'];
+        }
+        $col = $credit ? 'T620Credito' : ($payment === PAY_BANK ? 'T620Banco' : ($payment === PAY_CASH ? 'T620Caja' : null));
+        $account = $col === null ? '' : trim((string) $c[$col]);
+        if ($account === '' || ($debit_account !== null && $debit_account !== $account)) {
+            throw new DocError('La forma de pago no tiene una cuenta contable verificada.');
+        }
+        $debit_account = $account;
+        $withholding_account = trim((string) $c['T620ReteRenta']);
+    }
+    $entry_lines = [];
+    $total = 0.0;
+    foreach ($credits as $acct => $value) {
+        $r = round($value, 0);
+        if ($r != 0) {
+            $entry_lines[] = [$acct, 0.0, $r, ' '];
+            $total += $r;
+        }
+    }
+    if (!$entry_lines) {
+        return;
+    }
+    $withholding_rounded = round($withholding_amount, 0);
+    if ($withholding_rounded > 0 && $withholding_account === '') {
+        throw new DocError('No hay cuenta contable para la retención en la fuente.');
+    }
+    array_unshift($entry_lines, [$debit_account, $total - $withholding_rounded, 0.0, $num]);
+    if ($withholding_rounded > 0) {
+        array_splice($entry_lines, 1, 0, [[$withholding_account, $withholding_rounded, 0.0, ' ']]);
+    }
+
+        $rows = [];
+    foreach ($entry_lines as $l) {
+        $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], 0), 'credit' => num_legacy((float) $l[2], 0), 'nit' => $purchase['proveedor'],
+            'center' => $lines[0]['bodega'], 'sub' => $l[3]];
+    }
+    post_document($bd, $company_id, $year, $document_type, $num, $date, 'FACTURACIO', ' ', ' ', $rows);
+}
+
+// Take the returned quantities out of the stock totals of each warehouse item
+function stock_outreturn(PDO $bd, string $company_id, array $lines): void
+{
+    $sel = $bd->prepare('SELECT T637CantEntrada, T637CantSalida FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE');
+    // The quantity per item first: two lines of the same item take from the same stock
+    $requested = [];
+    foreach ($lines as $l) {
+        if ($l['tipo'] === '1') {
+            $k = $l['codigo_articulo'] . '|' . $l['bodega'];
+            $requested[$k] = ($requested[$k] ?? 0.0) + $l['cantidad'];
+        }
+    }
+    foreach ($requested as $k => $quantity) {
+        [$item, $center] = explode('|', $k);
+        $sel->execute([$company_id, $item, $center]);
+        $r = $sel->fetch();
+        if ((float) ($r['T637CantEntrada'] ?? 0) - (float) ($r['T637CantSalida'] ?? 0) + 0.0001 < $quantity) {
+            throw new DocError(str_replace('{c}', $item, 'No hay existencias suficientes de {c} para devolver.'));
+        }
+    }
+    stock_move($bd, $company_id, $lines, 'out');
+}
+
+// Save a supplier return. One transaction: if anything fails, nothing is saved.
+// $entrada['cantidad'] maps the purchase line number to the returned quantity.
+function debitnote_save(PDO $bd, string $typed_by, array $input): array
+{
+    $company_id = company_code($bd);
+    $typed_by = substr($typed_by, 0, 20);
+    $purchase_type = field($input['tipo'] ?? '');
+    $purchase_number = field($input['numero'] ?? '');
+    $payment = field($input['pago'] ?? '');
+    $date = field($input['fecha'] ?? '');
+    $quantities = $input['cantidad'] ?? null;
+    if (!is_array($quantities)) {
+        return ['error' => 'Indique la cantidad de al menos un ítem.'];
+    }
+    $d = DateTimeImmutable::createFromFormat('!d/m/Y', $date);
+    if ($d === false || $d->format('d/m/Y') !== $date) {
+        return ['error' => 'Fecha no válida.'];
+    }
+    if ($d > new DateTimeImmutable('today')) {
+        return ['error' => 'La fecha no puede ser futura.'];
+    }
+    $st = $bd->prepare('SELECT T616DiasInc, T616Cartera FROM T616TIPOFORMAPAGO WHERE T616Codigo = ?');
+    $st->execute([$payment]);
+    $payment_row = $st->fetch();
+    if ($payment === '' || !$payment_row) {
+        return ['error' => 'Forma de pago no válida.'];
+    }
+    $st = $bd->prepare('SELECT T10ContabilidadBloque FROM T10EMPRESA WHERE T10CodEmpresa = ?');
+    $st->execute([$company_id]);
+    $online = ($st->fetchColumn() ?: 'N') !== 'S';
+
+    $lock = number_lock($bd, 'devprov', $company_id, TYPE_DEBITNOTE);
+    if ($lock === null) {
+        return ['error' => 'No se pudo asignar el número. Espere unos segundos e intente de nuevo; si sigue igual, avise al administrador.'];
+    }
+    try {
+        $bd->beginTransaction();
+        $purchase = purchase_doc($bd, $company_id, $purchase_type, $purchase_number);
+        if ($purchase === null) {
+            $bd->rollBack();
+            return ['error' => 'Compra no encontrada.'];
+        }
+        // The purchase is locked while its lines are read, so two returns cannot take the same quantity
+        $st = $bd->prepare('SELECT 1 FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611Agno = ? AND T611TipoTransaccion = ? AND T611NumeroDoc = ? FOR UPDATE');
+        $st->execute([$company_id, $purchase['documento_anio'], $purchase['tipo'], $purchase['numero']]);
+        if ($purchase['anulado'] === 'S') {
+            $bd->rollBack();
+            return ['error' => 'La compra está anulada.'];
+        }
+        $document_date = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $purchase['fecha']));
+        if ($document_date !== false && $d < $document_date) {
+            $bd->rollBack();
+            return ['error' => 'La fecha de la devolución es anterior a la de la compra.'];
+        }
+        $lock_message = period_locked($bd, $company_id, $d);
+        if ($lock_message !== null) {
+            $bd->rollBack();
+            return ['error' => $lock_message];
+        }
+
+        $purchase_lines = debitnote_lines($bd, $company_id, $purchase);
+        // What is left of each item: bought minus returned (the returned amount is per item, the same on each of its lines)
+        $remaining = [];
+        $returned_amount = [];
+        foreach ($purchase_lines as $l) {
+            $remaining[$l['codigo_articulo']] = ($remaining[$l['codigo_articulo']] ?? 0.0) + (float) $l['cantidad'];
+            $returned_amount[$l['codigo_articulo']] = (float) $l['devuelto'];
+        }
+        foreach ($returned_amount as $item_code => $v) {
+            $remaining[$item_code] -= $v;
+        }
+        $lines = [];
+        foreach ($purchase_lines as $n => $l) {
+            $c = field($quantities[trim((string) $l['linea_no'])] ?? '');
+            if ($c === '' || (float) $c == 0.0) {
+                continue;
+            }
+            $quantity = decimal_pos($c);
+            if ($quantity === null || $quantity > 99999) {
+                $bd->rollBack();
+                return ['error' => str_replace('{n}', (string) ($n + 1), 'Cantidad no válida en el ítem {n}.')];
+            }
+            if ((float) $l['descuento'] > 0) {
+                $bd->rollBack();
+                return ['error' => str_replace('{n}', (string) ($n + 1), 'El ítem {n} tiene descuento: su devolución aún no está verificada.')];
+            }
+            $remaining[$l['codigo_articulo']] -= $quantity;
+            if ($remaining[$l['codigo_articulo']] < -0.0001) {
+                $bd->rollBack();
+                return ['error' => str_replace('{n}', (string) ($n + 1), 'La cantidad del ítem {n} supera lo que se compró y no se ha devuelto.')];
+            }
+            $cost = (float) $l['costo'];
+            $rate = (float) $l['tarifa'];
+            $lines[] = [
+                'codigo_articulo' => $l['codigo_articulo'], 'cantidad' => $quantity, 'costo' => $cost, 'tarifa' => $rate, 'iva' => round($quantity * $cost * $rate / 100, 2),
+                'bodega' => $l['bodega'] === '' ? '00' : $l['bodega'], 'tipo' => (string) $l['articulo_tipo'],
+            ];
+        }
+        if (!$lines) {
+            $bd->rollBack();
+            return ['error' => 'Indique la cantidad de al menos un ítem.'];
+        }
+        $base_total = 0.0;
+        $vat_total = 0.0;
+        foreach ($lines as $l) {
+            $base_total += $l['cantidad'] * $l['costo'];
+            $vat_total += $l['iva'];
+        }
+        $withholding_percent = (float) trim((string) $purchase['retencion_porcentaje']);
+        $withholding_amount = round($base_total * $withholding_percent / 100, 2);
+
+        $num = number_bytype($bd, $company_id, TYPE_DEBITNOTE);
+        $year = $d->format('Y');
+        $due = $d->modify('+' . (int) $payment_row['T616DiasInc'] . ' days')->format('d/m/Y');
+        $header = [
+            'T611CodEmpresa' => $company_id, 'T611Agno' => $year, 'T611TipoTransaccion' => TYPE_DEBITNOTE, 'T611NumeroDoc' => $num, 'T611Fecha' => $date,
+            'T611CodProveedor' => $purchase['proveedor'], 'T611ValorBase' => num_legacy($base_total, 4), 'T611ValorIVA' => num_legacy($vat_total, 2),
+            'T611ValorDescuento' => '0', 'T611ValorTtFactura' => num_legacy($base_total + $vat_total, 4), 'T611FormaPago' => $payment,
+            'T611FechaVence' => $due, 'T611Concepto' => ' ', 'T611Prefijo' => $purchase['tipo'], 'T611NumFactura' => $purchase['numero'], 'T611Anular' => 'N',
+            'T611FechaPago' => ' ', 'T611ValorReteRenta' => num_legacy($withholding_amount, 2), 'T611ValorReteIVA' => '0', 'T611ValorReteICA' => '0',
+            'T611PorcRenta' => num_legacy($withholding_percent, 2), 'T611PorcIVA' => '0', 'T611PorcICA' => '0', 'T611Consecutivo' => ' ', 'T611Digita' => $typed_by,
+            'T611Impresa' => 'N', 'T611OtroDescuento' => '0', 'T611Hora' => date('H:i'), 'T611FechaDevol' => $date, 'T611Obra' => ' ',
+            'T611Vendedor' => ' ', 'T611Conductor' => ' ', 'T611PorcOtro' => '0', 'T611CUFE' => ' ', 'T611PdfCufe' => ' ', 'T611PorcAUIAdmon' => '0',
+            'T611AUIAdmon' => '0', 'T611PorcAUIImprevisto' => '0', 'T611AUIImprevisto' => '0', 'T611PorcAUIUtilidad' => '0', 'T611AUIUtilidad' => '0',
+            'T611PorcAUIIVA' => '0', 'T611AUIIVA' => '0', 'T611DescuentoCom' => '0', 'T611Moneda' => 'COP',
+        ];
+        $bd->prepare('INSERT INTO T611DOCUMENTO (' . implode(', ', array_keys($header)) . ') VALUES (' . implode(', ', array_fill(0, count($header), '?')) . ')')
+            ->execute(array_values($header));
+        foreach ($lines as $i => $l) {
+            $mov = [
+                'T612CodEmpresa' => $company_id, 'T612Agno' => $year, 'T612TipoTransaccion' => TYPE_DEBITNOTE, 'T612NumeroDoc' => $num, 'T612CodArticulo' => $l['codigo_articulo'],
+                'T612Cantidad' => num_legacy($l['cantidad'], 4), 'T612ValorArticulo' => num_legacy($l['costo'], 4), 'T612ValorDescuento' => '0',
+                'T612ValorIVA' => num_legacy($l['iva'], 2), 'T612SubCodConcepto' => ' ', 'T612Consecutivo' => (string) ($i + 1),
+                'T612CodCentro' => $l['bodega'], 'T612PorcIVA' => num_legacy($l['tarifa'], 2), 'T612Digita' => $typed_by,
+                'T612ValorVenta' => num_legacy($l['costo'], 4), 'T612CodMetro2' => ' ', 'T612NumMetro2' => ' ', 'T612ValorFlete' => '0',
+                'T612ValorVentaAct' => '0', 'T612FechaVence' => '01/01/1900', 'T612Lote' => ' ', 'T612ValorBaseCafe' => '0',
+                'T612BonificaCafe' => '0', 'T612PorcTara' => '0', 'T612PorcFR' => '0', 'T612PorcHumedad' => '0', 'T612PorcKgBruto' => '0',
+                'T612BrocaBase' => '0', 'T612Broca' => '0', 'T612HumedBase' => '0', 'T612BaseFR' => '0', 'T612PorcIVA2' => '0', 'T612ValorIVA2' => '0',
+            ];
+            $bd->prepare('INSERT INTO T612MOVIMIENTO (' . implode(', ', array_keys($mov)) . ') VALUES (' . implode(', ', array_fill(0, count($mov), '?')) . ')')
+                ->execute(array_values($mov));
+        }
+        stock_outreturn($bd, $company_id, $lines);
+        if ($online) {
+            debitnote_post($bd, $company_id, $purchase, $lines, $num, $payment, $payment_row['T616Cartera'] === 'S', $withholding_amount, $d);
+        }
+        audit($bd, $typed_by, 'DEVOLUCION PROVEEDOR ' . $num . ' COMPRA ' . $purchase['tipo'] . '-' . $purchase['numero']);
+        $bd->commit();
+    } catch (DocError $ex) {
+        if ($bd->inTransaction()) {
+            $bd->rollBack();
+        }
+        return ['error' => $ex->getMessage()];
+    } catch (Throwable $ex) {
+        if ($bd->inTransaction()) {
+            $bd->rollBack();
+        }
+        error_log('sori: devolución a proveedor no guardada: ' . $ex->getMessage());
+        return ['error' => 'No se pudo guardar la devolución.'];
+    } finally {
+        number_unlock($bd, $lock);
+    }
+    return ['claves' => ['k0' => $company_id, 'k1' => $year, 'k2' => TYPE_DEBITNOTE, 'k3' => $num], 'aviso' => null];
+}

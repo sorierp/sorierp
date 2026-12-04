@@ -1,0 +1,31 @@
+<?php
+// Physical count of a warehouse: type what was counted; the differences become an adjustment entry and a write-off.
+// FILE: app/inventory/form_count.php
+$v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[$k] ?? $def);
+?>
+<div class="area-content">
+    <a class="btn-small" href="/modulo/inventario"><?= e('← Volver a Inventario') ?></a>
+    <h2><i class="fas <?= e($module['icono']) ?>"></i> <?= e('Conteo físico') ?></h2>
+    <?php if ($error): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
+    <form method="get" action="/modulo/inventario/conteo">
+        <div class="form-grid">
+            <label><?= e('Bodega') ?><select name="bodega"><?php foreach ($warehouses as $w): ?><option value="<?= e(trim($w['codigo'])) ?>"<?= $warehouse === trim($w['codigo']) ? ' selected' : '' ?>><?= e(trim($w['codigo']) . ' ' . trim($w['nombre'])) ?></option><?php endforeach; ?></select></label>
+            <label><?= e('Solo códigos que empiezan por (opcional)') ?><input type="text" name="prefijo_codigo" value="<?= e($prefix) ?>" maxlength="20"></label>
+        </div>
+        <button class="btn-small"><?= e('Ver artículos') ?></button>
+    </form>
+    <?php if ($items): ?>
+    <form method="post" action="/modulo/inventario/conteo"><input type="hidden" name="csrf" value="<?= e(csrf()) ?>"><input type="hidden" name="bodega" value="<?= e($warehouse) ?>">
+        <div class="form-grid">
+            <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa"></label>
+            <label><?= e('Tercero del ajuste (documento)') ?><input type="text" name="tercero" value="<?= e($v('tercero')) ?>" maxlength="20" required></label>
+        </div>
+        <p class="dim"><?= e('Escriba solo lo que contó. Lo que deje vacío no cambia. Se muestran hasta 300 artículos.') ?></p>
+        <table class="table"><thead><tr><th><?= e('Código') ?></th><th><?= e('Producto') ?></th><th><?= e('Según el sistema') ?></th><th><?= e('Conteo') ?></th></tr></thead><tbody>
+            <?php foreach ($items as $it): ?><tr><td><?= e($it['code']) ?></td><td><?= e((string) $it['name']) ?></td><td class="num"><?= e((string) round((float) $it['stock'], 2)) ?></td>
+                <td><input type="number" name="conteo[<?= e($it['code']) ?>]" min="0" step="any"></td></tr><?php endforeach; ?>
+        </tbody></table>
+        <button class="btn-principal" data-confirmar="<?= e('¿Aplicar el conteo? Las diferencias se guardan como entrada por ajuste y baja.') ?>"><?= e('Aplicar conteo') ?></button>
+    </form>
+    <?php endif; ?>
+</div>

@@ -7,9 +7,9 @@ FILE: README.md
 
 [![status-experimental](https://img.shields.io/badge/status-experimental-orange.svg)](https://github.com/sorierp)
 
-<b>SORI</b> (Sistema de Operaciones y Recursos Integrales) es un sistema web de facturación, inventario, contabilidad y nómina. Atiende a varios clientes desde una sola instalación. Cada cliente tiene su propio acceso y su propia base de datos, por lo que los datos nunca se mezclan. Puede cargar un cliente desde una base Access anterior, para migrar sin traumatismos. Dirigido exclusivamente a pequeñas y medianas empresas de Latinoamérica. Objetivo: reemplazar PuntoSoftware y migrar de forma transparente hacia Sori ERP de código abierto. Solo en español.
+<b>SORI</b> (Sistema de Operaciones y Recursos Integrales) es un sistema web de facturación, inventario, contabilidad y nómina. Atiende a varios clientes desde una sola instalación. Cada cliente tiene su propio acceso y su propia base de datos, por lo que los datos nunca se mezclan. Puede cargar un cliente desde una base Access anterior, para migrar sin traumatismos.
 
-[<img src="img/sori.png" width="100%" alt="Página de ingreso de SORI">](https://sorierp.com)
+[<img src="img/sori_login.png" width="100%" alt="Pantalla de usuario y contraseña de SORI">](https://sorierp.com)
 
 <!-- markdownlint-disable MD033 -->
 
@@ -23,7 +23,7 @@ Solo probado en Ubuntu 24.04/26.04 LTS. Otras versiones o distribuciones no est�
 
 ### Red
 
-Se necesita Internet para instalar paquetes, y el navegador solicita la hoja de iconos de Font Awesome a <code>cdnjs.cloudflare.com</code>. La interfaz escucha en <code>127.0.0.1:10600</code>, por lo que no es accesible desde la LAN salvo que lo cambies.
+Se necesita Internet para instalar paquetes. Los íconos están dentro de Sori, en <code>web/public/img/icons</code> (Font Awesome Free 6.5.2, licencia CC BY 4.0), así que el navegador no consulta ningún servidor externo. La interfaz escucha en <code>127.0.0.1:10600</code>, por lo que no es accesible desde la LAN salvo que lo cambies.
 
 ### Software
 
@@ -42,39 +42,36 @@ Se necesita Internet para instalar paquetes, y el navegador solicita la hoja de 
 
 ```text
 sori/
-├── sorinstalar.sh                  # instalador, actualizador y desinstalador
+├── sori.sh                             # instalador, actualizador y desinstalador
 ├── bd/
-│   ├── esquema.sql                 # estructura de la base del cliente (sin datos)
-│   └── control.sql                 # tablas de control: clientes, usuarios, intentos de ingreso
-├── herramientas/
-│   ├── sorimigrar.php              # carga un cliente desde una base Access (.mdb)
-│   ├── sorirespaldo.sh             # respaldo de las bases de datos y la configuración
-│   └── sorientorno.sh              # lector de sori.env para el respaldo
-├── img/
-│   └── sori.png                    # página de ingreso
+│   ├── demo.mdb                        # empresa de demostración con datos ficticios
+│   ├── schema.sql                      # estructura de la base del cliente (sin datos)
+│   ├── tables.sql                      # tablas que solo tiene SORI (remisiones); se aplican a cada cliente
+│   └── control.sql                     # tablas de control: clientes, usuarios, intentos de ingreso
+├── tools/
+│   ├── sori_imp.php                    # importa bases de datos de PuntoSoftware y Ágil
+│   ├── soribk.sh                       # respaldo de las bases de datos y la configuración
+│   └── sori_env.sh                     # lector de sori.env para el respaldo
 └── web/
-    ├── aplicacion/                 # código, fuera de la raíz web
-    │   ├── biblioteca.php          # configuración, sesiones e ingreso
-    │   ├── modulos.php             # lista de módulos y su área
-    │   ├── pantallas.php           # qué lista, busca y abre cada módulo
-    │   ├── consultas_modulos.php   # pantallas de solo lectura de los demás módulos
-    │   ├── escritura.php           # quién puede escribir, consultas, verificaciones comunes y guardado de cotizaciones
-    │   ├── factura.php             # guardar y anular la factura de venta: reglas, existencias y contabilidad
-    │   ├── abono.php               # el abono recibido en una factura a crédito
-    │   ├── devolucion_venta.php    # la devolución de cliente en una factura
-    │   ├── compra.php              # la compra a un proveedor
-    │   ├── devolucion_compra.php   # la devolución de mercancía a un proveedor
-    │   ├── pago_proveedor.php      # el pago hecho a un proveedor en una compra a crédito
-    │   ├── pedido.php              # el pedido a un proveedor
-    │   ├── tercero.php             # crear y editar un cliente, proveedor o empleado
-    │   ├── producto.php            # crear y editar un producto o servicio con sus precios
-    │   ├── informes.php            # informes de solo lectura
-    │   ├── informe_exportar.php    # descargas en Excel y PDF
-    │   ├── contabilidad.php        # comprobantes manuales y bloqueos de período
-    │   └── vistas/                 # páginas
-    └── publico/                    # raíz web
-        ├── index.php               # único punto de entrada
-        └── recursos/               # hoja de estilos y scripts
+    ├── app/                            # código, fuera de la raíz web; una carpeta por módulo
+    │   ├── core/                       # lo común: biblioteca, escritura, seguridad, módulos, pantallas generales
+    │   ├── invoices/                   # factura de venta, devolución de cliente, impresión
+    │   ├── payments/                   # abono recibido en una factura a crédito
+    │   ├── purchases/                  # compra, devolución a proveedor, pago a proveedor
+    │   ├── inventory/                  # entradas, salidas y traslados
+    │   ├── products/                   # productos y servicios con sus precios
+    │   ├── contacts/                   # clientes, proveedores y empleados
+    │   ├── accounting/                 # comprobantes, bloqueos de período, informes y su exportación
+    │   ├── orders/                     # pedido a un proveedor
+    │   └── extras/                     # complementos opcionales; cada uno se activa en sori.env con EXTRAS
+    │       ├── service/                # taller: órdenes de trabajo y su paso a factura
+    │       ├── registry/               # registro: mesas, horarios y órdenes de mantenimiento
+    │       ├── hotel/                  # hotel: habitaciones, reservas, ingreso, folio, salida y rack
+    │       └── payroll/                # nomina: períodos, conceptos, liquidación, contabilización y desprendible
+    └── public/                         # raíz web
+        ├── index.php                   # único punto de entrada
+        ├── resources/                  # hoja de estilos y scripts
+        └── img/icons/                  # íconos SVG (Font Awesome Free, CC BY 4.0)
 ```
 
 ### Rutas instaladas adicionales
@@ -83,19 +80,19 @@ sori/
 etc/
 ├── apache2/
 │   ├── sites-available/
-│   │   └── sori.conf               # sitio en 127.0.0.1:10600 [0644 root:root]
+│   │   └── sori.conf                   # sitio en 127.0.0.1:10600 [0644 root:root]
 │   └── sites-enabled/
-│       └── sori.conf               # enlace a ../sites-available/sori.conf
-└── sori/                           # carpeta de configuración [0750 root:www-data]
-    └── sori.env                    # configuración generada [0640 root:www-data]
+│       └── sori.conf                   # enlace a ../sites-available/sori.conf
+└── sori/                               # carpeta de configuración [0750 root:www-data]
+    └── sori.env                        # configuración generada [0640 root:www-data]
 
 var/
 └── www/
-    └── sori/                       # código instalado [0755 root:root]
-        ├── aplicacion/
+    └── sori/                           # código instalado [0755 root:root]
+        ├── app/
         ├── bd/
-        ├── publico/
-        └── herramientas/
+        ├── public/
+        └── tools/
 ```
 
 ## CÓMO USAR
@@ -104,21 +101,36 @@ var/
 
 | Comando | Descripción |
 |---|---|
-| `sudo bash sorinstalar.sh` | Muestra el menú. |
-| `sudo bash sorinstalar.sh --instalar` | Instala SORI. |
-| `sudo bash sorinstalar.sh --actualizar` | Instala los paquetes que falten y reemplaza el código. La configuración y los datos de los clientes se conservan. |
-| `sudo bash sorinstalar.sh --desinstalar` | Desinstala SORI. |
-| `sudo php /var/www/sori/herramientas/sorimigrar.php --cliente CODIGO --nombre "NOMBRE" --mdb ARCHIVO.mdb` | Crea un cliente y copia todos sus datos desde una base Access anterior, tal cual. |
-| `sudo php /var/www/sori/herramientas/sorimigrar.php --cliente CODIGO --nombre "NOMBRE" --mdb ARCHIVO.mdb --anonimizar` | Solo para demostraciones: reemplaza los datos de identidad y contacto de terceros, y omite los accesos anteriores, el registro de auditoría y las tablas de informes. |
-| `sudo php /var/www/sori/herramientas/sorimigrar.php --cliente CODIGO --nombre "NOMBRE" --mdb ARCHIVO.mdb --reemplazar` | Borra primero la base del cliente y la carga de nuevo. |
-| `sudo bash /var/www/sori/herramientas/sorirespaldo.sh` | Respalda ahora las bases de datos y la configuración. |
+| `sudo bash sori.sh` | Muestra el menú. |
+| `sudo bash sori.sh --install` | Instala SORI. |
+| `sudo bash sori.sh --update` | Instala los paquetes que falten y reemplaza el código. La configuración y los datos de los clientes se conservan. |
+| `sudo bash sori.sh --uninstall` | Desinstala SORI. |
+| `sudo bash sori.sh --status` | Muestra el estado: código, configuración, apache2, mariadb, puerto, cron de respaldo y clientes. No cambia nada. |
+| `sudo bash sori.sh --demo` | Carga `bd/demo.mdb` como el cliente `demo`, con datos ficticios. Muestra su contraseña una sola vez. |
+| `sudo php /var/www/sori/tools/sori_imp.php --client demo --name "DEMO" --source /var/www/sori/bd/demo.mdb --replace` | Lo mismo que `--demo`, directo desde la copia instalada. Cambia la ruta del `.mdb` para migrar tu propio archivo. |
+| `sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source ARCHIVO.mdb` | Crea un cliente y copia todos sus datos desde una base Access anterior, tal cual. |
+| `sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source ARCHIVO.mdb --anonymize` | Solo para demostraciones: reemplaza los datos de identidad y contacto de terceros, y omite los accesos anteriores, el registro de auditoría y las tablas de informes. |
+| `sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source ARCHIVO.mdb --replace` | Borra primero la base del cliente y la carga de nuevo. |
+| `sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source CARPETA_DE_AGIL [--datos CARPETA_DATOS]` | El importador detecta el origen: con una carpeta de archivos `.DBF` es Ágil. Crea un cliente con la configuración del demo y le carga los vendedores, bodegas, terceros, productos, listas de precios y existencias (la carpeta `COMUNES`). Si encuentra la carpeta de la empresa o se indica con `--datos`, carga los archivos disponibles de ventas, compras, saldos, devoluciones, remisiones y contabilidad por ejercicio. Al final lista las filas que no pudo cargar y por qué. |
+| `sudo bash /var/www/sori/tools/soribk.sh` | Respalda ahora las bases de datos y la configuración. |
 | `sudo apt-get remove --auto-remove mdbtools` | Retira el lector de Access cuando terminen las migraciones. |
 
-> El instalador muestra una línea por cada hecho, con el mismo texto en `sorinstalar.log`, junto al script. La contraseña del usuario de plataforma `admin` se muestra una sola vez.
+> El instalador muestra una línea por cada hecho, con el mismo texto en `sori.log`, junto al script. La contraseña del usuario de plataforma `admin` se muestra una sola vez.
 > Cada cliente migrado recibe su propio usuario, con el nombre del código del cliente, y su contraseña también se muestra una sola vez.
 > Abre `http://127.0.0.1:10600` e inicia sesión.
 
-> **⚠️ ADVERTENCIA -- Datos de migración:** `--anonimizar` reemplaza números de identificación, nombres, direcciones, teléfonos y correos de terceros, y deja en blanco las claves, tokens y licencias de la empresa. Los campos de texto libre, como las notas de factura, no se depuran. Sin `--anonimizar`, los datos se copian tal cual, incluidos los números de identificación reales.
+> **⚠️ ADVERTENCIA -- Datos de migración:** `--anonymize` reemplaza números de identificación, nombres, direcciones, teléfonos y correos de terceros, y deja en blanco las claves, tokens y licencias de la empresa. Los campos de texto libre, como las notas de factura, no se depuran. Sin `--anonymize`, los datos se copian tal cual, incluidos los números de identificación reales.
+
+### Import DB
+
+| DB | Command |
+|---|---|
+| PuntoSoftware | `sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source /ruta/ARCHIVO.mdb` |
+| AgilFE | `sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source /ruta/CARPETA_DE_AGIL` |
+
+> Las bases de datos de ambos programas están en `C:\`, que Sori no puede leer. Copia primero el archivo `.mdb` de PuntoSoftware, o la carpeta completa de Ágil (con `COMUNES` y la carpeta de la empresa), a una ubicación Linux, y usa esa ruta en `--source`. Cambia `CODIGO` y `NOMBRE` por los del cliente. El importador muestra una sola vez la contraseña del usuario creado.
+
+> **⚠️ WARNING -- bd/demo.mdb:** `demo.mdb` no se despliega como cliente, pero es importante para migrar desde otros proveedores. No se recomienda eliminarla de `/var/www/sori/bd/`.
 
 ## ALCANCE
 
@@ -126,9 +138,9 @@ var/
 
 | ALCANCE |
 |---|
-| <ul><li>Varios clientes en una instalación, cada uno con su acceso y su base de datos.</li><li>Una página de inicio con una pestaña por área: Catálogos, Ventas, Almacén, Tesorería, Contabilidad, Personal y Servicios. La interfaz está solo en español.</li><li>Los 29 módulos listan y buscan sus registros. Las pantallas con clave única abren registros individuales. Solo los usuarios con el rol editor pueden escribir, y por ahora solo cotizaciones, facturas de venta (y su anulación), abonos recibidos, devoluciones de clientes, compras y devoluciones a proveedores; todo lo demás es de solo lectura.</li><li>Carga de una empresa desde una base Access anterior, con anonimización opcional.</li><li>Un usuario de plataforma que lista los clientes sin ver sus datos.</li></ul> |
+| <ul><li>Varios clientes en una instalación, cada uno con su acceso y su base de datos.</li><li>La pantalla inicial es el acceso con usuario y clave, con el botón <i>Administrar</i> para soporte técnico. Después de entrar, el cliente ve sus módulos en dos pestañas: <i>Activos</i>, los que tienen registros, e <i>Inactivos</i>, los que están vacíos. La interfaz está solo en español.</li><li>Los 29 módulos listan y buscan sus registros. Las pantallas con clave única abren registros individuales. Solo los usuarios con el rol editor pueden escribir, y pueden crear cotizaciones, facturas de venta (y su anulación), abonos recibidos, devoluciones de clientes, pedidos, compras, devoluciones y pagos a proveedores, terceros, productos, entradas, salidas y traslados de inventario, órdenes de trabajo, mesas, horarios, órdenes de mantenimiento, comprobantes contables manuales y las operaciones del hotel; todo lo demás es de solo lectura.</li><li>Carga de una empresa desde una base Access anterior, con anonimización opcional.</li><li>Un usuario de plataforma que lista los clientes sin ver sus datos.</li></ul> |
 | **FUERA DE ALCANCE** |
-| <ul><li>Editar y eliminar registros, el flujo de facturación electrónica (incluidas las notas crédito electrónicas), asientos contables distintos de los de ventas, abonos recibidos, devoluciones y compras, y liquidación de nómina: aún no implementados. Las cotizaciones, las facturas de venta, los abonos recibidos, las devoluciones de clientes, las compras y las devoluciones a proveedores son los únicos registros que se pueden crear.</li><li>Pantallas para crear o editar clientes y usuarios: los crean el instalador y la herramienta de migración.</li><li>Recuperación de contraseñas.</li><li>HTTPS: lo aporta el túnel.</li><li>Iniciar sesión con los usuarios anteriores: se copian solo como datos.</li><li>Las consultas guardadas de la base anterior, que alimentan sus informes: aún no se migran.</li><li>Las fechas y los importes se conservan como texto, igual que en la base anterior.</li></ul> |
+| <ul><li>Editar y eliminar los demás registros ya guardados, el flujo de facturación electrónica (incluidas las notas crédito electrónicas), asientos contables distintos de los de ventas y liquidación de nómina: aún no implementados.</li><li>Pantallas para crear o editar clientes y usuarios: los crean el instalador y la herramienta de migración.</li><li>Recuperación de contraseñas.</li><li>HTTPS: lo aporta el túnel.</li><li>Iniciar sesión con los usuarios anteriores: se copian solo como datos.</li><li>Las consultas guardadas de la base anterior, que alimentan sus informes: aún no se migran.</li><li>Las fechas y los importes se conservan como texto, igual que en la base anterior.</li></ul> |
 
 ## CÓMO FUNCIONA
 
@@ -136,24 +148,24 @@ var/
 
 ### Clientes y separación de datos
 
-<ul><li>La base de control <code>sori</code> guarda los clientes, sus usuarios y los intentos de acceso fallidos.</li><li>Cada cliente tiene su propia base, llamada <code>sori_</code> seguido del código del cliente. Tiene la misma estructura que la base anterior.</li><li>Al iniciar sesión, el usuario queda ligado a un cliente. Desde ese momento, cada página lee solo la base de ese cliente.</li><li>Un cliente desactivado no puede iniciar sesión.</li><li>El usuario de plataforma <code>admin</code> no pertenece a ningún cliente. Solo ve la lista de clientes.</li><li>La aplicación se conecta a la base con un usuario que puede leer y escribir datos, no cambiar la estructura.</li></ul>
+<ul><li>La base de control <code>sori</code> guarda los clientes, sus usuarios y los intentos de acceso fallidos.</li><li>Cada cliente tiene su propia base, llamada <code>sori_</code> seguido del código del cliente. Tiene la misma estructura que la base anterior.</li><li>Al iniciar sesión, el usuario queda ligado a un cliente. Desde ese momento, cada página lee solo la base de ese cliente.</li><li>Un cliente desactivado no puede iniciar sesión.</li><li>El usuario de plataforma <code>admin</code> (soporte técnico) no pertenece a ningún cliente. Entra con el botón <i>Administrar</i> de la pantalla inicial, elige el cliente en <i>Clientes</i> y trabaja con todos sus módulos y datos, también con su seguridad.</li><li>La aplicación se conecta a la base con un usuario que puede leer y escribir datos, no cambiar la estructura.</li></ul>
 
 ### Protección del ingreso
 
-<ul><li>Las contraseñas se guardan cifradas, nunca en texto plano.</li><li>Tras 5 intentos fallidos desde la misma dirección, el acceso se bloquea 10 minutos.</li><li>Los formularios llevan un token que impide solicitudes enviadas desde otros sitios.</li><li>Una sesión caduca tras 2 horas sin actividad.</li><li>Detrás del túnel de Cloudflare, la dirección del visitante se toma del encabezado del túnel.</li><li>Los límites están en <code>/etc/sori/sori.env</code>: <code>SESION_TIEMPO_MAX</code> (segundos, 7200), <code>INGRESO_INTENTOS_MAX</code> (5), <code>INGRESO_VENTANA_MINUTOS</code> (10), <code>INGRESO_INTENTOS_DIAS</code> (1) y <code>DETALLE_FILAS_LIMITE</code> (filas por tabla hija, 500). El instalador escribe estos valores por defecto. La actualización nunca toca <code>sori.env</code>; una clave ausente usa su valor por defecto.</li><li>El instalador escribe además <code>ZONA_HORARIA</code>, la zona horaria del servidor, leída con <code>timedatectl</code>. Todas las fechas que Sori escribe la siguen. Si el instalador no puede leer la zona horaria, se detiene. Una clave ausente usa UTC.</li></ul>
+<ul><li>Las contraseñas se guardan cifradas, nunca en texto plano.</li><li>Tras 5 intentos fallidos desde la misma dirección, el acceso se bloquea 10 minutos.</li><li>Los formularios llevan un token que impide solicitudes enviadas desde otros sitios.</li><li>Una sesión caduca tras 2 horas sin actividad.</li><li>Detrás del túnel de Cloudflare, la dirección del visitante se toma del encabezado del túnel.</li><li>Los límites están en <code>/etc/sori/sori.env</code>: <code>SESSION_MAX</code> (segundos, 7200), <code>LOGIN_ATTEMPTS</code> (5), <code>LOGIN_WINDOW</code> (10), <code>LOGIN_DAYS</code> (1) y <code>DETAIL_ROWS</code> (filas por tabla hija, 500). El instalador escribe estos valores por defecto. La actualización nunca toca <code>sori.env</code>; una clave ausente usa su valor por defecto.</li><li>El instalador escribe además <code>TIMEZONE</code>, la zona horaria del servidor, leída con <code>timedatectl</code>. Todas las fechas que Sori escribe la siguen. Si el instalador no puede leer la zona horaria, se detiene. Una clave ausente usa UTC.</li></ul>
 
 ### Escritura de registros
 
-<ul><li>Los permisos salen de los grupos del usuario: cada grupo tiene permisos por módulo (consultar, grabar, borrar, imprimir, reimprimir, anular, cambiar bodega y cambiar lista de valor) y el usuario puede lo que alguno de sus grupos permite. Un usuario sin grupos conserva su rol: el administrador del cliente puede todo, el editor puede todo menos administrar la seguridad y los demás consultan e imprimen. El administrador del cliente usa el botón <i>Seguridad</i> para crear usuarios y grupos, marcar permisos y traer los grupos del programa anterior. El usuario de plataforma no ve datos de cliente.</li><li>Para dar un rol sin usar la pantalla de seguridad: <code>UPDATE sori_usuarios SET rol='editor' WHERE usuario='NOMBRE';</code> en la base de control.</li><li>El módulo <i>Cotizaciones</i> muestra a un editor el botón <i>Nueva cotización</i>: prefijo, fecha, tercero, forma de pago, vendedor e ítems.</li><li>El servidor calcula todos los totales a partir de los ítems. Nada viene del navegador: el precio de un ítem cambia solo cuando el ítem lo permite, y un descuento se acepta solo cuando el ítem admite descuentos.</li><li>La cotización se escribe en las mismas tablas y con los mismos formatos de texto que la base anterior, así que el programa anterior puede leerla. El número es el siguiente de su prefijo, y dos usuarios nunca reciben el mismo.</li><li>Cada cotización se guarda en una sola transacción con una línea en la tabla de auditoría. Si algo falla, no se guarda nada.</li><li>El módulo <i>Facturas</i> tiene un botón <i>Nueva factura</i> con el mismo formulario. Antes de guardar, el servidor aplica las reglas que la empresa tiene activas: mes o día contable bloqueado, cupo de crédito, facturas vencidas, venta bajo el costo y existencias.</li><li>El número de la factura es el siguiente de su prefijo. Cuando el prefijo tiene rangos de resolución, el número debe caer dentro de un rango vigente, y aparece un aviso cuando quedan pocos números.</li><li>Guardar una factura también actualiza los totales de inventario. Cuando la empresa contabiliza en línea, crea el documento contable con el mismo número: ingreso, impuesto, costo, inventario y la cuenta de caja, de banco o de crédito. Cualquier otra forma de pago no tiene una cuenta verificada y se rechaza. Una empresa que contabiliza por lotes no recibe documento.</li><li>La factura no se envía a la autoridad tributaria: el flujo de facturación electrónica no está implementado.</li><li>Desde la factura, <i>Imprimir factura</i> abre la pantalla de formato: POST (tirilla de 80 mm), media carta o carta. Si la empresa maneja registradora, pregunta el valor recibido y muestra el cambio. La factura se abre en una pestaña nueva para imprimirla o guardarla como PDF, y queda marcada como impresa.</li><li>Una factura sin abonos, sin devoluciones y sin número electrónico se puede anular desde su página. Sigue en el listado con sus líneas y su total, marcada como anulada; las existencias se restituyen y su documento contable se elimina. Un mes contable bloqueado lo impide.</li><li>En una factura a crédito, <i>Registrar abono</i> abre el formulario del abono: fecha, valor, cuenta y prefijo del abono. El valor no puede superar el saldo, que es el total menos abonos y devoluciones. El número del abono es el siguiente de su prefijo y actualiza el valor pagado. Cuando la empresa contabiliza en línea y el prefijo tiene configuración contable, el abono crea su documento; de lo contrario se guarda y un aviso lo indica. Los descuentos y las retenciones en un abono no están soportados.</li><li>En una factura, <i>Devolución de cliente</i> pide la fecha, la forma de pago y la cantidad de cada ítem a devolver. No puede superar lo vendido y aún no devuelto. La devolución se numera por su tipo, los ítems vuelven a las existencias y, cuando la empresa contabiliza en línea, el documento contable debita las devoluciones en ventas y el impuesto y acredita la forma de pago. Se rechaza una factura enviada electrónicamente, o con descuento en la línea devuelta.</li><li>El módulo <i>Compras</i> tiene un botón <i>Nueva compra</i>: tipo de compra, fecha, proveedor, número de la factura del proveedor, forma de pago, porcentaje opcional de retención en la fuente y hasta ocho ítems con cantidad, costo unitario e impuesto. La misma factura de un proveedor no se puede ingresar dos veces. Los ítems entran a las existencias, se actualiza el último costo de compra de cada ítem y, cuando la empresa contabiliza en línea, el documento contable debita las cuentas de inventario y el impuesto y acredita la cuenta del proveedor menos la retención. Los descuentos, el flete, las otras retenciones y el costo promedio no están soportados.</li><li>En una compra, <i>Devolución a proveedor</i> devuelve parte o todos los ítems. No puede superar lo comprado y aún no devuelto, ni las existencias disponibles. Los ítems salen de las existencias y el documento contable es el reflejo de la compra, devolviendo la retención.</li></ul>
+<ul><li>Los permisos salen de los grupos del usuario: cada grupo tiene permisos por módulo (consultar, grabar, borrar, imprimir, reimprimir, anular, cambiar bodega y cambiar lista de valor) y el usuario puede lo que alguno de sus grupos permite. Un usuario sin grupos conserva su rol: el administrador del cliente puede todo, el editor puede todo menos administrar la seguridad y los demás consultan e imprimen. Solo soporte técnico usa el botón <i>Seguridad</i> para crear usuarios y grupos, marcar permisos y traer los grupos del programa anterior del cliente que tiene abierto. Los usuarios del cliente no ven <i>Administrar</i> ni <i>Seguridad</i>.</li><li>Para dar un rol sin usar la pantalla de seguridad: <code>UPDATE sori_usuarios SET rol='editor' WHERE usuario='NOMBRE';</code> en la base de control.</li><li>El módulo <i>Cotizaciones</i> muestra a un editor el botón <i>Nueva cotización</i>: prefijo, fecha, tercero, forma de pago, vendedor e ítems.</li><li>El servidor calcula todos los totales a partir de los ítems. Nada viene del navegador: el precio de un ítem cambia solo cuando el ítem lo permite, y un descuento se acepta solo cuando el ítem admite descuentos.</li><li>La cotización se escribe en las mismas tablas y con los mismos formatos de texto que la base anterior, así que el programa anterior puede leerla. El número es el siguiente de su prefijo, y dos usuarios nunca reciben el mismo.</li><li>Cada cotización se guarda en una sola transacción con una línea en la tabla de auditoría. Si algo falla, no se guarda nada.</li><li>El módulo <i>Facturas</i> tiene un botón <i>Nueva factura</i> con el mismo formulario. Antes de guardar, el servidor aplica las reglas que la empresa tiene activas: mes o día contable bloqueado, cupo de crédito, facturas vencidas, venta bajo el costo y existencias.</li><li>El número de la factura es el siguiente de su prefijo. Cuando el prefijo tiene rangos de resolución, el número debe caer dentro de un rango vigente, y aparece un aviso cuando quedan pocos números.</li><li>Guardar una factura también actualiza los totales de inventario. Cuando la empresa contabiliza en línea, crea el documento contable con el mismo número: ingreso, impuesto, costo, inventario y la cuenta de caja, de banco o de crédito. Cualquier otra forma de pago no tiene una cuenta verificada y se rechaza. Una empresa que contabiliza por lotes no recibe documento.</li><li>La factura no se envía a la autoridad tributaria: el flujo de facturación electrónica no está implementado.</li><li>Desde la factura, <i>Imprimir factura</i> abre la pantalla de formato: POST (tirilla de 80 mm), media carta o carta. Si la empresa maneja registradora, pregunta el valor recibido y muestra el cambio. La factura se abre en una pestaña nueva para imprimirla o guardarla como PDF, y queda marcada como impresa.</li><li>Una factura sin abonos, sin devoluciones y sin número electrónico se puede anular desde su página. Sigue en el listado con sus líneas y su total, marcada como anulada; las existencias se restituyen y su documento contable se elimina. Un mes contable bloqueado lo impide.</li><li>En una factura a crédito, <i>Registrar abono</i> abre el formulario del abono: fecha, valor, cuenta y prefijo del abono. El valor no puede superar el saldo, que es el total menos abonos y devoluciones. El número del abono es el siguiente de su prefijo y actualiza el valor pagado. Cuando la empresa contabiliza en línea y el prefijo tiene configuración contable, el abono crea su documento; de lo contrario se guarda y un aviso lo indica. Los descuentos y las retenciones en un abono no están soportados.</li><li>En una factura, <i>Devolución de cliente</i> pide la fecha, la forma de pago y la cantidad de cada ítem a devolver. No puede superar lo vendido y aún no devuelto. La devolución se numera por su tipo, los ítems vuelven a las existencias y, cuando la empresa contabiliza en línea, el documento contable debita las devoluciones en ventas y el impuesto y acredita la forma de pago. Se rechaza una factura enviada electrónicamente, o con descuento en la línea devuelta.</li><li>El módulo <i>Compras</i> tiene un botón <i>Nueva compra</i>: tipo de compra, fecha, proveedor, número de la factura del proveedor, forma de pago, porcentaje opcional de retención en la fuente y hasta ocho ítems con cantidad, costo unitario e impuesto. La misma factura de un proveedor no se puede ingresar dos veces. Los ítems entran a las existencias, se actualiza el último costo de compra de cada ítem y, cuando la empresa contabiliza en línea, el documento contable debita las cuentas de inventario y el impuesto y acredita la cuenta del proveedor menos la retención. Los descuentos, el flete, las otras retenciones y el costo promedio no están soportados.</li><li>En una compra, <i>Devolución a proveedor</i> devuelve parte o todos los ítems. No puede superar lo comprado y aún no devuelto, ni las existencias disponibles. Los ítems salen de las existencias y el documento contable es el reflejo de la compra, devolviendo la retención.</li><li>El módulo <i>Remisiones</i> registra mercancía que sale de la bodega sin facturar todavía: fecha, tercero e ítems, con el precio de ese momento. Descuenta existencias como una factura y no genera documento contable. Desde la remisión, <i>Facturar esta remisión</i> abre la factura con los ítems pendientes. En <i>Remisiones del cliente</i> se pueden seleccionar varias y pulsar <i>Cargar pendientes</i>. Se puede facturar solo una parte. Cada ítem toma el precio, el descuento, el costo y la bodega de su remisión sin volver a descontar existencias. <i>Devolver mercancía</i> regresa a la bodega lo que aún no se ha facturado. Se anula mientras nadie haya facturado ni devuelto de ella. Anular una factura hecha desde remisión devuelve la cantidad a la remisión. El informe <i>Remisiones pendientes</i> lista lo que falta por facturar. Usa tres tablas propias de SORI (<code>SORI_REMISION</code>, <code>SORI_REMISIONDET</code>, <code>SORI_REMISIONFAC</code>), que el programa anterior no conoce.</li><li>Una cotización se factura desde su ficha con <i>Facturar esta cotización</i>: abre la factura con sus ítems y el cliente; la cotización no cambia. <i>Cambiar precios de una lista</i> (en Productos) sube o baja una lista por un porcentaje, con redondeo y vista previa antes de aplicar. <i>Conteo físico</i> (en Inventario) muestra las existencias de una bodega, recibe lo contado y guarda la diferencia como entrada por ajuste o baja, al costo promedio.</li><li>La factura admite una <i>retención en la fuente</i> opcional (porcentaje del valor sin IVA): el cliente paga la factura menos la retención y el asiento la debita en la cuenta de retención del prefijo; sin esa cuenta la factura se rechaza, y la devolución de una factura con retención se hace con un comprobante manual. <i>Conciliación</i> compara libros contra extracto: se elige una cuenta de banco o caja y un corte, se marcan los movimientos que aparecen en el extracto y la pantalla muestra el saldo en libros, lo pendiente y el saldo esperado en el extracto. <i>Contabilidad</i> tiene el <i>Cierre del ejercicio</i>: un documento (tipo 99) que cancela las cuentas de resultados y lleva la utilidad a la 3605 o la pérdida a la 3610; se borra para volver a cerrar, y el estado de ganancias y pérdidas lo ignora. Informes nuevos: documentos descuadrados, movimientos sin tercero, movimientos sin centro de costo, documentos anulados, compras por proveedor, edades de cuentas por pagar y gastos pagados.</li><li>El módulo <i>Gastos</i> causa y paga los gastos diarios con las tablas del programa anterior (<code>T123</code>, <code>T125</code> a <code>T131</code>). <i>Conceptos</i> crea un concepto del año y fija sus cuentas: gasto, cuenta por pagar y banco o caja. <i>Nueva causación</i> registra lo que se debe a un tercero y crea el documento contable 21; <i>Pagar</i> la paga completa desde un banco o caja y crea el documento 22. El <i>pago directo</i> sirve para un concepto que no se causa. Una causación pagada no se anula: se anula primero el pago, que vuelve la causación a pendiente. La causación admite un IVA descontable (porcentaje entero) y las retenciones del programa anterior que sean un porcentaje del valor; en <i>Conceptos</i> se fija la cuenta del IVA y la de cada retención. El neto a pagar es el valor más el IVA menos las retenciones. El reteIVA es el 15 % del IVA y se marca en la causación; su cuenta se fija en <i>Conceptos</i>. Una retención asumida se contabiliza como deuda con la DIAN y como gasto adicional, y no se le resta al proveedor.</li><li>Ágil: las presentaciones de un producto que tienen precio propio (la caja, el rollo) se importan como productos aparte, con el nombre del producto y la unidad. Cada una tiene su propia existencia: vender una no descuenta el producto base. Las presentaciones sin precio propio no se importan.</li></ul>
 
 ### Módulos
 
 | Área | Módulos |
 |---|---|
 | Catálogos | Terceros, Productos |
-| Ventas | Facturas, Resoluciones, Cotizaciones, Pedidos, Mesas, Bonos |
+| Ventas | Facturas, Resoluciones, Remisiones, Cotizaciones, Pedidos, Mesas, Bonos |
 | Almacén | Compras, Inventario, Traslados, Solicitudes |
-| Tesorería | Cobros, Pagos, Recaudo, Créditos, Conciliación |
+| Tesorería | Cobros, Pagos, Gastos, Recaudo, Créditos, Conciliación |
 | Contabilidad | Contabilidad, NIIF, Exógena, Depreciación, Presupuesto, Vencimientos |
 | Personal | Nómina, Horarios |
 | Servicios | Taller, Mantenimiento, Hotel, Certificados |
@@ -167,13 +179,53 @@ var/
 | Comprobantes manuales | Un editor puede registrar un comprobante equilibrado con tipos de documento manual activos y cuentas de movimiento. |
 | Períodos contables | Un editor puede cerrar o reabrir un mes y bloquear o desbloquear un día. Ambos controles se aplican a las operaciones que verifican el período contable. |
 
+### Taller, mantenimiento, mesas y horarios
+
+| Función | Descripción |
+|---|---|
+| Taller | Un editor crea una orden de trabajo con cliente, vehículo y conceptos; la edita o la anula mientras no tenga factura. Con el trabajo entregado y marcada para facturar, **Facturar esta orden** abre una factura nueva con sus conceptos. Al guardar la factura la orden queda ligada a ella; si la factura se anula, la orden vuelve a quedar libre. |
+| Mantenimiento | Un editor registra, edita y borra órdenes de mantenimiento con número automático. El total es la suma de mano de obra y materiales. |
+| Mesas | Un editor crea, edita y borra las mesas por ambiente y zona. |
+| Horarios | Un editor registra una entrada o salida de un empleado; la fecha y la hora las pone el servidor. Un registro no se edita, solo se borra. |
+
+### Hotel
+
+| Función | Descripción |
+|---|---|
+| Panel | Muestra cada habitación por color: gris libre, rosado reservada, azul ocupada, rojo en limpieza y amarillo en mantenimiento. Un editor cambia a mano entre libre, limpieza y mantenimiento; reservada y ocupada cambian con la reserva y el ingreso. También agrega habitaciones. |
+| Reservas | Un editor reserva una o varias habitaciones con plan, cliente, fechas, hora de llegada, adultos, niños y valor por noche. Si no escribe el valor, sale de la tarifa del plan. No deja reservar dos veces la misma habitación en fechas que se cruzan. Una reserva vigente se anula; no se edita. |
+| Ingreso | Con o sin reserva. Todos los huéspedes deben quedar registrados: su cantidad debe ser igual a adultos más niños, y cada uno debe existir en Terceros. El ingreso abre el folio y deja la habitación ocupada. |
+| Folio | Reúne los cargos de la habitación: el alojamiento de cada noche (un cargo por día, a mano o con la **auditoría nocturna** del panel) y los consumos. Los anticipos son abonos del folio sin factura. El estado de cuenta muestra cargos, anticipos y saldo. |
+| Salida | Cierra el folio con una factura que lleva sus cargos, cruza los anticipos con la factura (exige una forma de pago a crédito) y deja la habitación en limpieza. El saldo se paga con un abono a la factura. |
+| Rack | Calendario de 31 días por habitación con reservas, ingresos, salidas, limpieza y mantenimiento. |
+
+> Los consumos se cargan al folio con el precio de la lista 1; no descuentan inventario. Los anticipos no generan asiento contable. Los tipos, clases, tarifas y planes de habitación llegan con la migración.
+
 ### Migración
 
-<ul><li>La migración se ofrece solo para clientes que tengan una base Access (<code>.mdb</code>). No se admite ningún otro origen.</li><li>Comando: <code>sudo php /var/www/sori/herramientas/sorimigrar.php --cliente CODIGO --nombre "NOMBRE" --mdb ARCHIVO.mdb</code></li><li>Crea la base del cliente con toda la estructura anterior, 305 tablas, y carga las filas de la empresa elegida. Las filas de otras empresas del mismo archivo se omiten. Usa <code>--empresa</code> para elegir la empresa; por defecto es 1.</li><li>Cada tabla se copia tal cual, incluidos los usuarios anteriores, el registro de auditoría y las tablas de trabajo de informes. No se omite nada.</li><li>Con <code>--anonimizar</code>, cada número de identificación se reemplaza por uno nuevo. Se usa el mismo número en todas las tablas, así que las facturas siguen coincidiendo con sus terceros. Se omiten los usuarios anteriores, el registro de auditoría y las tablas de informes.</li><li>Si una fila, una columna o una tabla no se puede cargar, se informa y el código de salida no es cero.</li><li>Muestra las filas cargadas por tabla.</li><li>Si la base del cliente ya existe, la herramienta se detiene. <code>--reemplazar</code> la borra primero.</li><li>Crea el usuario del cliente y muestra su contraseña una sola vez.</li></ul>
+<ul><li>El importador acepta dos orígenes y detecta cuál es: una base Access (<code>.mdb</code>) de PuntoSoftware, que se copia tal cual, o una carpeta de archivos <code>.DBF</code> de Ágil, de la que carga maestros y existencias iniciales, además de los documentos y la contabilidad disponibles en la carpeta de empresa. No se admite ningún otro origen.</li><li>Comando: <code>sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source ARCHIVO.mdb</code></li><li>Crea la base del cliente con toda la estructura anterior, 305 tablas, y carga las filas de la empresa elegida. Las filas de otras empresas del mismo archivo se omiten. Usa <code>--company</code> para elegir la empresa; por defecto es 1.</li><li>Cada tabla se copia tal cual, incluidos los usuarios anteriores, el registro de auditoría y las tablas de trabajo de informes. No se omite nada.</li><li>Con <code>--anonymize</code>, cada número de identificación se reemplaza por uno nuevo. Se usa el mismo número en todas las tablas, así que las facturas siguen coincidiendo con sus terceros. Se omiten los usuarios anteriores, el registro de auditoría y las tablas de informes.</li><li>Si una fila, una columna o una tabla no se puede cargar, se informa y el código de salida no es cero.</li><li>Muestra las filas cargadas por tabla.</li><li>Si la base del cliente ya existe, la herramienta se detiene. <code>--replace</code> la borra primero.</li><li>Crea el usuario del cliente y muestra su contraseña una sola vez.</li></ul>
+
+### Empresa de demostración
+
+<ul><li><code>bd/demo.mdb</code> es una base Access con una empresa ficticia, «EMPRESA DEMO S.A.S.»: 12 productos de papelería con dos listas de precios y 2 recetas, 10 terceros (clientes, proveedores y un empleado), 2 vendedores, 5 compras (2 a crédito, con un pago y una devolución a proveedor), 33 facturas de 2026 (3 a crédito, con abonos y una devolución de cliente), 2 cotizaciones, un pedido a proveedor, movimientos de inventario (baja, ajuste y traslado), nómina de 2 funcionarios con novedades y liquidación de octubre y noviembre, hotel con 5 habitaciones, planes con tarifa, una reserva y un huésped alojado, una orden de taller, bonos, recaudos, una conciliación, un crédito y marcas de horario, con su contabilidad y el plan de cuentas completo.</li><li>Sirve de guía para quien instala por primera vez: <code>sudo bash sori.sh --demo</code> la carga como el cliente <code>demo</code>, tras instalar SORI. Ingresa con el usuario <code>demo</code> y la contraseña que se muestra una sola vez.</li><li>Los datos son ficticios. Las compras y facturas se registraron con el propio SORI, así que los informes y la contabilidad cuadran.</li><li><code>--demo</code> reemplaza el cliente <code>demo</code> cada vez que se ejecuta.</li></ul>
+
+### Configuración
+
+El instalador escribe `/etc/sori/sori.env` con estas claves:
+
+| Clave | Descripción |
+|---|---|
+| `DB_SOCKET`, `DB_NAME`, `DB_USER`, `DB_PASS` | Conexión a la base de control. `DB_HOST` es opcional (`127.0.0.1` por defecto) y solo se usa si `DB_SOCKET` está vacío. |
+| `TIMEZONE` | Zona horaria del servidor; las fechas siguen el lugar donde trabaja la empresa. |
+| `EXTRAS` | Complementos activos, separados por coma: `hotel`, `nomina`, `taller` y `registro` (mesas, horarios y mantenimiento). El instalador escribe los cuatro. Quitar uno oculta su módulo y sus pantallas. Sin la clave no hay complementos. |
+| `SESSION_MAX` | Segundos máximos de una sesión (7200 por defecto). |
+| `LOGIN_ATTEMPTS`, `LOGIN_WINDOW`, `LOGIN_DAYS` | Intentos fallidos permitidos (5), ventana en minutos (10) y días que se conservan los intentos (1). |
+| `DETAIL_ROWS` | Filas máximas de cada lista dentro de una pantalla de detalle (500). |
+| `BACKUP_DIR` | Carpeta de los respaldos; debe ser `/etc/bak/sori`. |
 
 ### Respaldo
 
-<ul><li>El respaldo guarda un volcado de la base de control y de cada base de cliente, la carpeta <code>/etc/sori</code>, el sitio de Apache y el código instalado, en un solo archivo zip.</li><li>Las copias van a <code>/etc/bak/sori</code>. Se conservan las tres más recientes.</li><li>Una entrada mensual de cron, <code>/etc/cron.d/sori</code>, lo ejecuta. La actualización lo ejecuta antes de reemplazar el código y se detiene si falla. La desinstalación quita la entrada de cron y conserva las copias.</li><li>La clave <code>RESPALDO_DIR=/etc/bak/sori</code> en <code>sori.env</code> es obligatoria. Sin ella el respaldo no se ejecuta. El instalador la escribe; la actualización nunca toca <code>sori.env</code>, así que en una instalación existente agrega la clave tú.</li><li>Para restaurar una base, descomprime la copia y carga su volcado con <code>mariadb &lt; ARCHIVO.sql</code>.</li></ul>
+<ul><li>El respaldo guarda un volcado de la base de control y de cada base de cliente, la carpeta <code>/etc/sori</code>, el sitio de Apache y el código instalado, en un solo archivo zip.</li><li>Las copias van a <code>/etc/bak/sori</code>. Se conservan las tres más recientes.</li><li>Una entrada mensual de cron, <code>/etc/cron.d/sori</code>, lo ejecuta. La actualización lo ejecuta antes de reemplazar el código y se detiene si falla. La desinstalación quita la entrada de cron y conserva las copias.</li><li>La clave <code>BACKUP_DIR=/etc/bak/sori</code> en <code>sori.env</code> es obligatoria. Sin ella el respaldo no se ejecuta. El instalador la escribe; la actualización nunca toca <code>sori.env</code>, así que en una instalación existente agrega la clave tú.</li><li>Para restaurar una base, descomprime la copia y carga su volcado con <code>mariadb &lt; ARCHIVO.sql</code>.</li></ul>
 
 ### Instalación
 

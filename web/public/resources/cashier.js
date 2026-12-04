@@ -1,0 +1,21 @@
+/* SORI: cash register screen, computes the change when the amount received is typed */
+/* FILE: public/resources/cashier.js */
+(function () {
+    var formulario = document.getElementById('caja');
+    var recibido = document.getElementById('recibido');
+    var cambio = document.getElementById('cambio');
+    if (!formulario || !recibido || !cambio) {
+        return;
+    }
+    var total = parseFloat(formulario.dataset.total) || 0;
+    recibido.addEventListener('input', function () {
+        var valor = parseFloat(recibido.value);
+        if (isNaN(valor)) {
+            cambio.textContent = '—';
+        } else if (valor + 0.00001 < total) {
+            cambio.textContent = 'Falta ' + (total - valor).toLocaleString('es-CO', { maximumFractionDigits: 0 });
+        } else {
+            cambio.textContent = (valor - total).toLocaleString('es-CO', { maximumFractionDigits: 0 });
+        }
+    });
+})();

@@ -1,0 +1,1071 @@
+<?php
+// Read-only reports of sales, receivables, inventory and suppliers.
+// FILE: app/accounting/reports.php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../bonos/bono.php';
+
+const REPORT_ROWS = 30000;
+
+function report_options(): array
+{
+    return [
+        'ventas' => 'Ventas por período',
+        'clientes' => 'Ventas por cliente',
+        'articulos' => 'Ventas por producto',
+        'recaudos' => 'Abonos de facturas',
+        'recaudos_tesoreria' => 'Recaudos de tesorería',
+        'cobros' => 'Cartera de clientes',
+        'cartera_edades' => 'Edades de cartera',
+        'estado_cuenta' => 'Estado de cuenta de un cliente',
+        'utilidad_producto' => 'Utilidad por producto',
+        'utilidad_cliente' => 'Utilidad por cliente',
+        'utilidad_vendedor' => 'Utilidad por vendedor',
+        'utilidad_factura' => 'Utilidad por factura',
+        'no_vendidos' => 'Productos que no se venden',
+        'docs_descuadrados' => 'Documentos contables descuadrados',
+        'docs_sin_tercero' => 'Movimientos sin tercero',
+        'docs_sin_centro' => 'Movimientos sin centro de costo',
+        'docs_anulados' => 'Documentos contables anulados',
+        'compras_grupo' => 'Compras por grupo contable',
+        'compras_producto' => 'Compras por producto',
+        'compras_proveedor' => 'Compras por proveedor',
+        'cxp_edades' => 'Edades de cuentas por pagar',
+        'gastos_pagados' => 'Gastos pagados',
+        'ventas_ciudad' => 'Ventas por ciudad',
+        'remisiones_pendientes' => 'Remisiones pendientes',
+        'auditoria' => 'Auditoría de documentos',
+        'inventario' => 'Existencias',
+        'hoja_conteo' => 'Hoja de conteo de inventario',
+        'movimientos' => 'Kardex por producto',
+        'pagos' => 'Cuentas por pagar',
+        'bonos_saldos' => 'Bonos con saldo',
+        'banco_revision' => 'Movimientos para conciliación',
+        'libro' => 'Libro auxiliar',
+        'prueba' => 'Balance de prueba',
+        'balance' => 'Balance general',
+        'ventas_vendedor' => 'Ventas por vendedor',
+        'ventas_tipo' => 'Ventas por tipo de producto',
+        'ventas_vendedor_tipo' => 'Ventas por vendedor y tipo de producto',
+        'facturas_resumen' => 'Resumen de ventas por factura',
+        'impacto' => 'Impacto por producto',
+        'cargue' => 'Cargue de facturas',
+        'rotacion' => 'Rotación de productos',
+        'iva_ventas' => 'Total de ventas con IVA',
+        'cierre_caja' => 'Cierre de caja',
+        'diario' => 'Informe diario',
+        'devoluciones_clientes' => 'Devoluciones de clientes',
+        'comision_contado' => 'Comisión por ventas de contado',
+        'comision_credito' => 'Comisión por ventas a crédito',
+        'comision_recaudo' => 'Comisión por recaudo',
+        'comision_articulo' => 'Comisión por producto',
+        'compras_fecha' => 'Relación de compras por fecha',
+        'plan_cuentas' => 'Plan de cuentas',
+        'mayor' => 'Libro diario mayor',
+        'presupuesto_ejecucion' => 'Ejecución presupuestal',
+        'resultados' => 'Estado de ganancias y pérdidas',
+        'patrimonio' => 'Cambios en el patrimonio',
+        'situacion' => 'Cambios en la situación financiera',
+        'flujo_efectivo' => 'Flujo de efectivo',
+        'numeracion' => 'Consecutivos de facturas',
+        'consecutivos' => 'Consecutivos de documentos contables',
+        'libro_comparativo' => 'Libro auxiliar comparativo (movimientos)',
+        'libro_comparativo_saldos' => 'Libro auxiliar comparativo (saldos)',
+        'comparativo' => 'Balance comparativo',
+        'libro_inventario' => 'Libro de inventario y balance',
+        'comprobante_resumen' => 'Libro comprobante resumen',
+        'relacion_terceros' => 'Relación de terceros',
+        'retencion_fuente' => 'Certificado de retención en la fuente',
+        'retencion_iva' => 'Certificado de retención de IVA',
+        'retencion_ica' => 'Certificado de retención de ICA',
+    ];
+}
+
+// Optional seller condition: adds the parameter and returns the SQL fragment
+function report_seller(string $column, array $filters, array &$params): string
+{
+    return report_condition($column, 'vendedor', $filters, $params);
+}
+
+function report_condition(string $column, string $clave, array $filters, array &$params): string
+{
+    if (($filters[$clave] ?? '') === '') {
+        return '';
+    }
+    $params[] = $filters[$clave];
+    return " AND $column = ?";
+}
+
+function report_data(PDO $bd, string $kind, string $from, string $to, string $code, array $filters = []): array
+{
+    $company = company_code($bd);
+    $source = '';
+    $params = [$company, $from, $to, $code];
+    $invoice_date = date_sql('f.T604Fecha');
+    $purchase_date = date_sql('h.T611Fecha');
+    $journal_date = date_sql('h.T104Fecha');
+    $invoice_total = num_sql('f.T604Total');
+    $product_name = "(SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = c.empresa AND p.T603Codigo = l.T605CodConcepto ORDER BY p.T603CodTemporada LIMIT 1)";
+    $today = (new DateTimeImmutable('today'))->format('Y-m-d');
+    $note = '';
+    if ($kind === 'cxp_edades') {
+        // The open purchases of the payables report, grouped by supplier and by the days they are overdue today
+        $payables = report_data($bd, 'pagos', $from, $to, $code, $filters);
+        $by_supplier = [];
+        foreach ($payables['filas'] as $r) {
+            $balance = (float) $r[7];
+            $due = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $r[3]));
+            if ($balance <= 0) {
+                continue;
+            }
+            $days = $due === false ? 0 : (int) $due->diff(new DateTimeImmutable('today'))->format('%r%a');
+            $bucket = $days <= 0 ? 2 : ($days <= 30 ? 3 : ($days <= 60 ? 4 : ($days <= 90 ? 5 : 6)));
+            $by_supplier[$r[1]] ??= [$r[1], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+            $by_supplier[$r[1]][$bucket - 1] += $balance;
+            $by_supplier[$r[1]][6] += $balance;
+        }
+        ksort($by_supplier);
+        return ['columnas' => [['Proveedor'], ['Al día', 'numero'], ['1 a 30 días', 'numero'], ['31 a 60 días', 'numero'], ['61 a 90 días', 'numero'], ['Más de 90 días', 'numero'], ['Total', 'numero']],
+            'filas' => array_values($by_supplier), 'nota' => 'Saldo de las compras abiertas por los días que lleva vencida cada una a hoy. Es el mismo saldo de Cuentas por pagar.'];
+    }
+    switch ($kind) {
+        case 'ventas':
+        case 'clientes':
+            $group = $kind === 'ventas' ? $invoice_date : 'f.T604CodTercero, nombre';
+            $label = $kind === 'ventas' ? 'Fecha' : 'Cliente';
+            $select = $kind === 'ventas' ? $invoice_date : "CONCAT_WS(' · ', f.T604CodTercero, NULLIF(" . contact_name('t') . ", ''))";
+            $columns = [[$label], ['Facturas', 'numero'], ['Total facturado', 'numero']];
+            $source = "SELECT $select AS nombre, COUNT(*), SUM($invoice_total)
+                FROM T604FACTURA f CROSS JOIN c
+                LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = f.T604CodEmpresa AND t.T12Nit = f.T604CodTercero
+                WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
+                  AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                  AND (c.codigo = '' OR f.T604CodTercero = c.codigo)
+                GROUP BY $group ORDER BY 1";
+            break;
+        case 'articulos':
+            $quantity = num_sql('l.T605Cantidad');
+            $base = num_sql('l.T605Valor');
+            $vat = num_sql('l.T605ValorIVA');
+            $discount = num_sql('l.T605Descuento');
+            $columns = [['Código'], ['Producto'], ['Cantidad', 'numero'], ['Total de líneas', 'numero']];
+            $note = 'Los totales por producto incluyen el IVA y el descuento de cada línea.';
+            $source = "SELECT l.T605CodConcepto, $product_name, SUM($quantity), SUM($quantity * $base + $vat - $discount)
+                FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa
+                  AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura
+                CROSS JOIN c
+                WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
+                  AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                  AND (c.codigo = '' OR l.T605CodConcepto = c.codigo)
+                GROUP BY c.empresa, l.T605CodConcepto ORDER BY 2, 1";
+            break;
+        case 'recaudos_tesoreria':
+            $date = date_sql('r.T132Fecha');
+            $columns = [['Fecha'], ['Recaudo'], ['Tercero'], ['Cuenta de caja o banco'], ['Valor', 'numero'], ['Observación']];
+            $source = "SELECT $date, CONCAT_WS('-', r.T132Agno, r.T132Prefijo, r.T132Numero),
+                    CONCAT_WS(' · ', r.T132Nit, NULLIF(" . contact_name('t') . ", '')),
+                    r.T132CuentaBanco, " . num_sql('r.T132Valor') . ", r.T132Observacion
+                FROM T132RECAUDO r CROSS JOIN c
+                LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = r.T132CodEmpresa AND t.T12Nit = r.T132Nit
+                WHERE r.T132CodEmpresa = c.empresa AND $date BETWEEN c.fecha_desde AND c.fecha_hasta
+                    AND (c.codigo = '' OR r.T132Nit = c.codigo)
+                ORDER BY 1, r.T132Prefijo, CAST(r.T132Numero AS UNSIGNED)";
+            break;
+        case 'recaudos':
+            $date = date_sql('a.T626Fecha');
+            $value = num_sql('a.T626Valor');
+            $withholding = num_sql('a.T626Retencion');
+            $columns = [['Fecha'], ['Abono'], ['Factura'], ['Cliente'], ['Vendedor'],
+                ['Valor', 'numero'], ['Retención', 'numero'], ['Observación']];
+            $source = "SELECT $date, CONCAT_WS('-', a.T626PrefijoAbono, a.T626NumAbono),
+                    CONCAT_WS('-', a.T626Prefijo, a.T626NumFactura),
+                    CONCAT_WS(' · ', a.T626CodTercero, NULLIF(" . contact_name('t') . ", '')),
+                    f.T604Vendedor, $value, $withholding, a.T626Observacion
+                FROM T626ABONO a CROSS JOIN c
+                JOIN T604FACTURA f ON f.T604CodEmpresa = a.T626CodEmpresa
+                  AND f.T604Prefijo = a.T626Prefijo AND f.T604NumFactura = a.T626NumFactura
+                LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = a.T626CodEmpresa AND t.T12Nit = a.T626CodTercero
+                WHERE a.T626CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
+                  AND $date BETWEEN c.fecha_desde AND c.fecha_hasta
+                  AND (c.codigo = '' OR a.T626CodTercero = c.codigo)";
+            foreach (['vendedor' => 'f.T604Vendedor', 'departamento' => 't.T12CodDpto', 'ciudad' => 't.T12CodCiudad'] as $clave => $column) {
+                if (($filters[$clave] ?? '') !== '') {
+                    $source .= " AND $column = ?";
+                    $params[] = $filters[$clave];
+                }
+            }
+            $source .= ' ORDER BY 1, 2, 3';
+            break;
+        case 'cobros':
+            $paid = num_sql('f.T604ValorPagado');
+            $returned_amount = returned_sql('f');
+            $due = date_sql('f.T604FechaVence');
+            $columns = [['Factura'], ['Cliente'], ['Fecha'], ['Vence'], ['Total', 'numero'], ['Pagado', 'numero'],
+                ['Devuelto', 'numero'], ['Saldo', 'numero'], ['Estado']];
+            $source = "SELECT CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura),
+                    CONCAT_WS(' · ', f.T604CodTercero, NULLIF(" . contact_name('t') . ", '')),
+                    f.T604Fecha, f.T604FechaVence, $invoice_total, $paid, $returned_amount AS devuelto,
+                    ($invoice_total - $paid - $returned_amount) AS balance,
+                    CASE WHEN $due < '$today' THEN 'Vencida' ELSE 'Abierta' END
+                FROM T604FACTURA f CROSS JOIN c
+                JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago AND p.T616Cartera = 'S'
+                LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = f.T604CodEmpresa AND t.T12Nit = f.T604CodTercero
+                WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
+                  AND (c.codigo = '' OR f.T604CodTercero = c.codigo)
+                HAVING balance > 0 ORDER BY 2, $due, 1";
+            break;
+        case 'utilidad_producto':
+        case 'utilidad_cliente':
+        case 'utilidad_vendedor':
+        case 'utilidad_factura':
+            $qty = num_sql('l.T605Cantidad');
+            $net = "($qty * " . num_sql('l.T605Valor') . ' - ' . num_sql('l.T605Descuento') . ')';
+            $cost = "($qty * " . num_sql('l.T605ValorCosto') . ')';
+            $no_cost = "SUM(IF(" . num_sql('l.T605ValorCosto') . " = 0, 1, 0))";
+            $margin = "IF(SUM($net) > 0, ROUND((SUM($net) - SUM($cost)) * 100 / SUM($net), 1), NULL)";
+            $measures = "SUM($net), SUM($cost), SUM($net) - SUM($cost), $margin, $no_cost";
+            $tail = [['Venta sin IVA', 'numero'], ['Costo', 'numero'], ['Utilidad', 'numero'], ['Margen %', 'numero'], ['Líneas sin costo', 'numero']];
+            $note = 'Venta sin IVA y con descuento, menos cantidad por costo unitario de cada línea. No incluye devoluciones de clientes. Una línea sin costo registrado cuenta como utilidad completa: revise la última columna.';
+            $from_sql = "FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa
+                  AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura
+                CROSS JOIN c LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = f.T604CodEmpresa AND t.T12Nit = f.T604CodTercero
+                WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
+                  AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta";
+            if ($kind === 'utilidad_producto') {
+                $columns = [['Código'], ['Producto'], ['Cantidad', 'numero'], ...$tail];
+                $source = "SELECT l.T605CodConcepto, $product_name, SUM($qty), $measures $from_sql
+                  AND (c.codigo = '' OR l.T605CodConcepto = c.codigo) GROUP BY c.empresa, l.T605CodConcepto ORDER BY 2, 1";
+            } elseif ($kind === 'utilidad_cliente') {
+                $columns = [['Cliente'], ...$tail];
+                $source = "SELECT CONCAT_WS(' · ', f.T604CodTercero, NULLIF(" . contact_name('t') . ", '')) AS nombre, $measures $from_sql
+                  AND (c.codigo = '' OR f.T604CodTercero = c.codigo) GROUP BY f.T604CodTercero, nombre ORDER BY 1";
+            } elseif ($kind === 'utilidad_vendedor') {
+                $columns = [['Vendedor'], ...$tail];
+                $source = "SELECT TRIM(f.T604Vendedor) AS vendedor, $measures $from_sql GROUP BY vendedor ORDER BY 1";
+            } else {
+                $columns = [['Factura'], ['Fecha'], ['Cliente'], ...$tail];
+                $source = "SELECT CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura) AS factura, f.T604Fecha,
+                    CONCAT_WS(' · ', f.T604CodTercero, NULLIF(" . contact_name('t') . ", '')) AS nombre, $measures $from_sql
+                  AND (c.codigo = '' OR f.T604CodTercero = c.codigo)
+                  GROUP BY f.T604Prefijo, f.T604NumFactura, f.T604Fecha, f.T604CodTercero, nombre ORDER BY MIN($invoice_date), 1";
+            }
+            break;
+        case 'cartera_edades':
+            $paid = num_sql('f.T604ValorPagado');
+            $returned_amount = returned_sql('f');
+            $due = date_sql('f.T604FechaVence');
+            $columns = [['Cliente'], ['Al día', 'numero'], ['1 a 30 días', 'numero'], ['31 a 60 días', 'numero'], ['61 a 90 días', 'numero'], ['Más de 90 días', 'numero'], ['Total', 'numero']];
+            $note = 'Saldo abierto de facturas a crédito, por los días que lleva vencida cada una a hoy. Es el mismo saldo de Cartera de clientes.';
+            $source = "SELECT cliente,
+                    SUM(IF(dias IS NULL OR dias <= 0, saldo, 0)), SUM(IF(dias BETWEEN 1 AND 30, saldo, 0)), SUM(IF(dias BETWEEN 31 AND 60, saldo, 0)),
+                    SUM(IF(dias BETWEEN 61 AND 90, saldo, 0)), SUM(IF(dias > 90, saldo, 0)), SUM(saldo)
+                FROM (SELECT CONCAT_WS(' · ', f.T604CodTercero, NULLIF(" . contact_name('t') . ", '')) AS cliente, f.T604CodTercero AS nit,
+                        DATEDIFF('$today', $due) AS dias, ($invoice_total - $paid - $returned_amount) AS saldo
+                    FROM T604FACTURA f CROSS JOIN c
+                    JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago AND p.T616Cartera = 'S'
+                    LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = f.T604CodEmpresa AND t.T12Nit = f.T604CodTercero
+                    WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
+                      AND (c.codigo = '' OR f.T604CodTercero = c.codigo)
+                    HAVING saldo > 0) x GROUP BY nit, cliente ORDER BY 1";
+            break;
+        case 'estado_cuenta':
+            $columns = [['Fecha'], ['Documento'], ['Detalle'], ['Cargo', 'numero'], ['Abono', 'numero'], ['Saldo del período', 'numero']];
+            $note = 'Facturas a crédito (cargo), abonos y devoluciones de cliente (abono) del período. El saldo acumula desde la fecha inicial.';
+            $paid_sql = num_sql('a.T626Valor');
+            $source = "SELECT fecha, documento, detalle, cargo, abono, SUM(cargo - abono) OVER (ORDER BY fecha_d, orden, documento) AS saldo FROM (
+                    SELECT 1 AS orden, $invoice_date AS fecha_d, f.T604Fecha AS fecha, CONCAT('Factura ', f.T604Prefijo, '-', f.T604NumFactura) AS documento,
+                        'Factura a crédito' AS detalle, $invoice_total AS cargo, 0 AS abono
+                    FROM T604FACTURA f CROSS JOIN c
+                    JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago AND p.T616Cartera = 'S'
+                    WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND f.T604CodTercero = c.codigo
+                      AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                    UNION ALL
+                    SELECT 2, " . date_sql('a.T626Fecha') . ", a.T626Fecha, CONCAT('Abono ', a.T626PrefijoAbono, '-', a.T626NumAbono),
+                        CONCAT('Abono a la factura ', a.T626Prefijo, '-', a.T626NumFactura), 0, $paid_sql
+                    FROM T626ABONO a CROSS JOIN c JOIN T604FACTURA f ON f.T604CodEmpresa = a.T626CodEmpresa
+                      AND f.T604Prefijo = a.T626Prefijo AND f.T604NumFactura = a.T626NumFactura
+                    WHERE a.T626CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND a.T626CodTercero = c.codigo
+                      AND " . date_sql('a.T626Fecha') . " BETWEEN c.fecha_desde AND c.fecha_hasta
+                    UNION ALL
+                    SELECT 3, " . date_sql('h.T611Fecha') . ", h.T611Fecha, CONCAT('Devolución ', h.T611NumeroDoc),
+                        CONCAT('Devolución de la factura ', h.T611Prefijo, '-', h.T611NumFactura), 0, " . num_sql('h.T611ValorTtFactura') . "
+                    FROM T611DOCUMENTO h CROSS JOIN c JOIN T604FACTURA f ON f.T604CodEmpresa = h.T611CodEmpresa
+                      AND f.T604Prefijo = h.T611Prefijo AND f.T604NumFactura = h.T611NumFactura
+                    JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago AND p.T616Cartera = 'S'
+                    WHERE h.T611CodEmpresa = c.empresa AND h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S'
+                      AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND f.T604CodTercero = c.codigo
+                      AND " . date_sql('h.T611Fecha') . " BETWEEN c.fecha_desde AND c.fecha_hasta
+                ) m ORDER BY fecha_d, orden, documento";
+            break;
+        case 'no_vendidos':
+            $columns = [['Código'], ['Producto'], ['Última venta']];
+            $note = 'Productos sin ninguna venta en el período. La última venta mira todo el historial; Nunca vendido es un producto sin facturas.';
+            $source = "SELECT p.T603Codigo, MIN(TRIM(p.T603Nombre)), COALESCE(DATE_FORMAT(MAX(u.ult), '%d/%m/%Y'), 'Nunca vendido')
+                FROM T603CONCEPTO p CROSS JOIN c
+                LEFT JOIN (SELECT l.T605CodEmpresa AS emp, l.T605CodConcepto AS cod, MAX($invoice_date) AS ult,
+                        SUM($invoice_date BETWEEN c2.fecha_desde AND c2.fecha_hasta) AS en_periodo
+                    FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa
+                      AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura
+                    CROSS JOIN c c2 WHERE COALESCE(f.T604Cancelado, 'N') <> 'S' GROUP BY l.T605CodEmpresa, l.T605CodConcepto) u
+                  ON u.emp = p.T603CodEmpresa AND u.cod = p.T603Codigo
+                WHERE p.T603CodEmpresa = c.empresa AND COALESCE(u.en_periodo, 0) = 0
+                  AND (c.codigo = '' OR p.T603Codigo = c.codigo)
+                GROUP BY p.T603Codigo ORDER BY 3 DESC, 2";
+            break;
+        case 'remisiones_pendientes':
+            $open = '(' . num_sql('d.Cantidad') . ' - ' . num_sql('d.Facturado') . ' - ' . num_sql('d.Devuelto') . ')';
+            $columns = [['Remisión'], ['Fecha'], ['Tercero'], ['Código'], ['Producto'], ['Pendiente', 'numero'], ['Valor pendiente', 'dinero']];
+            $note = 'Lo que salió de la bodega con remisión y todavía no se factura ni se devuelve. No usa el período: muestra lo pendiente hoy.';
+            $source = "SELECT d.Numero, r.Fecha, " . contact_name('t') . ", d.Concepto,
+                    (SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = d.Empresa AND p.T603Codigo = d.Concepto ORDER BY p.T603CodTemporada LIMIT 1),
+                    $open, ROUND($open * (" . num_sql('d.Valor') . " * (1 + " . num_sql('d.PorcIVA') . " / 100) - " . num_sql('d.Descuento') . " / " . num_sql('d.Cantidad') . "), 0)
+                FROM SORI_REMISIONDET d CROSS JOIN c
+                JOIN SORI_REMISION r ON r.Empresa = d.Empresa AND r.Numero = d.Numero AND r.Anulada <> 'S'
+                LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = r.Empresa AND t.T12Nit = r.Tercero
+                WHERE d.Empresa = c.empresa AND $open > 0 AND (c.codigo = '' OR r.Tercero = c.codigo)
+                ORDER BY " . date_sql('r.Fecha') . ", CAST(d.Numero AS UNSIGNED), CAST(d.Consecutivo AS UNSIGNED)";
+            break;
+        case 'docs_descuadrados':
+        case 'docs_sin_tercero':
+        case 'docs_sin_centro':
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $from_lines = "FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                JOIN c ON 1 = 1 LEFT JOIN T100CUENTA a ON a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = m.T106CodCta
+                WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND $journal_date BETWEEN c.fecha_desde AND c.fecha_hasta";
+            if ($kind === 'docs_descuadrados') {
+                $columns = [['Tipo'], ['Número'], ['Fecha'], ['Débito', 'numero'], ['Crédito', 'numero'], ['Diferencia', 'numero']];
+                $note = 'Documentos contables del período con una diferencia superior a 0,50 entre débitos y créditos.';
+                $source = "SELECT m.T106CodTipoDoc, m.T106NumeroDoc, DATE_FORMAT(MIN($journal_date), '%d/%m/%Y'), SUM($deb), SUM($cre), SUM($deb - $cre) $from_lines
+                    GROUP BY m.T106CodEmpresa, m.T106Agno, m.T106CodTipoDoc, m.T106NumeroDoc HAVING ABS(SUM($deb - $cre)) > 0.5 ORDER BY 1, CAST(m.T106NumeroDoc AS UNSIGNED)";
+            } else {
+                $missing = $kind === 'docs_sin_tercero' ? "a.T100Tercero = 'S' AND TRIM(COALESCE(m.T106Nit, '')) = ''" : "a.T100CentroCosto = 'S' AND TRIM(COALESCE(m.T106CodCentro, '')) = ''";
+                $columns = [['Tipo'], ['Número'], ['Fecha'], ['Cuenta'], ['Débito', 'numero'], ['Crédito', 'numero']];
+                $note = $kind === 'docs_sin_tercero' ? 'Movimientos de cuentas que exigen tercero y no lo tienen.' : 'Movimientos de cuentas que exigen centro de costo y no lo tienen.';
+                $source = "SELECT m.T106CodTipoDoc, m.T106NumeroDoc, DATE_FORMAT($journal_date, '%d/%m/%Y'), m.T106CodCta, $deb, $cre $from_lines AND $missing
+                    ORDER BY 1, CAST(m.T106NumeroDoc AS UNSIGNED), CAST(m.T106ConsecCta AS UNSIGNED)";
+            }
+            break;
+        case 'gastos_pagados':
+            $columns = [['Pago'], ['Fecha'], ['Tercero'], ['Cuenta'], ['Causación'], ['Valor', 'numero']];
+            $note = 'Pagos de gastos del período, sin los anulados: lo que salió de caja y bancos por gastos diarios.';
+            $source = "SELECT g.T129Numero, g.T129Fecha, TRIM(g.T129Nit), g.T129CuentaBanco,
+                    COALESCE((SELECT CONCAT(p.T130AgnoCausacion, '-', p.T130NumCausacion) FROM T130PAGOCAUSACION p WHERE p.T130CodEmpresa = g.T129CodEmpresa AND p.T130Agno = g.T129Agno AND p.T130Numero = g.T129Numero LIMIT 1), 'Directo'),
+                    " . num_sql('g.T129ValorNeto') . "
+                FROM T129PAGO g CROSS JOIN c WHERE g.T129CodEmpresa = c.empresa AND g.T129Anulado <> 'S' AND " . date_sql('g.T129Fecha') . " BETWEEN c.fecha_desde AND c.fecha_hasta
+                  AND (c.codigo = '' OR TRIM(g.T129Nit) = c.codigo) ORDER BY " . date_sql('g.T129Fecha') . ", CAST(g.T129Numero AS UNSIGNED)";
+            break;
+        case 'docs_anulados':
+            $columns = [['Tipo'], ['Número'], ['Fecha'], ['Concepto'], ['Aplicación']];
+            $note = 'Documentos contables marcados como anulados en el período.';
+            $source = "SELECT h.T104CodTipoDoc, h.T104NumeroDoc, h.T104Fecha, TRIM(h.T104Concepto), TRIM(h.T104Aplicacion) FROM T104DOCUMENTO h CROSS JOIN c
+                WHERE h.T104CodEmpresa = c.empresa AND h.T104Anulado = 'S' AND " . date_sql('h.T104Fecha') . " BETWEEN c.fecha_desde AND c.fecha_hasta
+                ORDER BY h.T104CodTipoDoc, CAST(h.T104NumeroDoc AS UNSIGNED)";
+            break;
+        case 'compras_grupo':
+        case 'compras_producto':
+            $quantity = num_sql('m.T612Cantidad');
+            $cost = num_sql('m.T612ValorArticulo');
+            $vat = num_sql('m.T612ValorIVA');
+            $by_group = $kind === 'compras_grupo';
+            $code = $by_group ? "COALESCE(g.T621Codigo, '')" : 'TRIM(m.T612CodArticulo)';
+            $name = $by_group ? "COALESCE(g.T621Nombre, 'Sin grupo contable')" :
+                "(SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = h.T611CodEmpresa
+                  AND p.T603Codigo = $code ORDER BY p.T603CodTemporada LIMIT 1)";
+            $group_join = $by_group ? "LEFT JOIN T621GRUPOCONTAB g ON g.T621Codigo = (
+                SELECT xg.T623CodGrupo FROM T623CONCEPTOxGRUPO xg WHERE xg.T623CodEmpresa = m.T612CodEmpresa
+                  AND xg.T623CodConcepto = TRIM(m.T612CodArticulo) ORDER BY xg.T623CodGrupo LIMIT 1)" : '';
+            $measure = $by_group ? 'COUNT(*)' : "SUM($quantity)";
+            $columns = [['Código'], [$by_group ? 'Grupo contable' : 'Producto'],
+                [$by_group ? 'Líneas' : 'Cantidad', 'numero'], ['Base bruta', 'numero'], ['IVA registrado', 'numero']];
+            $note = 'Compras vigentes del período. La base bruta excluye el IVA y se calcula antes de descuentos.';
+            $source = "SELECT $code, $name, $measure, SUM($quantity * $cost), SUM($vat)
+                FROM T611DOCUMENTO h JOIN T617TIPOTRANSACCION x ON x.T617Codigo = h.T611TipoTransaccion
+                  AND x.T617Tipo = 'E' AND x.T617Nombre LIKE 'COMPRA%'
+                JOIN T612MOVIMIENTO m ON m.T612CodEmpresa = h.T611CodEmpresa AND m.T612Agno = h.T611Agno
+                  AND m.T612TipoTransaccion = h.T611TipoTransaccion AND m.T612NumeroDoc = h.T611NumeroDoc
+                $group_join CROSS JOIN c WHERE h.T611CodEmpresa = c.empresa AND COALESCE(h.T611Anular, 'N') <> 'S'
+                  AND " . date_sql('h.T611Fecha') . " BETWEEN c.fecha_desde AND c.fecha_hasta
+                  AND (c.codigo = '' OR $code = c.codigo)
+                GROUP BY h.T611CodEmpresa, $code, " . ($by_group ? $name : $code) . " ORDER BY 4 DESC, 1";
+            break;
+        case 'compras_proveedor':
+            $columns = [['Proveedor'], ['Nombre'], ['Compras', 'numero'], ['Base', 'numero'], ['IVA', 'numero'], ['Total', 'numero']];
+            $note = 'Compras del período por proveedor, sin las anuladas.';
+            $source = "SELECT h.T611CodProveedor, " . contact_name('t') . ", COUNT(*), SUM(" . num_sql('h.T611ValorBase') . "), SUM(" . num_sql('h.T611ValorIVA') . "), SUM(" . num_sql('h.T611ValorTtFactura') . ")
+                FROM T611DOCUMENTO h JOIN T617TIPOTRANSACCION x ON x.T617Codigo = h.T611TipoTransaccion AND x.T617Tipo = 'E' AND x.T617Nombre LIKE 'COMPRA%'
+                CROSS JOIN c LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = h.T611CodEmpresa AND t.T12Nit = h.T611CodProveedor
+                WHERE h.T611CodEmpresa = c.empresa AND COALESCE(h.T611Anular, 'N') <> 'S' AND " . date_sql('h.T611Fecha') . " BETWEEN c.fecha_desde AND c.fecha_hasta
+                GROUP BY h.T611CodProveedor, h.T611CodEmpresa, " . contact_name('t') . " ORDER BY 6 DESC";
+            break;
+        case 'auditoria':
+            $columns = [['Fecha'], ['Hora'], ['Usuario'], ['Tipo'], ['Detalle']];
+            $note = 'Registro de lo que cada usuario guardó o borró en los documentos.';
+            $source = "SELECT a.Fecha, a.Hora, a.Usuario, COALESCE(NULLIF(TRIM(ty.Nombre), ''), a.TipoAuditoria), a.Detalle
+                FROM CAUDITORIA a CROSS JOIN c LEFT JOIN CTIPOAUDITORIA ty ON ty.Codigo = a.TipoAuditoria
+                WHERE " . date_sql('a.Fecha') . " BETWEEN c.fecha_desde AND c.fecha_hasta
+                  AND (c.codigo = '' OR a.Usuario = c.codigo)
+                ORDER BY " . date_sql('a.Fecha') . ", a.Hora";
+            break;
+        case 'inventario':
+            $qty_in = num_sql('s.T637CantEntrada');
+            $qty_out = num_sql('s.T637CantSalida');
+            $columns = [['Código'], ['Producto'], ['Bodega'], ['Entradas', 'numero'], ['Salidas', 'numero'], ['Existencias', 'numero']];
+            $source = "SELECT s.T637CodConcepto,
+                    (SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = s.T637CodEmpresa
+                      AND p.T603Codigo = s.T637CodConcepto ORDER BY p.T603CodTemporada LIMIT 1),
+                    s.T637CodCentro, $qty_in, $qty_out, $qty_in - $qty_out
+                FROM T637TOTALES s CROSS JOIN c WHERE s.T637CodEmpresa = c.empresa
+                  AND (c.codigo = '' OR s.T637CodConcepto = c.codigo)
+                ORDER BY 1, 3";
+            break;
+        case 'hoja_conteo':
+            $qty_in = num_sql('s.T637CantEntrada');
+            $qty_out = num_sql('s.T637CantSalida');
+            $columns = [['Código'], ['Producto'], ['Bodega'], ['Existencias', 'numero'], ['Conteo'], ['Diferencia']];
+            $note = 'Imprima la hoja, anote el conteo físico y la diferencia. Para corregir una diferencia grabe un ajuste en Inventario.';
+            $source = "SELECT s.T637CodConcepto,
+                    (SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = s.T637CodEmpresa
+                      AND p.T603Codigo = s.T637CodConcepto ORDER BY p.T603CodTemporada LIMIT 1),
+                    s.T637CodCentro, $qty_in - $qty_out, '', ''
+                FROM T637TOTALES s CROSS JOIN c WHERE s.T637CodEmpresa = c.empresa
+                  AND (c.codigo = '' OR s.T637CodConcepto = c.codigo)
+                ORDER BY 1, 3";
+            break;
+        case 'movimientos':
+            $sale_qty = num_sql('l.T605Cantidad');
+            $stock_qty = num_sql('m.T612Cantidad');
+            $columns = [['Fecha'], ['Documento'], ['Movimiento'], ['Bodega'], ['Entradas', 'numero'], ['Salidas', 'numero']];
+            $note = 'El kardex muestra los movimientos disponibles para el producto en el período.';
+            $source = "SELECT $invoice_date, CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura), 'Factura de venta', l.T605CodCentro, 0, $sale_qty
+                FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa
+                  AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura CROSS JOIN c
+                WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
+                  AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta AND l.T605CodConcepto = c.codigo
+                UNION ALL
+                SELECT $purchase_date, CONCAT_WS('-', h.T611TipoTransaccion, h.T611NumeroDoc), x.T617Nombre,
+                    m.T612CodCentro, IF(x.T617Tipo IN ('E','D'), $stock_qty, 0), IF(x.T617Tipo IN ('S','B'), $stock_qty, 0)
+                FROM T611DOCUMENTO h JOIN T612MOVIMIENTO m ON m.T612CodEmpresa = h.T611CodEmpresa
+                  AND m.T612Agno = h.T611Agno AND m.T612TipoTransaccion = h.T611TipoTransaccion AND m.T612NumeroDoc = h.T611NumeroDoc
+                JOIN T617TIPOTRANSACCION x ON x.T617Codigo = h.T611TipoTransaccion AND x.T617Tipo IN ('E','D','S','B')
+                CROSS JOIN c
+                WHERE h.T611CodEmpresa = c.empresa AND COALESCE(h.T611Anular, 'N') <> 'S'
+                  AND $purchase_date BETWEEN c.fecha_desde AND c.fecha_hasta AND m.T612CodArticulo = c.codigo
+                ORDER BY 1, 2, 4";
+            break;
+        case 'pagos':
+            $net_sum = static fn(string $a): string => implode(' - ', array_map(
+                static fn(string $f): string => num_sql($a . '.T611' . $f),
+                ['ValorTtFactura', 'ValorReteRenta', 'ValorReteIVA', 'ValorReteICA']
+            ));
+            $net = $net_sum('h');
+            $ret = $net_sum('r');
+            $paid = num_sql('a.T628Valor') . ' + ' . num_sql('a.T628TotalDescuentos');
+            $rdate = date_sql('r.T611Fecha');
+            $prior_date = date_sql('other.T611Fecha');
+            $columns = [['Compra'], ['Proveedor'], ['Fecha'], ['Vence'], ['Valor neto', 'numero'], ['Pagado', 'numero'],
+                ['Devuelto', 'numero'], ['Saldo', 'numero'], ['Devoluciones por conciliar', 'numero']];
+            $note = 'Las devoluciones con más de una compra posible se muestran por conciliar.';
+            $source = ", purchases AS (
+                    SELECT h.*, $purchase_date AS documento_fecha, $net AS neto
+                    FROM T611DOCUMENTO h JOIN T617TIPOTRANSACCION x ON x.T617Codigo = h.T611TipoTransaccion
+                       AND x.T617Tipo = 'E' AND x.T617Nombre LIKE 'COMPRA%'
+                    CROSS JOIN c WHERE h.T611CodEmpresa = c.empresa AND COALESCE(h.T611Anular, 'N') <> 'S'
+                ), devolucion_coincidencias AS (
+                    SELECT r.T611Agno, r.T611NumeroDoc, $ret AS valor,
+                        COUNT(*) AS candidatos, MIN(other.T611Agno) AS compra_anio,
+                        r.T611Prefijo, r.T611NumFactura, r.T611CodProveedor
+                    FROM T611DOCUMENTO r JOIN purchases other ON other.T611CodEmpresa = r.T611CodEmpresa
+                      AND other.T611TipoTransaccion = r.T611Prefijo AND other.T611NumeroDoc = r.T611NumFactura
+                      AND other.T611CodProveedor = r.T611CodProveedor AND $prior_date <= $rdate
+                    WHERE r.T611TipoTransaccion = '3' AND COALESCE(r.T611Anular, 'N') <> 'S'
+                    GROUP BY r.T611Agno, r.T611NumeroDoc, valor, r.T611Prefijo, r.T611NumFactura, r.T611CodProveedor
+                ), paid AS (
+                    SELECT a.T628TipoTransaccion AS tipo, a.T628NumEntrada AS compra, a.T628AgnoFactura AS compra_anio,
+                           SUM($paid) AS valor
+                    FROM T628ABONOCOMPRA a CROSS JOIN c
+                    WHERE a.T628CodEmpresa = c.empresa AND a.T628TipoAbono = '0'
+                    GROUP BY tipo, compra, compra_anio
+                ), amounts AS (
+                    SELECT h.*, COALESCE(p.valor, 0) AS pagado_monto,
+                      COALESCE((SELECT SUM(r.valor) FROM devolucion_coincidencias r
+                        WHERE r.candidatos = 1 AND r.compra_anio = h.T611Agno
+                          AND r.T611Prefijo = h.T611TipoTransaccion AND r.T611NumFactura = h.T611NumeroDoc
+                          AND r.T611CodProveedor = h.T611CodProveedor), 0) AS devuelto_monto,
+                      (SELECT COUNT(*) FROM devolucion_coincidencias r WHERE r.candidatos > 1
+                        AND r.T611Prefijo = h.T611TipoTransaccion AND r.T611NumFactura = h.T611NumeroDoc
+                        AND r.T611CodProveedor = h.T611CodProveedor) AS uncertain
+                    FROM purchases h CROSS JOIN c
+                    JOIN T616TIPOFORMAPAGO f ON f.T616Codigo = h.T611FormaPago AND f.T616Cartera = 'S'
+                    LEFT JOIN paid p ON p.tipo = h.T611TipoTransaccion AND p.compra = h.T611NumeroDoc AND p.compra_anio = h.T611Agno
+                    WHERE c.codigo = '' OR h.T611CodProveedor = c.codigo
+                )
+                SELECT CONCAT_WS('-', h.T611Agno, h.T611TipoTransaccion, h.T611NumeroDoc),
+                    CONCAT_WS(' · ', h.T611CodProveedor, NULLIF(" . contact_name('t') . ", '')),
+                    h.T611Fecha, h.T611FechaVence, h.neto, h.pagado_monto, h.devuelto_monto,
+                    IF(h.uncertain > 0, NULL, h.neto - h.pagado_monto - h.devuelto_monto) AS balance, h.uncertain
+                FROM amounts h LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = h.T611CodEmpresa AND t.T12Nit = h.T611CodProveedor
+                HAVING balance > 0 OR h.uncertain > 0 ORDER BY 2, h.documento_fecha, 1";
+            break;
+        case 'bonos_saldos':
+            $value = num_sql('b.T709Valor');
+            $paid = bonus_applied_sql();
+            $columns = [['Número'], ['Fecha'], ['Tipo'], ['Cliente'], ['Valor', 'numero'], ['Aplicado', 'numero'], ['Saldo', 'numero']];
+            $source = "SELECT b.T709Numero, b.T709Fecha, b.T709Tipo,
+                    CONCAT_WS(' · ', b.T709CodCliente, NULLIF(" . contact_name('t') . ", '')),
+                    $value, $paid AS pagado, $value - $paid AS balance
+                FROM T709BONO b CROSS JOIN c
+                LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = b.T709CodEmpresa AND t.T12Nit = b.T709CodCliente
+                WHERE b.T709CodEmpresa = c.empresa AND (c.codigo = '' OR b.T709CodCliente = c.codigo)
+                HAVING balance <> 0 ORDER BY " . date_sql('b.T709Fecha') . ", CAST(b.T709Numero AS UNSIGNED)";
+            break;
+        case 'banco_revision':
+            $date = date_sql('m.T106Fecha');
+            $reconciled = date_sql('m.T106FechaConciliado');
+            $debit = num_sql('m.T106ValorDebito');
+            $credit = num_sql('m.T106ValorCredito');
+            $columns = [['Fecha'], ['Comprobante'], ['Referencia'], ['Detalle'], ['Débito', 'numero'],
+                ['Crédito', 'numero'], ['Fecha de conciliación']];
+            $source = "SELECT $date, CONCAT_WS('-', m.T106Agno, m.T106CodTipoDoc, m.T106NumeroDoc),
+                    m.T106Referencia, m.T106Detalle, $debit, $credit,
+                    CASE WHEN $reconciled BETWEEN '1900-01-02' AND c.fecha_hasta THEN $reconciled ELSE NULL END
+                FROM T106MOVIMIENTO m CROSS JOIN c
+                WHERE m.T106CodEmpresa = c.empresa AND m.T106CodCta = c.codigo
+                  AND $date BETWEEN c.fecha_desde AND c.fecha_hasta";
+            if (($filters['estado'] ?? '') === 'conciliado') {
+                $source .= " AND $reconciled BETWEEN '1900-01-02' AND c.fecha_hasta";
+            } elseif (($filters['estado'] ?? '') === 'pendiente') {
+                $source .= " AND ($reconciled IS NULL OR $reconciled <= '1900-01-01' OR $reconciled > c.fecha_hasta)";
+            }
+            $source .= ' ORDER BY 1, 2, CAST(m.T106ConsecCta AS UNSIGNED)';
+            break;
+        case 'libro':
+        case 'prueba':
+        case 'balance':
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $join = "FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa
+                        AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                     CROSS JOIN c
+                     LEFT JOIN T100CUENTA a ON a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno
+                        AND a.T100CodCta = m.T106CodCta
+                     WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S'
+                        AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)";
+            if ($kind === 'libro') {
+                $columns = [['Fecha'], ['Documento'], ['Cuenta'], ['Nombre de la cuenta'], ['Tercero'], ['Detalle'],
+                    ['Débito', 'numero'], ['Crédito', 'numero']];
+                $source = "SELECT h.T104Fecha, CONCAT_WS('-', h.T104CodTipoDoc, h.T104NumeroDoc), m.T106CodCta, a.T100Nombre,
+                              m.T106Nit, m.T106Detalle, $deb, $cre $join
+                           AND $journal_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                           ORDER BY m.T106CodCta, $journal_date, m.T106CodTipoDoc, m.T106NumeroDoc, m.T106ConsecCta";
+            } elseif ($kind === 'prueba') {
+                $columns = [['Cuenta'], ['Nombre de la cuenta'], ['Saldo inicial', 'numero'], ['Débito', 'numero'],
+                    ['Crédito', 'numero'], ['Saldo final', 'numero']];
+                $source = "SELECT m.T106CodCta, MAX(a.T100Nombre),
+                           SUM(IF($journal_date < c.fecha_desde, $deb - $cre, 0)),
+                           SUM(IF($journal_date >= c.fecha_desde, $deb, 0)), SUM(IF($journal_date >= c.fecha_desde, $cre, 0)),
+                           SUM($deb - $cre)
+                           $join AND $journal_date <= c.fecha_hasta AND m.T106Agno = YEAR(c.fecha_hasta)
+                           GROUP BY m.T106CodCta ORDER BY 1";
+            } else {
+                $columns = [['Cuenta'], ['Nombre de la cuenta'], ['Saldo', 'numero']];
+                $note = 'Saldos de activos, pasivos y patrimonio del ejercicio seleccionado.';
+                $result_label = 'Resultado del ejercicio';
+                $source = "SELECT m.T106CodCta, MAX(a.T100Nombre),
+                           SUM(IF(LEFT(m.T106CodCta, 1) = '1', $deb - $cre, $cre - $deb))
+                           $join AND $journal_date <= c.fecha_hasta AND m.T106Agno = YEAR(c.fecha_hasta)
+                           AND LEFT(m.T106CodCta, 1) IN ('1','2','3')
+                           GROUP BY m.T106CodCta
+                           UNION ALL
+                           SELECT '3-RESULT', ?, SUM($cre - $deb) $join
+                           AND $journal_date <= c.fecha_hasta AND m.T106Agno = YEAR(c.fecha_hasta)
+                           AND LEFT(m.T106CodCta, 1) IN ('4','5','6','7')
+                           HAVING COUNT(*) > 0 ORDER BY 1";
+                $params[] = $result_label;
+            }
+            break;
+        // ---- PuntoFactura reports (F6). The seller is an optional filter; sales exclude cancelled invoices.
+        case 'ventas_vendedor':
+            $columns = [['Vendedor'], ['Facturas', 'numero'], ['Total facturado', 'numero']];
+            $source = "SELECT CONCAT_WS(' · ', NULLIF(TRIM(f.T604Vendedor), ''), NULLIF(TRIM(v.T625Nombre), '')), COUNT(*), SUM($invoice_total)
+                FROM T604FACTURA f CROSS JOIN c LEFT JOIN T625VENDEDOR v ON v.T625Codigo = f.T604Vendedor
+                WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
+                  AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params) . '
+                GROUP BY f.T604Vendedor, v.T625Nombre ORDER BY 1';
+            break;
+        case 'ventas_ciudad':
+            $columns = [['Departamento'], ['Ciudad'], ['Facturas', 'numero'], ['Total facturado', 'numero']];
+            $note = 'Ventas del período por la ciudad del cliente, sin las facturas anuladas. «Sin ciudad» agrupa los clientes que no la tienen.';
+            $source = "SELECT COALESCE(NULLIF(TRIM(d.T19Nombre), ''), 'Sin departamento'), COALESCE(NULLIF(TRIM(y.T20Nombre), ''), 'Sin ciudad'), COUNT(*), SUM($invoice_total)
+                FROM T604FACTURA f CROSS JOIN c LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = f.T604CodEmpresa AND t.T12Nit = f.T604CodTercero
+                LEFT JOIN T20CIUDAD y ON y.T20Codigo = t.T12CodCiudad AND y.T20CodDpto = t.T12CodDpto LEFT JOIN T19DPTO d ON d.T19Codigo = t.T12CodDpto
+                WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                GROUP BY d.T19Nombre, y.T20Nombre ORDER BY 4 DESC";
+            break;
+        case 'ventas_tipo':
+        case 'ventas_vendedor_tipo':
+            $line_qty = num_sql('l.T605Cantidad');
+            $line_base = num_sql('l.T605Valor');
+            $line_vat = num_sql('l.T605ValorIVA');
+            $line_discount = num_sql('l.T605Descuento');
+            $product_type = "(SELECT TRIM(p.T603Tipo) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = l.T605CodEmpresa AND p.T603Codigo = l.T605CodConcepto ORDER BY p.T603CodTemporada LIMIT 1)";
+            $type_name = "CASE $product_type WHEN '1' THEN 'Artículo de bodega' WHEN '2' THEN 'Servicio' ELSE 'Sin tipo' END";
+            $per_seller = $kind === 'ventas_vendedor_tipo';
+            $columns = array_merge($per_seller ? [['Vendedor']] : [], [['Tipo de producto'], ['Ventas sin IVA', 'numero'], ['IVA', 'numero'], ['Descuentos', 'numero'], ['Total', 'numero']]);
+            $note = 'Ventas sin IVA es cantidad por valor base. El descuento de cada línea incluye IVA y se resta del total.';
+            $source = 'SELECT ' . ($per_seller ? "CONCAT_WS(' · ', NULLIF(TRIM(f.T604Vendedor), ''), NULLIF(TRIM(v.T625Nombre), '')), " : '')
+                . "$type_name, SUM($line_qty * $line_base), SUM($line_vat), SUM($line_discount), SUM($line_qty * $line_base + $line_vat - $line_discount)
+                FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura
+                CROSS JOIN c LEFT JOIN T625VENDEDOR v ON v.T625Codigo = f.T604Vendedor
+                WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
+                  AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params)
+                . ($per_seller ? ' GROUP BY f.T604Vendedor, v.T625Nombre, 2 ORDER BY 1, 2' : ' GROUP BY 1 ORDER BY 1');
+            break;
+        case 'facturas_resumen':
+            $invoice_vat = num_sql('f.T604TotalIVA');
+            $invoice_discount = num_sql('f.T604TotalDescuento');
+            $columns = [['Forma de pago'], ['Factura'], ['Fecha'], ['Cliente'], ['Valor sin IVA', 'numero'], ['Descuentos', 'numero'],
+                ['Sin IVA menos descuentos', 'numero'], ['IVA', 'numero'], ['Total', 'numero'], ['Estado']];
+            $note = 'Incluye las facturas anuladas, marcadas en la columna Estado.';
+            $source = "SELECT TRIM(p.T616Nombre), CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura), f.T604Fecha,
+                    CONCAT_WS(' · ', f.T604CodTercero, NULLIF(" . contact_name('t') . ", '')),
+                    $invoice_total - $invoice_vat + $invoice_discount, $invoice_discount, $invoice_total - $invoice_vat, $invoice_vat, $invoice_total,
+                    IF(COALESCE(f.T604Cancelado, 'N') = 'S', 'Anulada', 'Activa')
+                FROM T604FACTURA f CROSS JOIN c
+                LEFT JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago
+                LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = f.T604CodEmpresa AND t.T12Nit = f.T604CodTercero
+                WHERE f.T604CodEmpresa = c.empresa AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                  AND (c.codigo = '' OR f.T604CodTercero = c.codigo)" . report_condition('f.T604CodFormaPago', 'forma', $filters, $params)
+                . ' ORDER BY 1, ' . $invoice_date . ', CAST(f.T604NumFactura AS UNSIGNED)';
+            break;
+        case 'impacto':
+            $line_qty = num_sql('l.T605Cantidad');
+            $columns = [['Cliente'], ['Veces que compró', 'numero'], ['Cantidad', 'numero'], ['Primera compra'], ['Última compra']];
+            $note = 'Cuenta las facturas activas del período en las que cada cliente compró el producto.';
+            $source = "SELECT CONCAT_WS(' · ', f.T604CodTercero, NULLIF(" . contact_name('t') . ", '')), COUNT(DISTINCT f.T604Prefijo, f.T604NumFactura),
+                    SUM($line_qty), DATE_FORMAT(MIN($invoice_date), '%d/%m/%Y'), DATE_FORMAT(MAX($invoice_date), '%d/%m/%Y')
+                FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura
+                CROSS JOIN c LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = f.T604CodEmpresa AND t.T12Nit = f.T604CodTercero
+                WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND l.T605CodConcepto = c.codigo
+                  AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params) . '
+                GROUP BY f.T604CodTercero, t.T12RazonSocial, t.T12Nombre, t.T12Nombre2, t.T12Apellido, t.T12Apellido2 ORDER BY 2 DESC, 1';
+            break;
+        case 'rotacion':
+            $line_qty = num_sql('l.T605Cantidad');
+            $returned = num_sql('m.T612Cantidad');
+            $columns = [['Código'], ['Producto'], ['Vendido', 'numero'], ['Devuelto', 'numero'], ['Neto', 'numero']];
+            $note = 'Vendido: facturas activas. Devuelto: devoluciones de clientes del período. Sin código se listan todos los productos con movimiento.';
+            $x_name = '(SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = x.empresa AND p.T603Codigo = x.codigo ORDER BY p.T603CodTemporada LIMIT 1)';
+            $source = "SELECT x.codigo, $x_name, SUM(x.vendido), SUM(x.devuelto), SUM(x.vendido) - SUM(x.devuelto)
+                FROM (
+                    SELECT l.T605CodConcepto AS codigo, $line_qty AS vendido, 0 AS devuelto, c.empresa AS empresa
+                    FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura
+                    CROSS JOIN c WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
+                      AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta AND (c.codigo = '' OR l.T605CodConcepto = c.codigo)
+                    UNION ALL
+                    SELECT m.T612CodArticulo, 0, $returned, c.empresa
+                    FROM T611DOCUMENTO h JOIN T612MOVIMIENTO m ON m.T612CodEmpresa = h.T611CodEmpresa AND m.T612Agno = h.T611Agno
+                      AND m.T612TipoTransaccion = h.T611TipoTransaccion AND m.T612NumeroDoc = h.T611NumeroDoc
+                    CROSS JOIN c WHERE h.T611CodEmpresa = c.empresa AND h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S'
+                      AND $purchase_date BETWEEN c.fecha_desde AND c.fecha_hasta AND (c.codigo = '' OR m.T612CodArticulo = c.codigo)
+                ) x GROUP BY x.empresa, x.codigo ORDER BY 2, 1";
+            break;
+        case 'iva_ventas':
+            $columns = [['Prefijo'], ['% IVA', 'numero'], ['Base ventas', 'numero'], ['IVA ventas', 'numero'], ['Base devoluciones', 'numero'],
+                ['IVA devoluciones', 'numero'], ['Base neta', 'numero'], ['Total neto con IVA', 'numero']];
+            $note = 'Agrupa por prefijo de la factura y porcentaje de IVA. Las devoluciones se asignan al prefijo de su factura.';
+            $source = "SELECT x.prefijo, x.porc, SUM(x.base_v), SUM(x.iva_v), SUM(x.base_d), SUM(x.iva_d), SUM(x.base_v) - SUM(x.base_d), SUM(x.base_v + x.iva_v - x.base_d - x.iva_d)
+                FROM (
+                    SELECT f.T604Prefijo AS prefijo, " . num_sql('l.T605PorcIVA') . " AS porc, " . num_sql('l.T605Cantidad') . ' * ' . num_sql('l.T605Valor') . " AS base_v,
+                        " . num_sql('l.T605ValorIVA') . " AS iva_v, 0 AS base_d, 0 AS iva_d
+                    FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura
+                    CROSS JOIN c WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                    UNION ALL
+                    SELECT h.T611Prefijo, " . num_sql('m.T612PorcIVA') . ", 0, 0, " . num_sql('m.T612Cantidad') . ' * ' . num_sql('m.T612ValorArticulo') . ", " . num_sql('m.T612ValorIVA') . "
+                    FROM T611DOCUMENTO h JOIN T612MOVIMIENTO m ON m.T612CodEmpresa = h.T611CodEmpresa AND m.T612Agno = h.T611Agno
+                      AND m.T612TipoTransaccion = h.T611TipoTransaccion AND m.T612NumeroDoc = h.T611NumeroDoc
+                    CROSS JOIN c WHERE h.T611CodEmpresa = c.empresa AND h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S'
+                      AND $purchase_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                ) x GROUP BY x.prefijo, x.porc ORDER BY 1, 2";
+            break;
+        case 'cierre_caja':
+            $columns = [['Vendedor'], ['Efectivo', 'numero'], ['Otros medios de pago', 'numero'], ['Crédito', 'numero'], ['Bonos', 'numero'], ['Total ventas', 'numero'], ['Abonos recibidos', 'numero']];
+            $note = 'Efectivo es la forma de pago 1. Otros medios son las formas sin cartera distintas de efectivo y bonos. Los gastos del día no se incluyen.';
+            $payment_date = date_sql('a.T626Fecha');
+            $bonus_payments = bonus_payment_codes_sql();
+            $bonus_first = "f.T604CodFormaPago IN $bonus_payments";
+            $bonus_second = "f.T604CodFormaPago2 IN $bonus_payments";
+            $bonus_value = '(IF(' . $bonus_first . ', ' . num_sql('f.T604TotalFormaPago1') . ', 0) + IF('
+                . $bonus_second . ', ' . num_sql('f.T604TotalFormaPago2') . ', 0))';
+            $other_value = "($invoice_total - $bonus_value)";
+            $normal_payment = "IF($bonus_first, f.T604CodFormaPago2, f.T604CodFormaPago)";
+            $source = "SELECT CONCAT_WS(' · ', NULLIF(TRIM(x.vendedor), ''), NULLIF(TRIM(v.T625Nombre), '')), SUM(x.efectivo), SUM(x.otros), SUM(x.credito),
+                    SUM(x.bonos), SUM(x.efectivo + x.otros + x.credito + x.bonos), SUM(x.abonos)
+                FROM (
+                    SELECT f.T604Vendedor AS vendedor, IF(p.T616Cartera <> 'S' AND $normal_payment = '1', $other_value, 0) AS efectivo,
+                        IF(p.T616Cartera <> 'S' AND $normal_payment <> '1', $other_value, 0) AS otros,
+                        IF(p.T616Cartera = 'S', $other_value, 0) AS credito, $bonus_value AS bonos, 0 AS abonos
+                    FROM T604FACTURA f CROSS JOIN c LEFT JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = $normal_payment
+                    WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params) . "
+                    UNION ALL
+                    SELECT f.T604Vendedor, 0, 0, 0, 0, " . num_sql('a.T626Valor') . "
+                    FROM T626ABONO a JOIN T604FACTURA f ON f.T604CodEmpresa = a.T626CodEmpresa AND f.T604Prefijo = a.T626Prefijo AND f.T604NumFactura = a.T626NumFactura
+                    CROSS JOIN c WHERE a.T626CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND $payment_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params) . "
+                ) x LEFT JOIN T625VENDEDOR v ON v.T625Codigo = x.vendedor GROUP BY x.vendedor, v.T625Nombre ORDER BY 1";
+            break;
+        case 'diario':
+            $line_qty = num_sql('l.T605Cantidad');
+            $line_base = num_sql('l.T605Valor');
+            $line_vat = num_sql('l.T605ValorIVA');
+            $columns = [['Fecha'], ['Prefijo'], ['Factura inicial'], ['Factura final'], ['Facturas', 'numero'], ['Ventas gravadas', 'numero'], ['Ventas sin IVA', 'numero'], ['IVA', 'numero'], ['Total', 'numero']];
+            $note = 'Informe diario por prefijo. Gravadas son las líneas con IVA; sin IVA son las exentas o excluidas.';
+            $source = "SELECT DATE_FORMAT($invoice_date, '%d/%m/%Y'), f.T604Prefijo, MIN(CAST(f.T604NumFactura AS UNSIGNED)), MAX(CAST(f.T604NumFactura AS UNSIGNED)), COUNT(DISTINCT f.T604NumFactura),
+                    SUM(IF($line_vat > 0, $line_qty * $line_base, 0)), SUM(IF($line_vat > 0, 0, $line_qty * $line_base)), SUM($line_vat),
+                    SUM($line_qty * $line_base + $line_vat - " . num_sql('l.T605Descuento') . ")
+                FROM T604FACTURA f LEFT JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura
+                CROSS JOIN c WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params) . "
+                GROUP BY $invoice_date, f.T604Prefijo ORDER BY $invoice_date, 2";
+            break;
+        case 'devoluciones_clientes':
+            $columns = [['Fecha'], ['Devolución'], ['Código'], ['Producto'], ['Cantidad', 'numero'], ['Valor unitario sin IVA', 'numero'], ['IVA', 'numero'], ['Total con IVA', 'numero']];
+            $source = "SELECT h.T611Fecha, CONCAT_WS('-', h.T611TipoTransaccion, h.T611NumeroDoc), m.T612CodArticulo,
+                    (SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = h.T611CodEmpresa AND p.T603Codigo = m.T612CodArticulo ORDER BY p.T603CodTemporada LIMIT 1),
+                    " . num_sql('m.T612Cantidad') . ", " . num_sql('m.T612ValorArticulo') . ", " . num_sql('m.T612ValorIVA') . ",
+                    " . num_sql('m.T612Cantidad') . ' * ' . num_sql('m.T612ValorArticulo') . ' + ' . num_sql('m.T612ValorIVA') . "
+                FROM T611DOCUMENTO h JOIN T612MOVIMIENTO m ON m.T612CodEmpresa = h.T611CodEmpresa AND m.T612Agno = h.T611Agno
+                  AND m.T612TipoTransaccion = h.T611TipoTransaccion AND m.T612NumeroDoc = h.T611NumeroDoc
+                CROSS JOIN c WHERE h.T611CodEmpresa = c.empresa AND h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S'
+                  AND $purchase_date BETWEEN c.fecha_desde AND c.fecha_hasta AND (c.codigo = '' OR m.T612CodArticulo = c.codigo)
+                ORDER BY $purchase_date, 2, m.T612Consecutivo";
+            break;
+        case 'comision_contado':
+        case 'comision_credito':
+            $credit = $kind === 'comision_credito';
+            $invoice_vat = num_sql('f.T604TotalIVA');
+            $invoice_discount = num_sql('f.T604TotalDescuento');
+            $return_base = '(SELECT COALESCE(SUM(' . num_sql('d.T611ValorBase') . "), 0) FROM T611DOCUMENTO d WHERE d.T611CodEmpresa = f.T604CodEmpresa AND d.T611TipoTransaccion = '6'
+                AND COALESCE(d.T611Anular, 'N') <> 'S' AND d.T611Prefijo = f.T604Prefijo AND d.T611NumFactura = f.T604NumFactura)";
+            $percent = '(SELECT ' . num_sql($credit ? 'e.T10ComisionCredito' : 'e.T10ComisionContado') . ' FROM T10EMPRESA e WHERE e.T10CodEmpresa = c.empresa)';
+            $columns = [['Vendedor'], ['Factura'], ['Fecha'], ['Total', 'numero'], ['IVA', 'numero'], ['Descuento', 'numero'], ['Devoluciones sin IVA', 'numero'], ['Base', 'numero'], ['% comisión', 'numero'], ['Comisión', 'numero']];
+            $note = 'Base: total de la factura menos IVA y menos devoluciones sin IVA; el total ya descuenta el descuento. El porcentaje sale de la empresa.';
+            $source = "SELECT CONCAT_WS(' · ', NULLIF(TRIM(f.T604Vendedor), ''), NULLIF(TRIM(v.T625Nombre), '')), CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura), f.T604Fecha,
+                    $invoice_total, $invoice_vat, $invoice_discount, $return_base, $invoice_total - $invoice_vat - $return_base, $percent,
+                    ROUND(($invoice_total - $invoice_vat - $return_base) * $percent / 100, 2)
+                FROM T604FACTURA f CROSS JOIN c JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago AND p.T616Cartera = '" . ($credit ? 'S' : 'N') . "'
+                LEFT JOIN T625VENDEDOR v ON v.T625Codigo = f.T604Vendedor
+                WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params) . "
+                ORDER BY 1, $invoice_date, CAST(f.T604NumFactura AS UNSIGNED)";
+            break;
+        case 'comision_recaudo':
+            $payment_date = date_sql('a.T626Fecha');
+            $value = num_sql('a.T626Valor');
+            $invoice_vat = num_sql('f.T604TotalIVA');
+            $vat_payment = "IF($invoice_total > 0, $value * $invoice_vat / $invoice_total, 0)";
+            $percent = '(SELECT ' . num_sql('e.T10ComisionRecaudo') . ' FROM T10EMPRESA e WHERE e.T10CodEmpresa = c.empresa)';
+            $columns = [['Vendedor'], ['Factura'], ['Abono'], ['Fecha'], ['Recaudo', 'numero'], ['IVA del recaudo', 'numero'], ['Base', 'numero'], ['% comisión', 'numero'], ['Comisión', 'numero']];
+            $note = 'El IVA del recaudo es proporcional al IVA de la factura. Base: recaudo menos su IVA.';
+            $source = "SELECT CONCAT_WS(' · ', NULLIF(TRIM(f.T604Vendedor), ''), NULLIF(TRIM(v.T625Nombre), '')), CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura),
+                    CONCAT_WS('-', a.T626PrefijoAbono, a.T626NumAbono), a.T626Fecha, $value, $vat_payment, $value - $vat_payment, $percent, ROUND(($value - $vat_payment) * $percent / 100, 2)
+                FROM T626ABONO a JOIN T604FACTURA f ON f.T604CodEmpresa = a.T626CodEmpresa AND f.T604Prefijo = a.T626Prefijo AND f.T604NumFactura = a.T626NumFactura
+                CROSS JOIN c LEFT JOIN T625VENDEDOR v ON v.T625Codigo = f.T604Vendedor
+                WHERE a.T626CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND $payment_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params) . "
+                ORDER BY 1, $payment_date, 3";
+            break;
+        case 'comision_articulo':
+            $line_qty = num_sql('l.T605Cantidad');
+            $line_base = num_sql('l.T605Valor');
+            $line_vat = num_sql('l.T605ValorIVA');
+            $line_discount = num_sql('l.T605Descuento');
+            $columns = [['Vendedor'], ['Código'], ['Producto'], ['Cantidad', 'numero'], ['Ventas sin IVA', 'numero'], ['IVA', 'numero'], ['Descuento', 'numero'], ['Devoluciones sin IVA', 'numero'], ['% comisión', 'numero'], ['Base', 'numero'], ['Comisión', 'numero']];
+            $note = 'Base: ventas sin IVA menos descuento menos devoluciones sin IVA. El porcentaje sale de cada producto.';
+            $source = "SELECT CONCAT_WS(' · ', NULLIF(TRIM(z.vendedor), ''), NULLIF(TRIM(v.T625Nombre), '')), z.codigo,
+                    (SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = z.empresa AND p.T603Codigo = z.codigo ORDER BY p.T603CodTemporada LIMIT 1),
+                    SUM(z.cantidad), SUM(z.base), SUM(z.iva), SUM(z.descuento), SUM(z.devolucion), z.porc,
+                    SUM(z.base - z.descuento - z.devolucion), ROUND(SUM(z.base - z.descuento - z.devolucion) * z.porc / 100, 2)
+                FROM (
+                    SELECT f.T604Vendedor AS vendedor, l.T605CodConcepto AS codigo, c.empresa AS empresa, $line_qty AS cantidad, $line_qty * $line_base AS base,
+                        $line_vat AS iva, $line_discount AS descuento, 0 AS devolucion,
+                        (SELECT " . num_sql('p.T603PorcComision') . " FROM T603CONCEPTO p WHERE p.T603CodEmpresa = c.empresa AND p.T603Codigo = l.T605CodConcepto ORDER BY p.T603CodTemporada LIMIT 1) AS porc
+                    FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura
+                    CROSS JOIN c WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params) . "
+                    UNION ALL
+                    SELECT f.T604Vendedor, m.T612CodArticulo, c.empresa, 0, 0, 0, 0, " . num_sql('m.T612Cantidad') . ' * ' . num_sql('m.T612ValorArticulo') . ",
+                        (SELECT " . num_sql('p.T603PorcComision') . " FROM T603CONCEPTO p WHERE p.T603CodEmpresa = c.empresa AND p.T603Codigo = m.T612CodArticulo ORDER BY p.T603CodTemporada LIMIT 1)
+                    FROM T611DOCUMENTO h JOIN T612MOVIMIENTO m ON m.T612CodEmpresa = h.T611CodEmpresa AND m.T612Agno = h.T611Agno AND m.T612TipoTransaccion = h.T611TipoTransaccion AND m.T612NumeroDoc = h.T611NumeroDoc
+                    JOIN T604FACTURA f ON f.T604CodEmpresa = h.T611CodEmpresa AND f.T604Prefijo = h.T611Prefijo AND f.T604NumFactura = h.T611NumFactura
+                    CROSS JOIN c WHERE h.T611CodEmpresa = c.empresa AND h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S' AND $purchase_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params) . "
+                ) z LEFT JOIN T625VENDEDOR v ON v.T625Codigo = z.vendedor GROUP BY z.vendedor, v.T625Nombre, z.codigo, z.empresa, z.porc ORDER BY 1, 3";
+            break;
+        case 'compras_fecha':
+            $columns = [['Documento'], ['Fecha'], ['Factura del proveedor'], ['Proveedor'], ['Subtotal', 'numero'], ['IVA', 'numero'], ['Total', 'numero']];
+            $source = "SELECT CONCAT_WS('-', h.T611TipoTransaccion, h.T611NumeroDoc), h.T611Fecha, h.T611NumFactura,
+                    CONCAT_WS(' · ', h.T611CodProveedor, NULLIF(" . contact_name('t') . ", '')), " . num_sql('h.T611ValorBase') . ', ' . num_sql('h.T611ValorIVA') . ', ' . num_sql('h.T611ValorTtFactura') . "
+                FROM T611DOCUMENTO h JOIN T617TIPOTRANSACCION x ON x.T617Codigo = h.T611TipoTransaccion AND x.T617Tipo = 'E' AND x.T617Nombre LIKE 'COMPRA%'
+                CROSS JOIN c LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = h.T611CodEmpresa AND t.T12Nit = h.T611CodProveedor
+                WHERE h.T611CodEmpresa = c.empresa AND COALESCE(h.T611Anular, 'N') <> 'S' AND $purchase_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                  AND (c.codigo = '' OR h.T611CodProveedor = c.codigo)
+                ORDER BY $purchase_date, CAST(h.T611NumeroDoc AS UNSIGNED)";
+            break;
+        case 'cargue':
+            if (!preg_match('/^([A-Za-z0-9]{1,5})-(\d{1,10})-(\d{1,10})$/', $code, $m)) {
+                throw new InvalidArgumentException('Use prefijo-factura inicial-factura final, por ejemplo 1-100-120.');
+            }
+            $line_qty = num_sql('l.T605Cantidad');
+            $columns = [['Código'], ['Producto'], ['Cantidad', 'numero']];
+            $note = 'Suma de los productos de las facturas activas del prefijo, de la factura inicial a la final.';
+            $params = [$company, $from, $to, '', $m[1], (int) $m[2], (int) $m[3]];
+            $source = "SELECT l.T605CodConcepto, (SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = c.empresa AND p.T603Codigo = l.T605CodConcepto ORDER BY p.T603CodTemporada LIMIT 1),
+                    SUM($line_qty)
+                FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura
+                CROSS JOIN c WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND f.T604Prefijo = ?
+                  AND CAST(f.T604NumFactura AS UNSIGNED) BETWEEN ? AND ?
+                GROUP BY c.empresa, l.T605CodConcepto ORDER BY 2, 1";
+            break;
+        // ---- PuntoCont accounting reports (F9): chart of accounts, general ledger, financial statements and withholding certificates.
+        case 'plan_cuentas':
+            $columns = [['Cuenta'], ['Nombre'], ['Nivel', 'numero'], ['Naturaleza'], ['Movimiento']];
+            $note = 'Plan de cuentas del ejercicio de la fecha final. Sin prefijo se listan todas las cuentas.';
+            $source = "SELECT a.T100CodCta, TRIM(a.T100Nombre), " . num_sql('a.T100Nivel') . ", IF(TRIM(a.T100Naturaleza) = '1', 'Débito', 'Crédito'), IF(a.T100Movimiento = 'S', 'Sí', 'No')
+                FROM T100CUENTA a CROSS JOIN c
+                WHERE a.T100CodEmpresa = c.empresa AND a.T100Agno = YEAR(c.fecha_hasta) AND (c.codigo = '' OR LEFT(a.T100CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)
+                ORDER BY a.T100CodCta";
+            break;
+        case 'mayor':
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $columns = [['Mes'], ['Cuenta'], ['Nombre de la cuenta'], ['Débito', 'numero'], ['Crédito', 'numero'], ['Saldo del mes', 'numero']];
+            $note = 'Libro diario mayor: movimiento de cada mes por cuenta de cuatro dígitos. El saldo es débito menos crédito.';
+            $source = "SELECT DATE_FORMAT($journal_date, '%Y-%m'), LEFT(m.T106CodCta, 4),
+                    (SELECT TRIM(a.T100Nombre) FROM T100CUENTA a WHERE a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = LEFT(m.T106CodCta, 4) LIMIT 1),
+                    SUM($deb), SUM($cre), SUM($deb - $cre)
+                FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                CROSS JOIN c WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND $journal_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                  AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)
+                GROUP BY 1, 2, m.T106CodEmpresa, m.T106Agno, LEFT(m.T106CodCta, 4) ORDER BY 1, 2";
+            break;
+        case 'presupuesto_ejecucion':
+            $budget = num_sql('a.T100Presupuesto');
+            $debit = num_sql('m.T106ValorDebito');
+            $credit = num_sql('m.T106ValorCredito');
+            $columns = [['Cuenta'], ['Nombre'], ['Presupuesto anual', 'numero'], ['Ejecutado al corte', 'numero'], ['Diferencia', 'numero']];
+            $note = 'El ejecutado acumula movimientos vigentes del ejercicio hasta el corte, según la naturaleza de la cuenta. Excluye el cierre anual.';
+            $source = ", execution AS (
+                    SELECT m.T106CodCta AS cuenta, SUM($debit - $credit) AS neto
+                    FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno
+                        AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                    CROSS JOIN c WHERE m.T106CodEmpresa = c.empresa AND m.T106Agno = YEAR(c.fecha_hasta)
+                      AND $journal_date BETWEEN MAKEDATE(YEAR(c.fecha_hasta), 1) AND c.fecha_hasta
+                      AND h.T104CodTipoDoc <> '99' AND COALESCE(h.T104Anulado, 'N') <> 'S'
+                    GROUP BY m.T106CodCta
+                ), amounts AS (
+                    SELECT a.T100CodCta AS cuenta, a.T100Nombre AS nombre, $budget AS presupuesto,
+                      COALESCE(IF(a.T100Naturaleza = '2', -e.neto, e.neto), 0) AS ejecutado
+                    FROM T100CUENTA a CROSS JOIN c LEFT JOIN execution e ON e.cuenta = a.T100CodCta
+                    WHERE a.T100CodEmpresa = c.empresa AND a.T100Agno = YEAR(c.fecha_hasta)
+                      AND a.T100Movimiento = 'S' AND (c.codigo = '' OR LEFT(a.T100CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)
+                )
+                SELECT cuenta, nombre, presupuesto, ejecutado, presupuesto - ejecutado
+                FROM amounts WHERE presupuesto <> 0 OR ejecutado <> 0 ORDER BY cuenta";
+            break;
+        case 'resultados':
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $columns = [['Cuenta'], ['Nombre'], ['Valor', 'numero']];
+            $note = 'Estado de ganancias y pérdidas del período. Ingresos (4) menos gastos (5), costos de ventas (6) y costos de producción (7).';
+            $detail = "FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                CROSS JOIN c LEFT JOIN T100CUENTA a ON a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = m.T106CodCta
+                WHERE m.T106CodEmpresa = c.empresa AND h.T104CodTipoDoc <> '99' AND COALESCE(h.T104Anulado, 'N') <> 'S' AND $journal_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                  AND LEFT(m.T106CodCta, 1) IN ('4', '5', '6', '7') AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)";
+            $value_account = "IF(LEFT(m.T106CodCta, 1) = '4', $cre - $deb, $deb - $cre)";
+            $source = "SELECT m.T106CodCta, MAX(TRIM(a.T100Nombre)), SUM($value_account) $detail GROUP BY m.T106CodCta
+                UNION ALL
+                SELECT LEFT(m.T106CodCta, 1), CASE LEFT(m.T106CodCta, 1) WHEN '4' THEN 'TOTAL INGRESOS' WHEN '5' THEN 'TOTAL GASTOS' WHEN '6' THEN 'TOTAL COSTOS DE VENTAS' ELSE 'TOTAL COSTOS DE PRODUCCIÓN' END, SUM($value_account) $detail GROUP BY LEFT(m.T106CodCta, 1)
+                UNION ALL
+                SELECT '9', 'UTILIDAD (PÉRDIDA) DEL PERÍODO', SUM($cre - $deb) $detail HAVING COUNT(*) > 0
+                ORDER BY 1";
+            break;
+        case 'patrimonio':
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $columns = [['Cuenta'], ['Nombre'], ['Saldo inicial', 'numero'], ['Aumentos', 'numero'], ['Disminuciones', 'numero'], ['Saldo final', 'numero']];
+            $note = 'Cambios en el patrimonio (clase 3) por cuenta de dos dígitos, dentro del ejercicio de la fecha final. El resultado del período no se incluye hasta el cierre.';
+            $source = "SELECT LEFT(m.T106CodCta, 2),
+                    (SELECT TRIM(a.T100Nombre) FROM T100CUENTA a WHERE a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = LEFT(m.T106CodCta, 2) LIMIT 1),
+                    SUM(IF($journal_date < c.fecha_desde, $cre - $deb, 0)), SUM(IF($journal_date >= c.fecha_desde, $cre, 0)), SUM(IF($journal_date >= c.fecha_desde, $deb, 0)), SUM($cre - $deb)
+                FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                CROSS JOIN c WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND m.T106Agno = YEAR(c.fecha_hasta) AND $journal_date <= c.fecha_hasta
+                  AND LEFT(m.T106CodCta, 1) = '3' AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)
+                GROUP BY m.T106CodEmpresa, m.T106Agno, LEFT(m.T106CodCta, 2) ORDER BY 1";
+            break;
+        case 'situacion':
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $columns = [['Cuenta'], ['Nombre'], ['Saldo inicial', 'numero'], ['Saldo final', 'numero'], ['Variación', 'numero'], ['Origen de fondos', 'numero'], ['Aplicación de fondos', 'numero']];
+            $note = 'Cambios en la situación financiera: variación de activos, pasivos y patrimonio por cuenta de dos dígitos. El aumento de un activo aplica fondos; el aumento de un pasivo o del patrimonio los origina. La última fila es el resultado del período.';
+            $balance = "IF(LEFT(m.T106CodCta, 1) = '1', $deb - $cre, $cre - $deb)";
+            $source = "SELECT x.cuenta, x.nombre, x.inicial, x.final, x.final - x.inicial,
+                    IF(x.clase = '1', IF(x.final - x.inicial < 0, x.inicial - x.final, 0), IF(x.final - x.inicial > 0, x.final - x.inicial, 0)),
+                    IF(x.clase = '1', IF(x.final - x.inicial > 0, x.final - x.inicial, 0), IF(x.final - x.inicial < 0, x.inicial - x.final, 0))
+                FROM (
+                    SELECT LEFT(m.T106CodCta, 2) AS cuenta, LEFT(m.T106CodCta, 1) AS clase,
+                        (SELECT TRIM(a.T100Nombre) FROM T100CUENTA a WHERE a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = LEFT(m.T106CodCta, 2) LIMIT 1) AS nombre,
+                        SUM(IF($journal_date < c.fecha_desde, $balance, 0)) AS inicial, SUM($balance) AS final
+                    FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                    CROSS JOIN c WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND m.T106Agno = YEAR(c.fecha_hasta) AND $journal_date <= c.fecha_hasta
+                      AND LEFT(m.T106CodCta, 1) IN ('1', '2', '3') AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)
+                    GROUP BY m.T106CodEmpresa, m.T106Agno, LEFT(m.T106CodCta, 2), LEFT(m.T106CodCta, 1)
+                ) x
+                UNION ALL
+                SELECT '9', 'RESULTADO DEL PERÍODO', 0, SUM($cre - $deb), SUM($cre - $deb), IF(SUM($cre - $deb) > 0, SUM($cre - $deb), 0), IF(SUM($cre - $deb) < 0, -SUM($cre - $deb), 0)
+                FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                CROSS JOIN c WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND m.T106Agno = YEAR(c.fecha_hasta) AND $journal_date <= c.fecha_hasta
+                  AND $journal_date >= c.fecha_desde AND LEFT(m.T106CodCta, 1) IN ('4', '5', '6', '7') HAVING COUNT(*) > 0
+                ORDER BY 1";
+            break;
+        case 'flujo_efectivo':
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $columns = [['Cuenta'], ['Nombre'], ['Saldo inicial', 'numero'], ['Entradas', 'numero'], ['Salidas', 'numero'], ['Saldo final', 'numero']];
+            $note = 'Flujo de efectivo: movimiento de las cuentas de caja y bancos (clase 11) por cuenta de cuatro dígitos. Entradas son los débitos y salidas los créditos del período.';
+            $source = "SELECT LEFT(m.T106CodCta, 4),
+                    (SELECT TRIM(a.T100Nombre) FROM T100CUENTA a WHERE a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = LEFT(m.T106CodCta, 4) LIMIT 1),
+                    SUM(IF($journal_date < c.fecha_desde, $deb - $cre, 0)), SUM(IF($journal_date >= c.fecha_desde, $deb, 0)), SUM(IF($journal_date >= c.fecha_desde, $cre, 0)), SUM($deb - $cre)
+                FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                CROSS JOIN c WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND m.T106Agno = YEAR(c.fecha_hasta) AND $journal_date <= c.fecha_hasta
+                  AND LEFT(m.T106CodCta, 2) = '11' AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)
+                GROUP BY m.T106CodEmpresa, m.T106Agno, LEFT(m.T106CodCta, 4) ORDER BY 1";
+            break;
+        case 'numeracion':
+            $columns = [['Prefijo'], ['Primera', 'numero'], ['Última', 'numero'], ['Emitidas', 'numero'], ['Anuladas', 'numero'], ['Faltantes', 'numero']];
+            $note = 'Numeración de facturas por prefijo en el período. Faltantes son los números entre la primera y la última que no existen en el sistema.';
+            $source = "SELECT TRIM(f.T604Prefijo), MIN(CAST(f.T604NumFactura AS UNSIGNED)), MAX(CAST(f.T604NumFactura AS UNSIGNED)), COUNT(*),
+                    SUM(COALESCE(f.T604Cancelado, 'N') = 'S'), MAX(CAST(f.T604NumFactura AS UNSIGNED)) - MIN(CAST(f.T604NumFactura AS UNSIGNED)) + 1 - COUNT(*)
+                FROM T604FACTURA f CROSS JOIN c
+                WHERE f.T604CodEmpresa = c.empresa AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                GROUP BY TRIM(f.T604Prefijo) ORDER BY 1";
+            break;
+        case 'comparativo':
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $columns = [['Cuenta'], ['Nombre'], ['Año anterior', 'numero'], ['Año actual', 'numero'], ['Variación', 'numero'], ['Variación %', 'numero']];
+            $note = 'Balance comparativo por cuenta de dos dígitos (activo, pasivo y patrimonio): saldo al corte contra el mismo corte del año anterior.';
+            $balance = "IF(LEFT(m.T106CodCta, 1) = '1', $deb - $cre, $cre - $deb)";
+            $source = "SELECT x.cuenta, x.nombre, x.anterior, x.actual, x.actual - x.anterior, IF(x.anterior <> 0, ROUND((x.actual - x.anterior) * 100 / ABS(x.anterior), 2), NULL)
+                FROM (
+                    SELECT LEFT(m.T106CodCta, 2) AS cuenta,
+                        (SELECT TRIM(a.T100Nombre) FROM T100CUENTA a WHERE a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = YEAR(c.fecha_hasta) AND a.T100CodCta = LEFT(m.T106CodCta, 2) LIMIT 1) AS nombre,
+                        SUM(IF(m.T106Agno = YEAR(c.fecha_hasta) - 1 AND $journal_date <= DATE_SUB(c.fecha_hasta, INTERVAL 1 YEAR), $balance, 0)) AS anterior,
+                        SUM(IF(m.T106Agno = YEAR(c.fecha_hasta) AND $journal_date <= c.fecha_hasta, $balance, 0)) AS actual
+                    FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                    CROSS JOIN c WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND m.T106Agno IN (YEAR(c.fecha_hasta), YEAR(c.fecha_hasta) - 1)
+                      AND LEFT(m.T106CodCta, 1) IN ('1', '2', '3') AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)
+                    GROUP BY m.T106CodEmpresa, LEFT(m.T106CodCta, 2)
+                ) x ORDER BY 1";
+            break;
+        case 'libro_inventario':
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $columns = [['Cuenta'], ['Nombre'], ['Débito', 'numero'], ['Crédito', 'numero'], ['Saldo', 'numero']];
+            $note = 'Libro de inventario y balance: cuentas de activo (1), pasivo (2) y patrimonio (3) a cuatro dígitos, con su débito, su crédito y su saldo desde el inicio del año hasta la fecha final. El saldo de pasivo y patrimonio es crédito menos débito.';
+            $source = "SELECT LEFT(m.T106CodCta, 4),
+                    (SELECT TRIM(a.T100Nombre) FROM T100CUENTA a WHERE a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = LEFT(m.T106CodCta, 4) LIMIT 1),
+                    SUM($deb), SUM($cre), SUM(IF(LEFT(m.T106CodCta, 1) = '1', $deb - $cre, $cre - $deb))
+                FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                CROSS JOIN c WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND m.T106Agno = YEAR(c.fecha_hasta) AND $journal_date <= c.fecha_hasta
+                  AND LEFT(m.T106CodCta, 1) IN ('1', '2', '3') AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)
+                GROUP BY m.T106CodEmpresa, m.T106Agno, LEFT(m.T106CodCta, 4) HAVING SUM($deb) + SUM($cre) <> 0 ORDER BY 1";
+            break;
+        case 'comprobante_resumen':
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $columns = [['Cuenta'], ['Nombre'], ['Débito', 'numero'], ['Crédito', 'numero']];
+            $note = 'Libro comprobante resumen: cada cuenta con el débito y el crédito de sus movimientos entre las fechas indicadas, sin los documentos anulados.';
+            $source = "SELECT m.T106CodCta,
+                    (SELECT TRIM(a.T100Nombre) FROM T100CUENTA a WHERE a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = m.T106CodCta LIMIT 1),
+                    SUM($deb), SUM($cre)
+                FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                CROSS JOIN c WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND $journal_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                  AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)
+                GROUP BY m.T106CodEmpresa, m.T106Agno, m.T106CodCta HAVING SUM($deb) + SUM($cre) <> 0 ORDER BY 1";
+            break;
+        case 'consecutivos':
+            $columns = [['Tipo de documento'], ['Falta desde', 'numero'], ['Falta hasta', 'numero'], ['Cantidad', 'numero']];
+            $note = 'Consecutivos que faltan en los comprobantes contables de cada tipo de documento entre las fechas indicadas, desde el primero hasta el último que existe. Sirve para ver cuáles se borraron o no pasaron de facturación a contabilidad. Sin filas, no falta ninguno. Con documento se limita a un tipo.';
+            $source = "SELECT g.tipo, g.numero + 1, g.siguiente - 1, g.siguiente - g.numero - 1
+                FROM (
+                    SELECT TRIM(h.T104CodTipoDoc) AS tipo, CAST(h.T104NumeroDoc AS UNSIGNED) AS numero,
+                        LEAD(CAST(h.T104NumeroDoc AS UNSIGNED)) OVER (PARTITION BY TRIM(h.T104CodTipoDoc) ORDER BY CAST(h.T104NumeroDoc AS UNSIGNED)) AS siguiente
+                    FROM T104DOCUMENTO h CROSS JOIN c WHERE h.T104CodEmpresa = c.empresa AND $journal_date BETWEEN c.fecha_desde AND c.fecha_hasta
+                      AND TRIM(h.T104CodTipoDoc) <> '' AND (c.codigo = '' OR TRIM(h.T104CodTipoDoc) = c.codigo)
+                ) g WHERE g.siguiente - g.numero > 1 ORDER BY 1, 2";
+            break;
+        case 'libro_comparativo':
+        case 'libro_comparativo_saldos':
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $semester_start = (int) substr($to, 5, 2) <= 6 ? 1 : 7;
+            $month_names = [1 => 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+            $columns = [['Cuenta'], ['Nombre']];
+            $cells = '';
+            $balances = $kind === 'libro_comparativo_saldos';
+            $natural = "IF(LEFT(m.T106CodCta, 1) IN ('1', '5', '6', '7'), $deb - $cre, $cre - $deb)";
+            for ($month = $semester_start; $month < $semester_start + 6; $month++) {
+                $columns[] = [$month_names[$month], 'numero'];
+                $cells .= ', SUM(IF(' . ($balances ? "MONTH($journal_date) <= $month" : "MONTH($journal_date) = $month") . ", $natural, 0))";
+            }
+            $note = 'Libro auxiliar comparativo del semestre de la fecha final (' . ($semester_start === 1 ? 'enero a junio' : 'julio a diciembre') . '), mes por mes, de cada cuenta a cuatro dígitos. '
+                . ($balances ? 'Muestra el saldo acumulado al cierre de cada mes.' : 'Muestra el movimiento de cada mes.') . ' Con prefijo de cuenta se limita a esas cuentas.';
+            $source = "SELECT LEFT(m.T106CodCta, 4),
+                    (SELECT TRIM(a.T100Nombre) FROM T100CUENTA a WHERE a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = LEFT(m.T106CodCta, 4) LIMIT 1)$cells
+                FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                CROSS JOIN c WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND m.T106Agno = YEAR(c.fecha_hasta) AND $journal_date <= c.fecha_hasta
+                  AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)
+                GROUP BY m.T106CodEmpresa, m.T106Agno, LEFT(m.T106CodCta, 4) ORDER BY 1";
+            break;
+        case 'relacion_terceros':
+            $columns = [['Documento'], ['Nombre'], ['Dirección'], ['Ciudad'], ['Teléfono'], ['Tipos']];
+            $note = 'Terceros del cliente con sus tipos: cliente (1), proveedor (2) y empleado (3). Sin documento se listan todos.';
+            $source = "SELECT t.T12Nit, " . contact_name('t') . ", TRIM(t.T12Direccion),
+                    (SELECT TRIM(y.T20Nombre) FROM T20CIUDAD y WHERE y.T20CodDpto = t.T12CodDpto AND y.T20Codigo = t.T12CodCiudad LIMIT 1), TRIM(t.T12Telefono),
+                    (SELECT GROUP_CONCAT(CASE TRIM(p.T13CodTipoTer) WHEN '1' THEN 'Cliente' WHEN '2' THEN 'Proveedor' WHEN '3' THEN 'Empleado' ELSE TRIM(p.T13CodTipoTer) END ORDER BY p.T13CodTipoTer SEPARATOR ', ')
+                       FROM T13TERCEROPORTIPO p WHERE p.T13CodEmpresa = t.T12CodEmpresa AND p.T13Nit = t.T12Nit)
+                FROM T12TERCERO t CROSS JOIN c WHERE t.T12CodEmpresa = c.empresa AND (c.codigo = '' OR t.T12Nit = c.codigo) ORDER BY 2, 1";
+            break;
+        case 'retencion_fuente':
+        case 'retencion_iva':
+        case 'retencion_ica':
+            $prefix_account = ['retencion_fuente' => '2365', 'retencion_iva' => '2367', 'retencion_ica' => '2368'][$kind];
+            $deb = num_sql('m.T106ValorDebito');
+            $cre = num_sql('m.T106ValorCredito');
+            $percent = num_sql('a.T100PorcRetencion');
+            $columns = [['Tercero'], ['Cuenta'], ['Concepto'], ['% retención', 'numero'], ['Base estimada', 'numero'], ['Valor retenido', 'numero']];
+            $note = "Certificado de retenciones practicadas, cuentas $prefix_account, en el período. La base se estima con el porcentaje de la cuenta; sin porcentaje queda vacía.";
+            $source = "SELECT CONCAT_WS(' · ', m.T106Nit, NULLIF(" . contact_name('t') . ", '')), m.T106CodCta, TRIM(a.T100Nombre), $percent,
+                    IF($percent > 0, ROUND(SUM($cre - $deb) * 100 / $percent, 2), NULL), SUM($cre - $deb)
+                FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+                CROSS JOIN c LEFT JOIN T100CUENTA a ON a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = m.T106CodCta
+                LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = m.T106CodEmpresa AND t.T12Nit = m.T106Nit
+                WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND LEFT(m.T106CodCta, 4) = '$prefix_account'
+                  AND $journal_date BETWEEN c.fecha_desde AND c.fecha_hasta AND (c.codigo = '' OR m.T106Nit = c.codigo)
+                GROUP BY m.T106Nit, m.T106CodCta, a.T100Nombre, a.T100PorcRetencion, t.T12RazonSocial, t.T12Nombre, t.T12Nombre2, t.T12Apellido, t.T12Apellido2
+                HAVING SUM($cre - $deb) <> 0 ORDER BY 1, 2";
+            break;
+    }
+
+    $with = 'WITH c AS (SELECT ? AS empresa, CAST(? AS DATE) AS fecha_desde, CAST(? AS DATE) AS fecha_hasta, ? AS codigo)';
+    $st = $bd->prepare("$with $source LIMIT " . (REPORT_ROWS + 1));
+    $st->execute($params);
+    return ['columnas' => $columns, 'filas' => $st->fetchAll(PDO::FETCH_NUM), 'nota' => $note];
+}
+
+// Report kinds that ask for a date range
+function report_uses_from(string $kind): bool
+{
+    return in_array($kind, ['ventas_ciudad', 'gastos_pagados', 'docs_descuadrados', 'docs_sin_tercero', 'docs_sin_centro', 'docs_anulados', 'compras_proveedor', 'compras_grupo', 'compras_producto', 'no_vendidos', 'auditoria', 'utilidad_producto', 'utilidad_cliente', 'utilidad_vendedor', 'utilidad_factura', 'estado_cuenta', 'ventas', 'clientes', 'articulos', 'recaudos', 'recaudos_tesoreria', 'movimientos', 'banco_revision', 'libro', 'prueba', 'ventas_vendedor', 'ventas_tipo', 'ventas_vendedor_tipo', 'facturas_resumen', 'impacto', 'rotacion', 'iva_ventas', 'cierre_caja', 'diario', 'devoluciones_clientes', 'comision_contado', 'comision_credito', 'comision_recaudo', 'comision_articulo', 'compras_fecha', 'mayor', 'resultados', 'patrimonio', 'situacion', 'flujo_efectivo', 'numeracion', 'comparativo', 'libro_inventario', 'comprobante_resumen', 'consecutivos', 'libro_comparativo', 'libro_comparativo_saldos', 'retencion_fuente', 'retencion_iva', 'retencion_ica'], true);
+}
+
+// Report kinds that ask for an account or document code
+function report_uses_code(string $kind): bool
+{
+    return !in_array($kind, ['utilidad_vendedor', 'ventas_vendedor', 'ventas_tipo', 'ventas_vendedor_tipo', 'iva_ventas', 'numeracion', 'cierre_caja', 'diario', 'comision_contado', 'comision_credito', 'comision_recaudo', 'comision_articulo'], true);
+}

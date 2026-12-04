@@ -1,0 +1,299 @@
+<?php
+// SORI core: configuration, database access, sessions and helpers
+// FILE: app/core/library.php
+declare(strict_types=1);
+
+const SORI_ENVFILE = '/etc/sori/sori.env';
+const SORI_CLIENTRE = '/^[a-z][a-z0-9]{1,29}$/';
+
+// Stop the request with a plain message. Details never reach the browser.
+function fail(int $code, string $msg): never
+{
+    http_response_code($code);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo $msg;
+    exit;
+}
+
+function e(?string $s): string
+{
+    return htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+// Numeric setting of sori.env; the default is used if the key is missing or not a positive number
+function setting(string $clave, int $default): int
+{
+    $v = env()[$clave] ?? '';
+    return ctype_digit($v) && (int) $v > 0 ? (int) $v : $default;
+}
+
+// Optional modules (web/app/extras) switched on in sori.env: EXTRAS=hotel,nomina,taller,registro
+function extra_enabled(string $name): bool
+{
+    return in_array($name, explode(',', env()['EXTRAS'] ?? ''), true);
+}
+
+// Read the .env file. Any malformed line aborts.
+function env(): array
+{
+    static $environment = null;
+    if ($environment !== null) {
+        return $environment;
+    }
+    $route = getenv('SORI_ENTORNO') ?: SORI_ENVFILE;
+    $lines = @file($route, FILE_IGNORE_NEW_LINES);
+    if ($lines === false) {
+        error_log("sori: no se puede leer $route");
+        fail(500, 'Error de configuración');
+    }
+    $environment = [];
+    foreach ($lines as $line) {
+        if ($line === '' || $line[0] === '#') {
+            continue;
+        }
+        if (!preg_match('/^([A-Z][A-Z0-9_]*)=(.*)$/', $line, $m)
+            || $m[2] !== trim($m[2], " \t\"'")) {
+            error_log("sori: línea mal formada en $route");
+            fail(500, 'Error de configuración');
+        }
+        $environment[$m[1]] = $m[2];
+    }
+    return $environment;
+}
+
+function connect(string $dbname): PDO
+{
+    $c = env();
+    $dsn = 'mysql:host=' . ($c['DB_HOST'] ?? '127.0.0.1') . ';dbname=' . $dbname . ';charset=utf8mb4';
+    if (!empty($c['DB_SOCKET'])) {
+        $dsn = 'mysql:unix_socket=' . $c['DB_SOCKET'] . ';dbname=' . $dbname . ';charset=utf8mb4';
+    }
+    try {
+        return new PDO($dsn, $c['DB_USER'] ?? '', $c['DB_PASS'] ?? '', [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ]);
+    } catch (PDOException $ex) {
+        error_log('sori: falló la conexión a la base de datos: ' . $ex->getMessage());
+        fail(500, 'Error de base de datos');
+    }
+}
+
+// Control database: clients and users
+function db(): PDO
+{
+    static $pdo = null;
+    return $pdo ??= connect(env()['DB_NAME'] ?? 'sori');
+}
+
+// Database of the session client. The name comes from the session,
+// which only login fills, and must match the client code pattern.
+function db_client(): PDO
+{
+    static $pdo = null;
+    $client_code = user()['codigo_cliente'] ?? '';
+    if (!preg_match(SORI_CLIENTRE, $client_code)) {
+        fail(403, 'Sin cliente');
+    }
+    return $pdo ??= connect('sori_' . $client_code);
+}
+
+function client_ip(): string
+{
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+    // Only the local tunnel connects from loopback, so its header is trusted.
+    if (in_array($ip, ['127.0.0.1', '::1'], true)
+        && !empty($_SERVER['HTTP_CF_CONNECTING_IP'])
+        && filter_var($_SERVER['HTTP_CF_CONNECTING_IP'], FILTER_VALIDATE_IP)) {
+        return $_SERVER['HTTP_CF_CONNECTING_IP'];
+    }
+    return $ip;
+}
+
+function session_open(): void
+{
+    $https = !empty($_SERVER['HTTPS'])
+        || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+    session_name('sori');
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'secure' => $https,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+    session_start();
+    if (isset($_SESSION['ultimo']) && time() - $_SESSION['ultimo'] > setting('SESSION_MAX', 7200)) {
+        $_SESSION = [];
+    }
+    $_SESSION['ultimo'] = time();
+}
+
+function csrf(): string
+{
+    return $_SESSION['csrf'] ??= bin2hex(random_bytes(16));
+}
+
+function csrf_valid(): bool
+{
+    return hash_equals(csrf(), (string) ($_POST['csrf'] ?? ''));
+}
+
+// The session user. Support working on a client acts as that client's administrator.
+function user(): ?array
+{
+    $u = $_SESSION['usuario'] ?? null;
+    $c = $_SESSION['soporte_cliente'] ?? null;
+    if ($u !== null && $u['cliente_id'] === null && $c !== null) {
+        return ['rol' => 'admin', 'cliente_id' => $c['id'], 'codigo_cliente' => $c['codigo'], 'cliente_nombre' => $c['nombre']] + $u;
+    }
+    return $u;
+}
+
+// Support is the platform administrator: it belongs to no client
+function is_support(): bool
+{
+    return isset($_SESSION['usuario']) && $_SESSION['usuario']['cliente_id'] === null;
+}
+
+// Active clients support can work on: code and name
+function support_clients(): array
+{
+    return db()->query('SELECT id, codigo_cliente, nombre FROM sori_clientes WHERE activo = 1 ORDER BY nombre')->fetchAll();
+}
+
+// Check the password of a Sori user without opening a session. Failed attempts count as in login.
+function userpass_valid(string $user, string $clave): bool
+{
+    if ($clave === '') {
+        return false;
+    }
+    $ip = client_ip();
+    $st = db()->prepare('SELECT COUNT(*) FROM sori_intentos WHERE ip = ? AND intentado_en > NOW() - INTERVAL ' . setting('LOGIN_WINDOW', 10) . ' MINUTE');
+    $st->execute([$ip]);
+    if ((int) $st->fetchColumn() >= setting('LOGIN_ATTEMPTS', 5)) {
+        return false;
+    }
+    $st = db()->prepare('SELECT clave_hash FROM sori_usuarios WHERE usuario = ? AND activo = 1');
+    $st->execute([$user]);
+    $pass_hash = $st->fetchColumn();
+    if ($pass_hash !== false && password_verify($clave, (string) $pass_hash)) {
+        return true;
+    }
+    db()->prepare('INSERT INTO sori_intentos (ip) VALUES (?)')->execute([$ip]);
+    return false;
+}
+
+// Return an error message, or null if the login was correct.
+function login(string $user, string $clave): ?string
+{
+    $ip = client_ip();
+    $minutes = setting('LOGIN_WINDOW', 10);
+    $st = db()->prepare('SELECT COUNT(*) FROM sori_intentos WHERE ip = ? AND intentado_en > NOW() - INTERVAL ' . $minutes . ' MINUTE');
+    $st->execute([$ip]);
+    if ((int) $st->fetchColumn() >= setting('LOGIN_ATTEMPTS', 5)) {
+        return str_replace('{n}', (string) $minutes, 'Demasiados intentos. Espere {n} minutos.');
+    }
+    $st = db()->prepare(
+        'SELECT u.id, u.usuario, u.nombre, u.clave_hash, u.rol, u.cliente_id, c.codigo_cliente, c.nombre AS cliente_nombre, c.activo AS cliente_activo
+         FROM sori_usuarios u LEFT JOIN sori_clientes c ON c.id = u.cliente_id
+         WHERE u.usuario = ? AND u.activo = 1'
+    );
+    $st->execute([$user]);
+    $row = $st->fetch();
+    // Check against a dummy password when the user does not exist, to equalize timing
+    $pass_hash = $row['clave_hash'] ?? '$2y$10$mmQNATPIXh/msWUnvSlKBu90zEJwbFJDiWk02rSWpXMj.P2bckjca';
+    $ok = password_verify($clave, $pass_hash) && $row;
+    if ($ok && $row['cliente_id'] !== null && !(int) $row['cliente_activo']) {
+        $ok = false;
+    }
+    if (!$ok) {
+        db()->prepare('INSERT INTO sori_intentos (ip) VALUES (?)')->execute([$ip]);
+        db()->exec('DELETE FROM sori_intentos WHERE intentado_en < NOW() - INTERVAL ' . setting('LOGIN_DAYS', 1) . ' DAY');
+        return 'Usuario o contraseña incorrectos.';
+    }
+    session_regenerate_id(true);
+    unset($_SESSION['soporte_cliente']);
+    $_SESSION['usuario'] = [
+        'id' => (int) $row['id'],
+        'usuario' => $row['usuario'],
+        'nombre' => $row['nombre'],
+        'rol' => $row['rol'],
+        'cliente_id' => $row['cliente_id'] === null ? null : (int) $row['cliente_id'],
+        'codigo_cliente' => $row['codigo_cliente'],
+        'cliente_nombre' => $row['cliente_nombre'],
+    ];
+    return null;
+}
+
+function redirect(string $to): never
+{
+    header('Location: ' . $to);
+    exit;
+}
+
+function session_require(): array
+{
+    $u = user();
+    if ($u === null) {
+        redirect('/ingresar');
+    }
+    return $u;
+}
+
+// SQL expression with the full name of a third party, from an alias of T12TERCERO
+function contact_name(string $a): string
+{
+    return "TRIM(CONCAT_WS(' ', NULLIF(TRIM($a.T12RazonSocial), ''), NULLIF(TRIM($a.T12Nombre), ''), "
+         . "NULLIF(TRIM($a.T12Nombre2), ''), NULLIF(TRIM($a.T12Apellido), ''), NULLIF(TRIM($a.T12Apellido2), '')))";
+}
+
+// The previous database stores dates as dd/mm/yyyy text. This makes them sortable.
+function report_date(string $s): bool
+{
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $s)) {
+        return false;
+    }
+    $date = DateTimeImmutable::createFromFormat('!Y-m-d', $s);
+    return $date !== false && $date->format('Y-m-d') === $s;
+}
+
+function date_sql(string $col): string
+{
+    return "STR_TO_DATE($col, '%d/%m/%Y')";
+}
+
+// Format a value for display by its type: text, money or number
+function value_format(?string $v, string $type = 'texto'): string
+{
+    $v = (string) $v;
+    if ($type === 'dinero' && is_numeric($v)) {
+        $n = (float) $v;
+        return num_format($n, $n == round($n) ? 0 : 2);
+    }
+    return $v;
+}
+
+// Number with Spanish separators: 1.234,50
+function num_format(float|int $n, int $decimals = 0): string
+{
+    return number_format($n, $decimals, ',', '.');
+}
+
+// Readable label from a previous column name: T604NumFactura -> Num Factura
+function label(string $col): string
+{
+    $col = preg_replace('/^T\d+/', '', $col);
+    return trim((string) preg_replace('/(?<=[a-z])(?=[A-Z])/', ' ', $col));
+}
+
+// Draw a view inside the layout
+function view(string $name, array $vars = []): void
+{
+    extract($vars, EXTR_SKIP);
+    ob_start();
+    require __DIR__ . '/../' . $name . '.php';
+    $content = ob_get_clean();
+    require __DIR__ . '/design.php';
+}

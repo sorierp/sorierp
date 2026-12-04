@@ -1,0 +1,254 @@
+<?php
+// Generic detail: one record with its resolved names, every field filled and its child rows
+// FILE: app/core/detail.php
+$pk = $screen['pk'];
+$vals = [];
+foreach ($pk as $i => $_) {
+    $vals[] = (string) ($_GET["k$i"] ?? '');
+}
+
+$sel = ["{$screen['alias']}.*"];
+foreach ($screen['cols'] as $i => $c) {
+    $sel[] = "{$c[1]} AS c$i";
+}
+$where = implode(' AND ', array_map(static fn($k) => "{$screen['alias']}.$k = ?", $pk));
+$st = db_client()->prepare('SELECT ' . implode(', ', $sel) . " FROM {$screen['tablas']} WHERE $where LIMIT 1");
+$st->execute($vals);
+$row = $st->fetch();
+if (!$row) {
+    fail(404, 'No encontrado');
+}
+
+$title = preg_replace_callback('/\{(\w+)\}/', static fn($m) => trim((string) ($row[$m[1]] ?? '')), $screen['titulo']);
+$all_rows = isset($_GET['todas_filas']);
+$row_limit = setting('DETAIL_ROWS', 500);
+?>
+<div class="area-content">
+    <a class="btn-small" href="/modulo/<?= e($module['id']) ?>"><?= e('← Volver a') ?> <?= e($module['nombre']) ?></a>
+    <h2><i class="fas <?= e($module['icono']) ?>"></i> <?= e($title) ?></h2>
+
+    <?php $cancel_cfg = $screen['anular_cfg'] ?? null; if ($cancel_cfg): ?>
+        <?php if (trim((string) ($row[$cancel_cfg['campo']] ?? '')) === 'S'): ?>
+            <p class="notice"><i class="fas fa-ban"></i> <?= e($cancel_cfg['anulado']) ?></p>
+        <?php elseif (perm($module['id'], 'anular')): ?>
+            <form method="post" action="<?= e($cancel_cfg['ruta']) ?>" data-confirmar="<?= e($cancel_cfg['confirmar']) ?>">
+                <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+                <?php foreach ($pk as $i => $_): ?>
+                    <input type="hidden" name="k<?= $i ?>" value="<?= e($vals[$i]) ?>">
+                <?php endforeach; ?>
+                <button type="submit" class="btn-small"><i class="fas fa-ban"></i> <?= e($cancel_cfg['texto']) ?></button>
+            </form>
+            <?php if (!empty($cancel_cfg['recibir'])): ?>
+                <p><a class="btn-small" href="<?= e($cancel_cfg['recibir']['ruta'] . '?' . http_build_query(['p' => $vals[1] ?? '', 'n' => $vals[2] ?? ''])) ?>"><i class="fas fa-hand-holding-dollar"></i> <?= e($cancel_cfg['recibir']['texto']) ?></a></p>
+            <?php endif; ?>
+            <?php if (!empty($cancel_cfg['devolucion_cfg'])): ?>
+                <p><a class="btn-small" href="<?= e($cancel_cfg['devolucion_cfg']['ruta'] . '?' . http_build_query(['p' => $vals[1] ?? '', 'n' => $vals[2] ?? ''])) ?>"><i class="fas fa-rotate-left"></i> <?= e($cancel_cfg['devolucion_cfg']['texto']) ?></a></p>
+            <?php endif; ?>
+        <?php endif; ?>
+    <?php endif; ?>
+
+    <?php if ($module['id'] === 'cotizaciones' && perm('cotizaciones', 'borrar')): ?>
+        <form method="post" action="/modulo/cotizaciones/eliminar" data-confirmar="<?= e('¿Borrar definitivamente esta cotización y sus líneas?') ?>">
+            <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+            <?php for ($i = 1; $i <= 3; $i++): ?>
+                <input type="hidden" name="k<?= $i ?>" value="<?= e($vals[$i]) ?>">
+            <?php endfor; ?>
+            <button type="submit" class="btn-small"><?= e('Borrar cotización') ?></button>
+        </form>
+    <?php endif; ?>
+
+    <?php $print_link = $screen['imprimir'] ?? null; if ($print_link): ?>
+        <?php $print_shortcut = perm($module['id'], 'imprimir')
+            && (($row['T604Impresa'] ?? 'N') !== 'S' || perm($module['id'], 'reimprimir')); ?>
+        <p><a class="btn-small"<?= $print_shortcut ? ' aria-keyshortcuts="F8"' : '' ?> href="<?= e($print_link['ruta'] . '?' . http_build_query(['k0' => $vals[0] ?? '', 'k1' => $vals[1] ?? '', 'k2' => $vals[2] ?? ''])) ?>"><i class="fas fa-print"></i> <?= e($print_link['texto']) ?></a></p>
+    <?php endif; ?>
+
+    <?php $edit_link = $screen['editar_cfg'] ?? null; if ($edit_link && perm($module['id'], 'grabar')): ?>
+        <p><a class="btn-small" href="<?= e($edit_link['ruta'] . '?' . http_build_query(array_combine(array_map(static fn($i) => "k$i", array_keys($pk)), array_map(static fn($i) => $vals[$i] ?? '', array_keys($pk))))) ?>"><i class="fas fa-pen"></i> <?= e($edit_link['texto']) ?></a></p>
+    <?php endif; ?>
+
+    <?php $recipe_link = $screen['receta_cfg'] ?? null; if ($recipe_link && perm($module['id'], 'grabar')): ?>
+        <p><a class="btn-small" href="<?= e($recipe_link['ruta'] . '?k1=' . rawurlencode((string) ($vals[1] ?? ''))) ?>"><i class="fas fa-list-check"></i> <?= e($recipe_link['texto']) ?></a></p>
+    <?php endif; ?>
+
+    <?php if ($module['id'] === 'recaudos' && perm('contabilidad')):
+        $entry_keys = [$row['T132CodEmpresa'], $row['T132Agno'], $row['T132Prefijo'], $row['T132Numero']];
+        $entry = db_client()->prepare("SELECT 1 FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ?
+            AND T104CodTipoDoc = ? AND T104NumeroDoc = ? AND T104Aplicacion = 'RECAUDO'");
+        $entry->execute($entry_keys);
+        if ($entry->fetchColumn()): ?>
+            <p><a class="btn-small" href="/modulo/contabilidad/ver?<?= e(http_build_query(array_combine(['k0', 'k1', 'k2', 'k3'], $entry_keys))) ?>">Ver asiento del recaudo</a></p>
+        <?php endif; ?>
+    <?php endif; ?>
+
+    <?php if ($module['id'] === 'solicitudes'):
+        $request_suppliers = price_request_suppliers($row);
+        if (price_request_linked($row)): ?>
+            <?php
+            $purchase_type = field($row['T693TipoTransaccion'] ?? '');
+            $purchase_number = field($row['T693NumEntrada'] ?? '');
+            $purchase_label = 'Compra vinculada ' . $purchase_type . '-' . $purchase_number;
+            $linked_purchase = perm('compras') ? price_request_linked_purchase(db_client(), $row) : null;
+            ?>
+            <?php if ($linked_purchase): ?>
+                <p><a href="/modulo/compras/ver?<?= e(http_build_query(['k0' => $row['T693CodEmpresa'],
+                    'k1' => $linked_purchase['anio'], 'k2' => $purchase_type, 'k3' => $purchase_number])) ?>"><?= e($purchase_label) ?></a>
+                    <?php if ($linked_purchase['anulada'] === 'S'): ?><span class="dim">Anulada</span><?php endif; ?></p>
+            <?php else: ?>
+                <p><?= e($purchase_label) ?></p>
+            <?php endif; ?>
+        <?php elseif ($request_suppliers && perm('compras', 'grabar')): ?>
+            <form method="get" action="/modulo/compras/nuevo">
+                <input type="hidden" name="solicitud" value="<?= e($row['T693NumeroDoc']) ?>">
+                <input type="hidden" name="anio" value="<?= e($row['T693Agno']) ?>">
+                <label>Proveedor para la compra
+                    <select name="opcion">
+                        <?php foreach ($request_suppliers as $slot => $supplier): ?>
+                            <option value="<?= $slot ?>"><?= e($supplier) ?><?= $slot === 0 ? ' (principal)' : '' ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+                <button class="btn-small">Preparar compra</button>
+            </form>
+        <?php endif; ?>
+    <?php endif; ?>
+    <?php if (($screen['facturar_orden'] ?? false) && perm('facturas', 'grabar') && trim((string) ($row['T646Anular'] ?? '')) !== 'S'
+        && trim((string) ($row['T646NumFactura'] ?? '')) === '' && ($row['T646Facturar'] ?? '') === 'S' && ($row['T646InformeEntregado'] ?? '') === 'S'): ?>
+        <p><a class="btn-small" href="/modulo/facturas/nuevo?orden=<?= e(rawurlencode((string) $vals[1])) ?>"><i class="fas fa-file-invoice"></i> <?= e('Facturar esta orden') ?></a></p>
+    <?php endif; ?>
+
+    <?php if (($screen['remision_acciones'] ?? false) && ($row['Anulada'] ?? '') !== 'S'): ?>
+        <?php if (perm('facturas', 'grabar')): ?>
+            <p><a class="btn-small" href="/modulo/facturas/nuevo?remision=<?= e(rawurlencode((string) $vals[1])) ?>"><i class="fas fa-file-invoice"></i> <?= e('Facturar esta remisión') ?></a></p>
+        <?php endif; ?>
+        <?php if (perm('remisiones', 'grabar')): ?>
+            <p><a class="btn-small" href="/modulo/remisiones/devolucion?k1=<?= e(rawurlencode((string) $vals[1])) ?>"><i class="fas fa-rotate-left"></i> <?= e('Devolver mercancía') ?></a></p>
+        <?php endif; ?>
+    <?php endif; ?>
+
+    <?php if ($module['id'] === 'cotizaciones' && perm('facturas', 'grabar') && trim((string) ($row['T638Cancelado'] ?? '')) !== 'S'): ?>
+        <p><a class="btn-small" href="/modulo/facturas/nuevo?cotizacion=<?= e(rawurlencode((string) $vals[1] . '-' . (string) $vals[2])) ?>"><i class="fas fa-file-invoice"></i> <?= e('Facturar esta cotización') ?></a></p>
+    <?php endif; ?>
+
+    <?php $delete_cfg = $screen['eliminar_cfg'] ?? null; if ($delete_cfg && perm($module['id'], 'grabar')): ?>
+        <form method="post" action="<?= e($delete_cfg['ruta']) ?>" data-confirmar="<?= e($delete_cfg['confirmar']) ?>">
+            <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+            <?php foreach (array_keys($pk) as $i): ?>
+                <input type="hidden" name="k<?= (int) $i ?>" value="<?= e($vals[$i] ?? '') ?>">
+            <?php endforeach; ?>
+            <button type="submit" class="btn-small"><i class="fas fa-trash"></i> <?= e($delete_cfg['texto']) ?></button>
+        </form>
+    <?php endif; ?>
+
+    <?php $return_link = $screen['devolucion_cfg'] ?? null; if ($return_link && perm($module['id'], 'grabar')): ?>
+        <p><a class="btn-small" href="<?= e($return_link['ruta'] . '?' . http_build_query(['t' => $vals[2] ?? '', 'n' => $vals[3] ?? ''])) ?>"><i class="fas fa-rotate-left"></i> <?= e($return_link['texto']) ?></a></p>
+    <?php endif; ?>
+
+    <?php $payment_cfg = $screen['pago'] ?? null; if ($payment_cfg && perm($module['id'], 'grabar')): ?>
+        <p><a class="btn-small" href="<?= e($payment_cfg['ruta'] . '?' . http_build_query(['y' => $vals[1] ?? '', 't' => $vals[2] ?? '', 'n' => $vals[3] ?? ''])) ?>"><i class="fas fa-hand-holding-dollar"></i> <?= e($payment_cfg['texto']) ?></a></p>
+    <?php endif; ?>
+
+    <div class="table-wrap">
+    <table class="content-table kv">
+        <?php foreach ($screen['cols'] as $i => $c): ?>
+            <tr><th><?= e($c[0]) ?></th><td><?= e(value_format($row["c$i"], $c[2] ?? 'texto')) ?></td></tr>
+        <?php endforeach; ?>
+    </table>
+    </div>
+
+    <?php
+    // A field that stores a list of codes is shown as a table, with a description when known
+    $price_list = $screen['lista_precios'] ?? null;
+    if ($price_list):
+        $codes = array_values(array_filter(array_map('trim', explode($price_list['separator'], (string) ($row[$price_list['campo']] ?? ''))), 'strlen'));
+    ?>
+    <h3><?= e($price_list['titulo']) ?> <span class="dim">(<?= count($codes) ?>)</span></h3>
+    <?php if (!empty($price_list['nota'])): ?><p class="dim"><?= e($price_list['nota']) ?></p><?php endif; ?>
+    <div class="table-wrap">
+    <table class="content-table">
+        <thead><tr><th>#</th><th><?= e('Código') ?></th><th><?= e('Descripción') ?></th></tr></thead>
+        <tbody>
+        <?php foreach ($codes as $i => $item_code): ?>
+            <tr><td class="num"><?= $i + 1 ?></td><td><?= e($item_code) ?></td><td><?= e($price_list['nombres'][$item_code] ?? '') ?></td></tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
+    </div>
+    <?php endif; ?>
+
+    <?php foreach ($screen['hijos'] ?? [] as $h):
+        $cond = [];
+        $args = [];
+        foreach ($h['donde'] as $child_col => $pc) {
+            $cond[] = "$child_col = ?";
+            $args[] = (string) ($row[$pc] ?? '');
+        }
+        $child_select = [];
+        foreach ($h['cols'] as $i => $c) {
+            $child_select[] = "{$c[1]} AS c$i";
+        }
+        $st = db_client()->prepare('SELECT ' . implode(', ', $child_select) . " FROM {$h['tablas']} WHERE " . implode(' AND ', $cond)
+            . " ORDER BY {$h['orden']} LIMIT $row_limit");
+        $st->execute($args);
+        $child_rows = $st->fetchAll();
+    ?>
+    <h3><?= e($h['titulo']) ?> <span class="dim">(<?= count($child_rows) ?><?= count($child_rows) === $row_limit ? ', ' . str_replace('{n}', (string) $row_limit, 'primeros {n}') : '' ?>)</span></h3>
+    <div class="table-wrap">
+    <table class="content-table">
+        <thead><tr><?php foreach ($h['cols'] as $c): ?><th><?= e($c[0]) ?></th><?php endforeach; ?></tr></thead>
+        <tbody>
+        <?php foreach ($child_rows as $r): ?>
+            <tr>
+            <?php foreach ($h['cols'] as $i => $c): $type = $c[2] ?? 'texto'; ?>
+                <td<?= $type === 'dinero' ? ' class="num"' : '' ?>><?= e(value_format($r["c$i"], $type)) ?></td>
+            <?php endforeach; ?>
+            </tr>
+        <?php endforeach; ?>
+        <?php if (!$child_rows): ?>
+            <tr><td colspan="<?= count($h['cols']) ?>"><?= e('Sin registros.') ?></td></tr>
+        <?php endif; ?>
+        </tbody>
+    </table>
+    </div>
+    <?php endforeach; ?>
+
+    <?php
+    // Fields not in the previous summary: those that are a simple column of the main table
+    $shown = $price_list ? [$price_list['campo'] => true] : [];
+    foreach ($screen['cols'] as $c) {
+        if (preg_match('/^' . preg_quote($screen['alias'], '/') . '\.(\w+)$/', $c[1], $m)) {
+            $shown[$m[1]] = true;
+        }
+    }
+    $extra = [];
+    $empty_rows = 0;
+    foreach ($row as $col => $v) {
+        if (preg_match('/^c\d+$/', $col) || isset($shown[$col])) {
+            continue;
+        }
+        if (trim((string) $v) === '') {
+            $empty_rows++;
+            if (!$all_rows) {
+                continue;
+            }
+        }
+        $extra[$col] = (string) $v;
+    }
+    $base = $_GET;
+    unset($base['todas_filas']);
+    ?>
+    <?php if ($extra): ?>
+    <h3><?= e('Otros campos') ?>
+        <?php if ($empty_rows): ?>
+        <a class="btn-small" href="?<?= e(http_build_query($all_rows ? $base : $base + ['todas_filas' => 1])) ?>"><?= e($all_rows ? 'Ocultar vacíos' : 'Mostrar vacíos') ?></a>
+        <?php endif; ?>
+    </h3>
+    <div class="table-wrap">
+    <table class="content-table kv">
+        <?php foreach ($extra as $col => $v): ?>
+            <tr><th><?= e(label($col)) ?></th><td><?= e($v) ?></td></tr>
+        <?php endforeach; ?>
+    </table>
+    </div>
+    <?php endif; ?>
+</div>

@@ -1,0 +1,523 @@
+<?php
+// SORI writes: a purchase from a supplier. It follows the previous program, checked against real data:
+// the purchase is a document of an entry type (T611 with lines in T612), the quantities enter the
+// stock totals and, when the company posts online, the accounting document debits the stock accounts by rate
+// and the tax, and credits the payment method minus the income tax withholding.
+// Discounts, freight and the other withholdings are not supported: the form does not offer them.
+// FILE: app/purchases/purchase.php
+declare(strict_types=1);
+
+// Purchase types the form offers: entry types with a purchase name
+function purchase_options(PDO $bd): array
+{
+    return [
+        'tipos' => $bd->query("SELECT T617Codigo AS codigo, T617Nombre AS nombre FROM T617TIPOTRANSACCION WHERE T617Tipo = 'E' AND T617Nombre LIKE 'COMPRA%' ORDER BY CAST(T617Codigo AS UNSIGNED)")->fetchAll(),
+        'pagos' => $bd->query('SELECT T616Codigo AS codigo, T616Nombre AS nombre FROM T616TIPOFORMAPAGO ORDER BY CAST(T616Codigo AS UNSIGNED)')->fetchAll(),
+        'listas' => $bd->query('SELECT DISTINCT T630Codigo AS codigo FROM T630LISTAVALORES ORDER BY CAST(T630Codigo AS UNSIGNED)')->fetchAll(),
+        'bodegas' => $bd->query("SELECT T24CodCentro AS codigo, T24Nombre AS nombre FROM T24CENTROCOSTO WHERE T24EsBodega = 'S' ORDER BY T24CodCentro")->fetchAll(),
+    ];
+}
+
+// Next number of a document type: after the type counter and the highest document of the type
+function number_bytype(PDO $bd, string $company_id, string $type): string
+{
+    $st = $bd->prepare('SELECT T617Consecutivo FROM T617TIPOTRANSACCION WHERE T617Codigo = ? FOR UPDATE');
+    $st->execute([$type]);
+    $seq = $st->fetchColumn();
+    $st = $bd->prepare('SELECT COALESCE(MAX(CAST(T611NumeroDoc AS UNSIGNED)), 0) FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = ?');
+    $st->execute([$company_id, $type]);
+    $num = (string) (max((int) ($seq === false ? 0 : $seq), (int) $st->fetchColumn()) + 1);
+    if ($seq !== false) {
+        $bd->prepare('UPDATE T617TIPOTRANSACCION SET T617Consecutivo = ? WHERE T617Codigo = ?')->execute([$num, $type]);
+    }
+    return $num;
+}
+
+// Accounting document of a purchase. The setup row is chosen by year, accounting group and type (process 1).
+function purchase_post(PDO $bd, string $company_id, string $type, string $supplier, array $lines, string $num, string $payment, bool $credit, float $withholding_amount, DateTimeImmutable $d): void
+{
+    $year = $d->format('Y');
+    $date = $d->format('d/m/Y');
+    $group = $bd->prepare('SELECT T623CodGrupo FROM T623CONCEPTOxGRUPO WHERE T623CodEmpresa = ? AND T623CodConcepto = ? ORDER BY T623CodGrupo LIMIT 1');
+    $registry_row = $bd->prepare("SELECT * FROM T620CONCEPTOCONTAB WHERE T620CodEmpresa = ? AND T620Agno = ? AND T620CodGrupo = ? AND T620CodProceso = '1' AND T620TipoTransaccion = ? LIMIT 1");
+    $debits = [];
+    $document_type = null;
+    $credit_account = null;
+    $withholding_account = '';
+    foreach ($lines as $n => $l) {
+        $group->execute([$company_id, $l['codigo_articulo']]);
+        $g = $group->fetchColumn();
+        if ($g === false) {
+            throw new DocError(str_replace('{n}', (string) ($n + 1), 'El ítem {n} no tiene grupo contable.'));
+        }
+        $registry_row->execute([$company_id, $year, $g, $type]);
+        $c = $registry_row->fetch();
+        if (!$c) {
+            throw new DocError('No hay configuración contable para la compra de este grupo.');
+        }
+        $td = trim((string) $c['T620CodTipoDocContab']);
+        if ($td === '' || ($document_type !== null && $document_type !== $td)) {
+            throw new DocError('Los ítems usan tipos de documento contable distintos.');
+        }
+        $document_type = $td;
+        $idx = null;
+        for ($k = 1; $k <= 4; $k++) {
+            if (trim((string) $c["T620Cuenta$k"]) !== '' && abs((float) $c["T620PorcIVA$k"] - $l['tarifa']) < 0.01) {
+                $idx = $k;
+                break;
+            }
+        }
+        if ($idx === null) {
+            throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
+        }
+        $acct = trim((string) $c["T620Cuenta$idx"]);
+        $debits[$acct] = ($debits[$acct] ?? 0.0) + $l['cantidad'] * $l['costo'];
+        if ($l['iva'] > 0) {
+            $tax_account = trim((string) $c["T620CuentaImp$idx"]);
+            if ($tax_account === '') {
+                throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
+            }
+            $debits[$tax_account] = ($debits[$tax_account] ?? 0.0) + $l['iva'];
+        }
+        $col = $credit ? 'T620Credito' : ($payment === PAY_BANK ? 'T620Banco' : ($payment === PAY_CASH ? 'T620Caja' : null));
+        $account = $col === null ? '' : trim((string) $c[$col]);
+        if ($account === '' || ($credit_account !== null && $credit_account !== $account)) {
+            throw new DocError('La forma de pago no tiene una cuenta contable verificada.');
+        }
+        $credit_account = $account;
+        $withholding_account = trim((string) $c['T620ReteRenta']);
+    }
+    $entry_lines = [];
+    $total = 0.0;
+    foreach ($debits as $acct => $value) {
+        $r = round($value, 0);
+        if ($r != 0) {
+            $entry_lines[] = [$acct, $r, 0.0, ' '];
+            $total += $r;
+        }
+    }
+    if (!$entry_lines) {
+        return;
+    }
+    $withholding_rounded = round($withholding_amount, 0);
+    if ($withholding_rounded > 0 && $withholding_account === '') {
+        throw new DocError('No hay cuenta contable para la retención en la fuente.');
+    }
+    $entry_lines[] = [$credit_account, 0.0, $total - $withholding_rounded, $num];
+    if ($withholding_rounded > 0) {
+        $entry_lines[] = [$withholding_account, 0.0, $withholding_rounded, ' '];
+    }
+
+        $rows = [];
+    foreach ($entry_lines as $l) {
+        $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], 0), 'credit' => num_legacy((float) $l[2], 0), 'nit' => $supplier,
+            'center' => $lines[0]['bodega'], 'sub' => $l[3], 'subnum' => $l[3] === $num ? 'SORI:BUY:' . $type : ' '];
+    }
+    post_document($bd, $company_id, $year, $document_type, $num, $date, 'FACTURACIO', ' ', ' ', $rows);
+}
+
+function purchase_lines(PDO $bd, string $company_id, array $input): array
+{
+    foreach (['articulo', 'cantidad', 'valor', 'iva'] as $clave) {
+        if (!isset($input[$clave]) || !is_array($input[$clave])) {
+            return ['error' => 'Agregue al menos un ítem.'];
+        }
+    }
+    // The whole purchase enters one warehouse: the one chosen, or the general warehouse 00
+    $warehouse = field($input['bodega'] ?? '') ?: '00';
+    $warehouse_exists = $bd->prepare("SELECT 1 FROM T24CENTROCOSTO WHERE TRIM(T24CodCentro) = ? AND T24EsBodega = 'S'");
+    $warehouse_exists->execute([$warehouse]);
+    if (!$warehouse_exists->fetchColumn()) {
+        return ['error' => 'Bodega no válida.'];
+    }
+    $lines = [];
+    $item_codes = array_values($input['articulo']);
+    if (!$item_codes || count($item_codes) > 200) {
+        return ['error' => 'Agregue al menos un ítem.'];
+    }
+    $sel = $bd->prepare('SELECT TRIM(T603Tipo) AS tipo FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Codigo = ?');
+    $list_exists = $bd->prepare('SELECT 1 FROM T630LISTAVALORES l JOIN T603CONCEPTO c ON c.T603CodEmpresa = l.T630CodEmpresa AND c.T603CodTemporada = l.T630CodTemporada AND c.T603Codigo = l.T630CodConcepto WHERE l.T630CodEmpresa = ? AND l.T630CodConcepto = ? AND l.T630Codigo = ? LIMIT 1');
+    foreach ($item_codes as $i => $item_code) {
+        $n = $i + 1;
+        $item_code = field($item_code);
+        if ($item_code === '' && field($input['cantidad'][$i] ?? '') === '' && field($input['valor'][$i] ?? '') === '') {
+            continue;
+        }
+        $sel->execute([$company_id, $item_code]);
+        $t = $sel->fetchColumn();
+        if ($item_code === '' || $t === false) {
+            return ['error' => str_replace('{c}', $item_code, 'Concepto no encontrado: {c}')];
+        }
+        $quantity = decimal_pos($input['cantidad'][$i] ?? null);
+        $cost = decimal_pos($input['valor'][$i] ?? null);
+        $rate = decimal_pos($input['iva'][$i] ?? '0', true);
+        if ($quantity === null || $quantity > 99999 || $cost === null || $cost > 999999999 || $rate === null || $rate > 100) {
+            return ['error' => str_replace('{n}', (string) $n, 'Cantidad, valor o IVA no válido en el ítem {n}.')];
+        }
+        // Optional sale price: updates the value of an item list (VAT included), without changing its tax
+        $sale_list = field($input['lista_venta'][$i] ?? '');
+        $sale_price = null;
+        if ($sale_list !== '' || field($input['precio_venta'][$i] ?? '') !== '') {
+            $sale_price = decimal_pos($input['precio_venta'][$i] ?? null);
+            if ($sale_list === '' || $sale_price === null) {
+                return ['error' => str_replace('{n}', (string) $n, 'Indique la lista y un precio de venta válido en el ítem {n}.')];
+            }
+            $list_exists->execute([$company_id, $item_code, $sale_list]);
+            if (!$list_exists->fetchColumn()) {
+                return ['error' => str_replace('{n}', (string) $n, 'El artículo del ítem {n} no tiene esa lista de precios.')];
+            }
+        }
+        $lines[] = [
+            'codigo_articulo' => $item_code, 'cantidad' => $quantity, 'costo' => $cost, 'tarifa' => $rate, 'iva' => round($quantity * $cost * $rate / 100, 2),
+            'bodega' => $warehouse, 'tipo' => (string) $t, 'lista_venta' => $sale_list, 'precio_venta' => $sale_price,
+        ];
+    }
+    if (!$lines) {
+        return ['error' => 'Agregue al menos un ítem.'];
+    }
+    return ['lineas' => $lines];
+}
+
+// Save a purchase. One transaction: if anything fails, nothing is saved.
+// Returns ['claves' => [...], 'aviso' => text
+function purchase_save(PDO $bd, string $typed_by, array $input): array
+{
+    $company_id = company_code($bd);
+    $typed_by = substr($typed_by, 0, 20);
+    $type = field($input['tipo'] ?? '');
+    $tax_id = field($input['proveedor'] ?? '');
+    $invoice = field($input['factura'] ?? '');
+    $payment = field($input['pago'] ?? '');
+    $date = field($input['fecha'] ?? '');
+    $withholding_percent = field($input['retencion_porcentaje'] ?? '');
+    foreach (['articulo', 'cantidad', 'valor', 'iva'] as $k) {
+        if (!isset($input[$k]) || !is_array($input[$k])) {
+            return ['error' => 'Agregue al menos un ítem.'];
+        }
+    }
+    $d = DateTimeImmutable::createFromFormat('!d/m/Y', $date);
+    if ($d === false || $d->format('d/m/Y') !== $date) {
+        return ['error' => 'Fecha no válida.'];
+    }
+    if ($d > new DateTimeImmutable('today')) {
+        return ['error' => 'La fecha no puede ser futura.'];
+    }
+    if ($invoice === '' || text_len($invoice) > 15) {
+        return ['error' => 'Indique el número de la factura del proveedor.'];
+    }
+    $withholding = 0.0;
+    if ($withholding_percent !== '') {
+        $withholding = decimal_pos($withholding_percent, true) ?? -1.0;
+        if ($withholding < 0 || $withholding > 100) {
+            return ['error' => 'Porcentaje de retención no válido.'];
+        }
+    }
+    $st = $bd->prepare("SELECT 1 FROM T617TIPOTRANSACCION WHERE T617Codigo = ? AND T617Tipo = 'E' AND T617Nombre LIKE 'COMPRA%'");
+    $st->execute([$type]);
+    if (!$st->fetchColumn()) {
+        return ['error' => 'Tipo de compra no válido.'];
+    }
+    $st = $bd->prepare('SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ?');
+    $st->execute([$company_id, $tax_id]);
+    if ($tax_id === '' || !$st->fetchColumn()) {
+        return ['error' => 'Proveedor no válido.'];
+    }
+    $st = $bd->prepare('SELECT T616DiasInc, T616Cartera FROM T616TIPOFORMAPAGO WHERE T616Codigo = ?');
+    $st->execute([$payment]);
+    $payment_row = $st->fetch();
+    if ($payment === '' || !$payment_row) {
+        return ['error' => 'Forma de pago no válida.'];
+    }
+    $st = $bd->prepare('SELECT T10ContabilidadBloque FROM T10EMPRESA WHERE T10CodEmpresa = ?');
+    $st->execute([$company_id]);
+    $online = ($st->fetchColumn() ?: 'N') !== 'S';
+
+    $items = purchase_lines($bd, $company_id, $input);
+    if (isset($items['error'])) {
+        return $items;
+    }
+    $lines = $items['lineas'];
+    $base_total = 0.0;
+    $vat_total = 0.0;
+    foreach ($lines as $l) {
+        $base_total += $l['cantidad'] * $l['costo'];
+        $vat_total += $l['iva'];
+    }
+    $withholding_amount = round($base_total * $withholding / 100, 2);
+
+    $lock = number_lock($bd, 'compra', $company_id, $type);
+    if ($lock === null) {
+        return ['error' => 'No se pudo asignar el número. Espere unos segundos e intente de nuevo; si sigue igual, avise al administrador.'];
+    }
+    try {
+        $bd->beginTransaction();
+        $lock_message = period_locked($bd, $company_id, $d);
+        if ($lock_message !== null) {
+            $bd->rollBack();
+            return ['error' => $lock_message];
+        }
+        $request_number = field($input['solicitud'] ?? '');
+        $request_year = field($input['solicitud_anio'] ?? '');
+        if ($request_number !== '') {
+            $request = price_request_header($bd, $company_id, $request_year, $request_number, true);
+            if ($request === null || price_request_linked($request)) {
+                throw new DocError('La solicitud no existe o ya está vinculada a una compra.');
+            }
+            $slot = field($input['solicitud_proveedor'] ?? '');
+            if ((price_request_suppliers($request)[$slot] ?? null) !== $tax_id) {
+                throw new DocError('El proveedor debe coincidir con la alternativa elegida.');
+            }
+        }
+        // The same supplier invoice is not recorded twice
+        $st = $bd->prepare("SELECT COUNT(*) FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = ? AND T611CodProveedor = ? AND T611NumFactura = ? AND T611Anular <> 'S'");
+        $st->execute([$company_id, $type, $tax_id, $invoice]);
+        if ((int) $st->fetchColumn()) {
+            $bd->rollBack();
+            return ['error' => 'Esa factura del proveedor ya está registrada.'];
+        }
+        $num = number_bytype($bd, $company_id, $type);
+        $year = $d->format('Y');
+        $due = $d->modify('+' . (int) $payment_row['T616DiasInc'] . ' days')->format('d/m/Y');
+        $header = [
+            'T611CodEmpresa' => $company_id, 'T611Agno' => $year, 'T611TipoTransaccion' => $type, 'T611NumeroDoc' => $num, 'T611Fecha' => $date,
+            'T611CodProveedor' => $tax_id, 'T611ValorBase' => num_legacy($base_total, 4), 'T611ValorIVA' => num_legacy($vat_total, 2),
+            'T611ValorDescuento' => '0', 'T611ValorTtFactura' => num_legacy($base_total + $vat_total, 4), 'T611FormaPago' => $payment,
+            'T611FechaVence' => $due, 'T611Concepto' => ' ', 'T611Prefijo' => ' ', 'T611NumFactura' => $invoice, 'T611Anular' => 'N',
+            'T611FechaPago' => ' ', 'T611ValorReteRenta' => num_legacy($withholding_amount, 2), 'T611ValorReteIVA' => '0', 'T611ValorReteICA' => '0',
+            'T611PorcRenta' => num_legacy($withholding, 2), 'T611PorcIVA' => '0', 'T611PorcICA' => '0', 'T611Consecutivo' => ' ', 'T611Digita' => $typed_by,
+            'T611Impresa' => 'N', 'T611OtroDescuento' => '0', 'T611Hora' => date('H:i'), 'T611FechaDevol' => ' ', 'T611Obra' => ' ',
+            'T611Vendedor' => ' ', 'T611Conductor' => ' ', 'T611PorcOtro' => '0', 'T611CUFE' => ' ', 'T611PdfCufe' => ' ', 'T611PorcAUIAdmon' => '0',
+            'T611AUIAdmon' => '0', 'T611PorcAUIImprevisto' => '0', 'T611AUIImprevisto' => '0', 'T611PorcAUIUtilidad' => '0', 'T611AUIUtilidad' => '0',
+            'T611PorcAUIIVA' => '0', 'T611AUIIVA' => '0', 'T611DescuentoCom' => '0', 'T611Moneda' => 'COP',
+        ];
+        $bd->prepare('INSERT INTO T611DOCUMENTO (' . implode(', ', array_keys($header)) . ') VALUES (' . implode(', ', array_fill(0, count($header), '?')) . ')')
+            ->execute(array_values($header));
+        $last_cost = $bd->prepare('UPDATE T603CONCEPTO SET T603UltValorCompra = ? WHERE T603CodEmpresa = ? AND T603Codigo = ?');
+        foreach ($lines as $i => $l) {
+            $mov = [
+                'T612CodEmpresa' => $company_id, 'T612Agno' => $year, 'T612TipoTransaccion' => $type, 'T612NumeroDoc' => $num, 'T612CodArticulo' => $l['codigo_articulo'],
+                'T612Cantidad' => num_legacy($l['cantidad'], 4), 'T612ValorArticulo' => num_legacy($l['costo'], 4), 'T612ValorDescuento' => '0',
+                'T612ValorIVA' => num_legacy($l['iva'], 2), 'T612SubCodConcepto' => ' ', 'T612Consecutivo' => (string) ($i + 1),
+                'T612CodCentro' => $l['bodega'], 'T612PorcIVA' => num_legacy($l['tarifa'], 2), 'T612Digita' => $typed_by,
+                'T612ValorVenta' => num_legacy($l['costo'], 4), 'T612CodMetro2' => ' ', 'T612NumMetro2' => ' ', 'T612ValorFlete' => '0',
+                'T612ValorVentaAct' => '0', 'T612FechaVence' => '01/01/1900', 'T612Lote' => ' ', 'T612ValorBaseCafe' => '0',
+                'T612BonificaCafe' => '0', 'T612PorcTara' => '0', 'T612PorcFR' => '0', 'T612PorcHumedad' => '0', 'T612PorcKgBruto' => '0',
+                'T612BrocaBase' => '0', 'T612Broca' => '0', 'T612HumedBase' => '0', 'T612BaseFR' => '0', 'T612PorcIVA2' => '0', 'T612ValorIVA2' => '0',
+            ];
+            $bd->prepare('INSERT INTO T612MOVIMIENTO (' . implode(', ', array_keys($mov)) . ') VALUES (' . implode(', ', array_fill(0, count($mov), '?')) . ')')
+                ->execute(array_values($mov));
+            if ($l['tipo'] === '1') {
+                $last_cost->execute([num_legacy($l['costo'], 4), $company_id, $l['codigo_articulo']]);
+            }
+        }
+        stock_in($bd, $company_id, $lines);
+        $net_qty = num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida');
+        $net_value = num_sql('T637TotalEntrada') . ' - ' . num_sql('T637TotalSalida');
+        $read_cost = $bd->prepare("SELECT ROUND(($net_value) / NULLIF(($net_qty), 0), 2)
+            FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?
+              AND ($net_qty) > 0 FOR UPDATE");
+        $save_cost = $bd->prepare('UPDATE T603CONCEPTO SET T603CostoPromedio = ? WHERE T603CodEmpresa = ? AND T603Codigo = ?');
+        foreach ($lines as $l) {
+            if ($l['tipo'] !== '1') {
+                continue;
+            }
+            $read_cost->execute([$company_id, $l['codigo_articulo'], $l['bodega']]);
+            $cost = $read_cost->fetchColumn();
+            if ($cost !== false && $cost !== null) {
+                $save_cost->execute([num_legacy((float) $cost, 2), $company_id, $l['codigo_articulo']]);
+            }
+        }
+        $update_price = $bd->prepare('UPDATE T630LISTAVALORES l JOIN T603CONCEPTO c ON c.T603CodEmpresa = l.T630CodEmpresa AND c.T603CodTemporada = l.T630CodTemporada AND c.T603Codigo = l.T630CodConcepto
+            SET l.T630Valor = ? WHERE l.T630CodEmpresa = ? AND l.T630CodConcepto = ? AND l.T630Codigo = ?');
+        foreach ($lines as $l) {
+            if ($l['precio_venta'] !== null) {
+                $update_price->execute([num_legacy($l['precio_venta'], 4), $company_id, $l['codigo_articulo'], $l['lista_venta']]);
+            }
+        }
+        if ($online) {
+            purchase_post($bd, $company_id, $type, $tax_id, $lines, $num, $payment, $payment_row['T616Cartera'] === 'S', $withholding_amount, $d);
+        }
+        if ($request_number !== '') {
+            $bd->prepare('UPDATE T693SOLICITACOSTO SET T693TipoTransaccion = ?, T693NumEntrada = ?
+                WHERE T693CodEmpresa = ? AND T693Agno = ? AND T693NumeroDoc = ?')
+                ->execute([$type, $num, $company_id, $request_year, $request_number]);
+            audit($bd, $typed_by, 'SOLICITUD ' . $request_year . '-' . $request_number . ' A COMPRA ' . $type . '-' . $num);
+        }
+        audit($bd, $typed_by, 'COMPRA ' . $type . '-' . $num . ' FACTURA ' . $invoice);
+        $bd->commit();
+    } catch (DocError $ex) {
+        if ($bd->inTransaction()) {
+            $bd->rollBack();
+        }
+        return ['error' => $ex->getMessage()];
+    } catch (Throwable $ex) {
+        if ($bd->inTransaction()) {
+            $bd->rollBack();
+        }
+        error_log('sori: compra no guardada: ' . $ex->getMessage());
+        return ['error' => 'No se pudo guardar la compra.'];
+    } finally {
+        number_unlock($bd, $lock);
+    }
+    return ['claves' => ['k0' => $company_id, 'k1' => $year, 'k2' => $type, 'k3' => $num], 'aviso' => null];
+}
+
+// Cancel a purchase, like the previous program: the purchase keeps its lines and total, marked as cancelled,
+// and its entry leaves the stock totals (checked against real data: stock entries equal the sum of non-cancelled purchases).
+// The accounting document is deleted only when it can be attributed to the purchase.
+// Not allowed with payments, returns, stock already sold or a locked period.
+// Returns ['claves' => [...], 'aviso' => text] or ['error' => message, 'falta' => true when the purchase does not exist].
+function purchase_cancel(PDO $bd, string $typed_by, array $input): array
+{
+    $company_id = company_code($bd);
+    $typed_by = substr($typed_by, 0, 20);
+    $year = field($input['k1'] ?? '');
+    $type = field($input['k2'] ?? '');
+    $num = field($input['k3'] ?? '');
+    try {
+        $bd->beginTransaction();
+        $st = $bd->prepare(
+            "SELECT h.T611Fecha, h.T611Anular, h.T611CodProveedor FROM T611DOCUMENTO h
+             JOIN T617TIPOTRANSACCION x ON x.T617Codigo = h.T611TipoTransaccion AND x.T617Tipo = 'E' AND x.T617Nombre LIKE 'COMPRA%'
+             WHERE h.T611CodEmpresa = ? AND h.T611Agno = ? AND h.T611TipoTransaccion = ? AND h.T611NumeroDoc = ? FOR UPDATE"
+        );
+        $st->execute([$company_id, $year, $type, $num]);
+        $p = $st->fetch();
+        if (!$p) {
+            $bd->rollBack();
+            return ['error' => 'Compra no encontrada.', 'falta' => true];
+        }
+        if ($p['T611Anular'] === 'S') {
+            $bd->rollBack();
+            return ['error' => 'La compra ya está anulada.'];
+        }
+        $st = $bd->prepare("SELECT COUNT(*) FROM T628ABONOCOMPRA WHERE T628CodEmpresa = ? AND T628TipoTransaccion = ? AND T628NumEntrada = ? AND T628AgnoFactura = ?");
+        $st->execute([$company_id, $type, $num, $year]);
+        if ((int) $st->fetchColumn()) {
+            $bd->rollBack();
+            return ['error' => 'La compra tiene pagos y no se puede anular.'];
+        }
+        $st = $bd->prepare("SELECT COUNT(*) FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = '3' AND T611Anular <> 'S' AND T611Prefijo = ? AND T611NumFactura = ?");
+        $st->execute([$company_id, $type, $num]);
+        if ((int) $st->fetchColumn()) {
+            $bd->rollBack();
+            return ['error' => 'La compra tiene devoluciones y no se puede anular.'];
+        }
+        $d = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $p['T611Fecha']));
+        if ($d === false) {
+            $bd->rollBack();
+            return ['error' => 'La compra tiene una fecha no válida.'];
+        }
+        $lock_message = period_locked($bd, $company_id, $d);
+        if ($lock_message !== null) {
+            $bd->rollBack();
+            return ['error' => $lock_message];
+        }
+
+        // Stock: what the purchase brought must still be there
+        $st = $bd->prepare(
+            'SELECT m.T612CodArticulo AS codigo_articulo, m.T612Cantidad AS cantidad, m.T612ValorArticulo AS costo, TRIM(m.T612CodCentro) AS bodega, m.T612PorcIVA AS tarifa,
+                    (SELECT TRIM(c.T603Tipo) FROM T603CONCEPTO c WHERE c.T603CodEmpresa = m.T612CodEmpresa AND c.T603Codigo = m.T612CodArticulo LIMIT 1) AS articulo_tipo
+             FROM T612MOVIMIENTO m WHERE m.T612CodEmpresa = ? AND m.T612Agno = ? AND m.T612TipoTransaccion = ? AND m.T612NumeroDoc = ?
+             ORDER BY CAST(m.T612Consecutivo AS UNSIGNED)'
+        );
+        $st->execute([$company_id, $year, $type, $num]);
+        $lines = $st->fetchAll();
+        $needs = [];
+        foreach ($lines as $l) {
+            if ($l['articulo_tipo'] === '1') {
+                $k = $l['codigo_articulo'] . '|' . ($l['bodega'] === '' ? '00' : $l['bodega']);
+                $needs[$k] = ($needs[$k] ?? 0.0) + (float) $l['cantidad'];
+            }
+        }
+        $sel = $bd->prepare('SELECT T637CantEntrada, T637TotalEntrada, T637CantSalida FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE');
+        $upd = $bd->prepare('UPDATE T637TOTALES SET T637CantEntrada = ?, T637TotalEntrada = ? WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?');
+        foreach ($needs as $k => $quantity) {
+            [$item, $center] = explode('|', (string) $k);
+            $sel->execute([$company_id, $item, $center]);
+            $r = $sel->fetch();
+            if (!$r || (float) $r['T637CantEntrada'] - (float) $r['T637CantSalida'] + 0.0001 < $quantity) {
+                throw new DocError(str_replace('{c}', (string) $item, 'No se puede anular: las existencias de {c} ya salieron.'));
+            }
+        }
+        foreach ($lines as $l) {
+            if ($l['articulo_tipo'] !== '1') {
+                continue;
+            }
+            $center = $l['bodega'] === '' ? '00' : $l['bodega'];
+            $sel->execute([$company_id, $l['codigo_articulo'], $center]);
+            $r = $sel->fetch();
+            $upd->execute([
+                num_legacy(max(0.0, (float) $r['T637CantEntrada'] - (float) $l['cantidad']), 4),
+                num_legacy(max(0.0, (float) $r['T637TotalEntrada'] - (float) $l['cantidad'] * (float) $l['costo']), 4),
+                $company_id, $l['codigo_articulo'], $center,
+            ]);
+        }
+
+        $st = $bd->prepare(
+            "SELECT DISTINCT m.T106CodTipoDoc, m.T106SubNumeroDoc,
+                    EXISTS (
+                        SELECT 1 FROM T620CONCEPTOCONTAB c
+                        WHERE c.T620CodEmpresa = m.T106CodEmpresa AND c.T620Agno = m.T106Agno
+                          AND c.T620CodTipoDocContab = m.T106CodTipoDoc
+                          AND c.T620CodProceso = '1' AND c.T620TipoTransaccion = ?
+                    ) AND NOT EXISTS (
+                        SELECT 1 FROM T620CONCEPTOCONTAB c
+                        WHERE c.T620CodEmpresa = m.T106CodEmpresa AND c.T620Agno = m.T106Agno
+                          AND c.T620CodTipoDocContab = m.T106CodTipoDoc
+                          AND (c.T620CodProceso <> '1' OR c.T620TipoTransaccion <> ?)
+                    ) AS configurado
+             FROM T106MOVIMIENTO m
+             JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno
+               AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+             WHERE m.T106CodEmpresa = ? AND m.T106Agno = ? AND m.T106NumeroDoc = ? AND m.T106CodSubTipoDoc = ?
+               AND m.T106Fecha = ? AND (m.T106SubNumeroDoc LIKE 'SORI:%' OR m.T106Nit = ?)
+               AND h.T104Aplicacion = 'FACTURACIO'"
+        );
+        $st->execute([$type, $type, $company_id, $year, $num, $num, $d->format('d/m/Y'), $p['T611CodProveedor']]);
+        $posted_done = [];
+        $legacy = [];
+        $has_legacy = false;
+        $source = 'SORI:BUY:' . $type;
+        foreach ($st->fetchAll() as $entry) {
+            $marker = trim((string) $entry['T106SubNumeroDoc']);
+            $entry_type = $entry['T106CodTipoDoc'];
+            if (str_starts_with($marker, 'SORI:BUY:') || str_starts_with($marker, 'SORI:SALE:')) {
+                if ($marker === $source) {
+                    $posted_done[$entry_type] = $entry_type;
+                }
+                continue;
+            }
+            $has_legacy = true;
+            if ((int) $entry['configurado']) {
+                $legacy[$entry_type] = $entry_type;
+            }
+        }
+        $matches = $posted_done ?: $legacy;
+        if (count($matches) > 1 || (!$matches && $has_legacy)) {
+            throw new DocError('No se pudo identificar el asiento de la compra. La compra sigue activa.');
+        }
+        if ($matches) {
+            $clave = [$company_id, $year, reset($matches), $num];
+            $bd->prepare('DELETE FROM T106MOVIMIENTO WHERE T106CodEmpresa = ? AND T106Agno = ? AND T106CodTipoDoc = ? AND T106NumeroDoc = ?')->execute($clave);
+            $bd->prepare('DELETE FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND T104NumeroDoc = ?')->execute($clave);
+        }
+
+        $bd->prepare("UPDATE T611DOCUMENTO SET T611Anular = 'S' WHERE T611CodEmpresa = ? AND T611Agno = ? AND T611TipoTransaccion = ? AND T611NumeroDoc = ?")
+            ->execute([$company_id, $year, $type, $num]);
+        audit($bd, $typed_by, 'ANULACION COMPRA ' . $type . '-' . $num, '3');
+        $bd->commit();
+    } catch (DocError $ex) {
+        if ($bd->inTransaction()) {
+            $bd->rollBack();
+        }
+        return ['error' => $ex->getMessage()];
+    } catch (Throwable $ex) {
+        if ($bd->inTransaction()) {
+            $bd->rollBack();
+        }
+        error_log('sori: compra no anulada: ' . $ex->getMessage());
+        return ['error' => 'No se pudo anular la compra.'];
+    }
+    return ['claves' => ['k0' => $company_id, 'k1' => $year, 'k2' => $type, 'k3' => $num], 'aviso' => 'La compra quedó anulada.'];
+}
