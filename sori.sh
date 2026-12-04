@@ -251,6 +251,7 @@ check_sources() {
                        "${web_src}/app/extras/service/service_order.php" \
                        "${web_src}/public/index.php" \
                        "${web_src}/public/img/icons/LICENSE.txt" \
+                       "${web_src}/public/img/sorilogo.png" \
                        "${web_src}/public/resources/cashier.js" \
                        "${web_src}/public/resources/accounting.js" \
                        "${web_src}/public/resources/document.js" \

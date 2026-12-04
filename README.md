@@ -3,11 +3,18 @@ Documentación de SORI
 FILE: README.md
 -->
 
-# [Sori ERP](https://github.com/sorierp)
+<h1>
+  <a href="https://github.com/sorierp">Sori ERP</a><br>
+  <sub><sup>Sistema de Operaciones y Recursos Integrales</sup></sub>
+</h1>
 
 [![status-experimental](https://img.shields.io/badge/status-experimental-orange.svg)](https://github.com/sorierp)
 
-<b>SORI</b> (Sistema de Operaciones y Recursos Integrales) es un sistema web de facturación, inventario, contabilidad y nómina. Atiende a varios clientes desde una sola instalación. Cada cliente tiene su propio acceso y su propia base de datos, por lo que los datos nunca se mezclan. Puede cargar un cliente desde una base Access anterior, para migrar sin traumatismos.
+Muchos sistemas de gestión empresarial son aplicaciones de escritorio que utilizan una arquitectura cliente-servidor. En los sistemas que dependen de Escritorio remoto, cada equipo cliente abre una sesión en el servidor donde se ejecuta la aplicación. Para habilitar ese acceso, la empresa se ve forzada a instalar Windows Server y a pagar licencias de acceso al servidor (CAL) y licencias de Escritorio remoto (RDS CAL), ambas disponibles por usuario o por dispositivo. Este esquema limita la escalabilidad del negocio. Según la modalidad elegida, cada usuario o equipo que se incorpora añade un costo de licenciamiento, de modo que crecer resulta más caro y la operación diaria sigue dependiendo de una infraestructura de código cerrado.
+
+<b>SORI</b> nace para que los equipos cliente puedan acceder al sistema desde el navegador, independientemente de su ubicación y sin depender de Escritorio remoto. Es una aplicación web de código abierto que se instala en un servidor Linux y reúne ventas, compras, inventario, cartera y contabilidad.
+
+<b>SORI</b> incluye herramientas para importar datos de sistemas anteriores y facilitar la migración. Una sola instalación puede atender a varias empresas, cada una con su propio acceso y su propia base de datos.
 
 [<img src="img/sori_login.png" width="100%" alt="Pantalla de usuario y contraseña de SORI">](https://sorierp.com)
 
@@ -71,6 +78,7 @@ sori/
     └── public/                         # raíz web
         ├── index.php                   # único punto de entrada
         ├── resources/                  # hoja de estilos y scripts
+        ├── img/sorilogo.png            # logo del encabezado
         └── img/icons/                  # íconos SVG (Font Awesome Free, CC BY 4.0)
 ```
 

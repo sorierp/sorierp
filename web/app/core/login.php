@@ -3,7 +3,7 @@
 // FILE: app/core/login.php
 ?>
 <form class="login-card" method="post" action="/ingresar" autocomplete="off">
-    <h2><?= e('Acceso al sistema') ?></h2>
+    <h2><?= e(($target ?? '') === 'administrar' ? 'Acceso de administrador' : 'Acceso de clientes') ?></h2>
     <?php if (!empty($error)): ?>
         <p class="error"><?= e($error) ?></p>
     <?php endif; ?>
@@ -15,4 +15,6 @@
 </form>
 <?php if (($target ?? '') !== 'administrar'): ?>
 <div class="admin-row"><a class="admin-btn" href="/ingresar?a=administrar" title="<?= e('Soporte técnico: todos los clientes y módulos') ?>"><i class="fas fa-key"></i> <?= e('Administrar') ?></a></div>
+<?php else: ?>
+<div class="admin-row"><a class="admin-btn" href="/ingresar"><?= e('← Acceso de clientes') ?></a></div>
 <?php endif; ?>

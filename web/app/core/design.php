@@ -11,16 +11,12 @@ $who = user();
     <meta name="robots" content="noindex, nofollow">
     <meta name="theme-color" content="#1e3a5f">
     <title>SORI ERP · <?= e('Sistema de Operaciones y Recursos Integrales') ?></title>
-    <link rel="stylesheet" href="/resources/sori.css">
+    <link rel="stylesheet" href="/resources/sori.css?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/sori.css') ?>">
 </head>
 <body>
 <div class="main-container">
     <div class="header">
-        <div class="logo"><i class="fas fa-cubes"></i></div>
-        <div class="group-title">
-            <h1>SORI ERP</h1>
-            <div class="subtitle"><?= e('Sistema de Operaciones y Recursos Integrales') ?></div>
-        </div>
+        <a class="group-title" href="https://sorierp.com" target="_blank" rel="noopener"><img src="/img/sorilogo.png?v=<?= (int) @filemtime(__DIR__ . '/../../public/img/sorilogo.png') ?>" alt="Sori ERP"></a>
         <?php if ($who): ?>
         <form class="user-box" method="post" action="/salir">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
@@ -48,7 +44,7 @@ $who = user();
 
     <?= $content ?>
 
-    <div class="sori-footer">SORI ERP · maravento.com</div>
+    <div class="sori-footer">Sori ERP by <a href="https://www.maravento.com" target="_blank" rel="noopener">maravento.com</a></div>
 </div>
 <script src="/resources/sori.js"></script>
 </body>

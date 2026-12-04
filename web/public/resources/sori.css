@@ -28,33 +28,12 @@ body {
     display: flex;
     align-items: center;
     gap: 1rem;
-    margin-bottom: 2rem;
+    margin-bottom: 1rem;
     border-bottom: 3px solid #d4af37;
     padding-bottom: 0.75rem;
 }
-.logo {
-    width: 60px;
-    height: 60px;
-    border-radius: 50%;
-    background-color: #fef9e6;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    font-size: 1.8rem;
-    color: #d4af37;
-}
 .group-title { flex: 1; }
-.group-title h1 { font-size: 1.9rem; color: #1e3a5f; letter-spacing: 1px; line-height: 1.1; }
-/* Second title line: smaller and serif so it reads apart from the name */
-.group-title .subtitle {
-    font-family: Georgia, 'Times New Roman', serif;
-    font-size: 0.95rem;
-    font-style: italic;
-    color: #2c5a7a;
-    margin: 2px 0 4px;
-}
-.group-title p { color: #2c5a7a; font-size: 0.8rem; }
+.group-title img { display: block; height: 48px; width: auto; }
 .user-box { display: flex; align-items: center; gap: 0.6rem; font-size: 0.85rem; }
 
 /* Buttons */
@@ -203,8 +182,7 @@ form .mark { display: inline-flex; align-items: center; gap: 6px; margin-right: 
     .grid-buttons { gap: 0.8rem; grid-template-columns: repeat(2, 1fr); }
     .btn-menu { padding: 0.8rem 0.2rem; box-shadow: 0 6px 10px rgba(0, 0, 0, 0.08); }
     .btn-menu i { font-size: 1.5rem; }
-    .group-title h1 { font-size: 1.5rem; }
-    .group-title .subtitle { font-size: 0.8rem; }
+    .group-title img { height: 40px; }
     .header { flex-wrap: wrap; }
 }
 

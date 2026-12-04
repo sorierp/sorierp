@@ -1,7 +1,7 @@
-# Registro del instalador
-sorinstalar.log
+# Installer log
+sori.log
 
-# La configuración, las credenciales y los datos nunca van al repositorio
+# Configuration, credentials and data never go to the repository
 *.env
 *.pw
 *.mdb
