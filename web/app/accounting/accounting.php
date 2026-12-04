@@ -121,7 +121,7 @@ function accounting_savemanual(PDO $bd, string $user, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: comprobante manual no guardado: ' . $e->getMessage());
+        error_log('sori: manual voucher not saved: ' . $e->getMessage());
         return ['error' => 'No se pudo guardar el comprobante.'];
     }
 }
@@ -176,7 +176,7 @@ function accounting_setperiod(PDO $bd, string $user, string $period, string $sco
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: período contable no guardado: ' . $e->getMessage());
+        error_log('sori: accounting period not saved: ' . $e->getMessage());
         return 'No se pudo actualizar el período.';
     }
 }

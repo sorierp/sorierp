@@ -50,6 +50,8 @@ body {
     cursor: pointer;
 }
 .btn-small:hover { background: #c29d2b; }
+.btn-small.btn-danger { color: #fff; background: #a61b15; margin-top: 1rem; }
+.btn-small.btn-danger:hover { background: #7d140f; }
 .btn-principal {
     background: #1e3a5f;
     color: white;
@@ -117,7 +119,7 @@ body {
 .content-table td.num { text-align: right; white-space: nowrap; }
 .content-table.kv th { width: 28%; background-color: #eef2f7; color: #1e3a5f; }
 .area-content h3 { margin: 1.4rem 0 0.6rem; font-size: 1.05rem; display: flex; align-items: center; gap: 0.6rem; }
-.search { display: flex; gap: 0.5rem; margin: 0.8rem 0; }
+.search { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.8rem 0; }
 .search input { flex: 1; }
 .report-controls { flex-wrap: wrap; align-items: center; }
 .pager { margin-top: 0.8rem; font-size: 0.85rem; display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
@@ -304,9 +306,17 @@ form .mark { display: inline-flex; align-items: center; gap: 6px; margin-right: 
 /* Global search */
 .search-bar { display: flex; gap: 0.5rem; margin: 0.8rem 0; }
 .search-bar input { flex: 1; padding: 0.5rem 0.7rem; border: 1px solid #b8c4d0; border-radius: 6px; font-size: 0.95rem; }
+.back-row { display: flex; justify-content: space-between; align-items: center; }
 .search-results { list-style: none; padding: 0; margin: 0 0 1rem; }
 .search-results li { padding: 0.4rem 0; border-bottom: 1px solid #e3e8ee; }
 .search-detail { color: #5b6b7c; font-size: 0.85rem; margin-left: 0.5rem; }
 
 /* Primary button used as a link (list "new" buttons) */
 a.btn-principal { display: inline-block; width: auto; padding: 8px 20px; text-decoration: none; }
+.field-hint { display: block; font-weight: 400; font-size: 0.75rem; color: #5c6f87; }
+.search-bar { position: relative; }
+.suggest-box { position: absolute; top: 100%; left: 0; right: 0; z-index: 20; background: #fff; border: 1px solid #b8c4d0; border-radius: 6px; max-height: 60vh; overflow-y: auto; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12); }
+.suggest-box[hidden] { display: none; }
+.suggest-title { padding: 0.4rem 0.7rem; font-size: 0.8rem; font-weight: 600; color: #5c6f87; background: #eef2f7; }
+.suggest-box a { display: block; padding: 0.45rem 0.7rem; color: #1e3a5f; text-decoration: none; }
+.suggest-box a:hover, .suggest-box a:focus { background: #eef2f7; }

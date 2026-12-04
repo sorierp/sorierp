@@ -37,11 +37,19 @@ $who = user();
 
     <?php if ($who && $who['codigo_cliente'] !== null && empty($home_page)): ?>
     <form class="search-bar" method="get" action="/buscar">
-        <input type="search" name="q" value="<?= e(is_string($q ?? null) ? $q : '') ?>" maxlength="60" placeholder="<?= e('Buscar cliente, proveedor, producto o número de factura') ?>" aria-label="<?= e('Buscar') ?>">
+        <input type="search" name="q" data-suggest="/api/sugerir" autocomplete="off" value="<?= e(is_string($q ?? null) ? $q : '') ?>" maxlength="60" placeholder="<?= e('Buscar cliente, proveedor, producto o número de factura') ?>" aria-label="<?= e('Buscar') ?>">
         <button type="submit" class="btn-small"><?= e('Buscar') ?></button>
     </form>
+    <script src="/resources/search_bar.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/search_bar.js') ?>"></script>
     <?php endif; ?>
 
+    <?php
+    // Client screens: the Principal button sits on the same row as the first Volver button, on the right
+    if ($who && $who['codigo_cliente'] !== null && empty($home_page)) {
+        $content = preg_replace('#(<a class="btn-small"[^>]*>\s*← Volver.*?</a>)#s',
+            '<div class="back-row">$1<a class="btn-small" href="/">' . e('Principal') . '</a></div>', (string) $content, 1);
+    }
+    ?>
     <?= $content ?>
 
     <div class="sori-footer">Sori ERP by <a href="https://www.maravento.com" target="_blank" rel="noopener">maravento.com</a></div>

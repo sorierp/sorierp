@@ -6,6 +6,17 @@
     if (!formulario) {
         return;
     }
+    var enviado = false;
+    formulario.addEventListener('submit', function (ev) {
+        if (enviado) {
+            ev.preventDefault();
+            return;
+        }
+        enviado = true;
+    });
+    window.addEventListener('pageshow', function () {
+        enviado = false;
+    });
     var articulos = document.getElementById('articulos');
     var plantilla = document.getElementById('registro');
     var idioma = 'es-CO';
@@ -26,7 +37,8 @@
         filas.forEach(function (f) {
             var o = document.createElement('option');
             o.value = f[valor];
-            o.label = f[etiqueta];
+            o.label = typeof etiqueta === 'function' ? etiqueta(f) : f[etiqueta];
+            o.textContent = o.label;
             lista.appendChild(o);
         });
     }
@@ -110,10 +122,20 @@
 
     articulos.addEventListener('input', function (ev) {
         if (ev.target.classList.contains('f-code')) {
-            var q = ev.target.value.trim();
+            var input = ev.target;
+            var q = input.value.trim();
+            var priceList = input.closest('.registry').querySelector('.f-list');
+            var listCode = priceList.value;
+            var options = document.getElementById('lista-articulo');
+            options.innerHTML = '';
             if (q.length >= 2) {
-                buscar('articulo', q).then(function (r) {
-                    sugerir(document.getElementById('lista-articulo'), r, 'codigo', 'nombre');
+                buscar('articulo', q, listCode).then(function (rows) {
+                    if (document.activeElement !== input || input.value.trim() !== q || priceList.value !== listCode) {
+                        return;
+                    }
+                    sugerir(options, rows, 'codigo', function (item) {
+                        return item.precio > 0 ? item.nombre + ' · $' + formato(item.precio) : item.nombre;
+                    });
                 });
             }
         }
@@ -134,6 +156,29 @@
             });
         }
     });
+
+    var consumidor = document.getElementById('consumidor-final');
+    if (consumidor) {
+        var terceroCampo = document.getElementById('tercero');
+        var aviso = document.getElementById('tercero-aviso');
+        var usarConsumidor = function () {
+            terceroCampo.value = consumidor.dataset.nit;
+            aviso.hidden = true;
+        };
+        consumidor.addEventListener('click', usarConsumidor);
+        document.getElementById('usar-consumidor').addEventListener('click', usarConsumidor);
+        terceroCampo.addEventListener('change', function () {
+            var q = terceroCampo.value.trim();
+            aviso.hidden = true;
+            if (q === '') {
+                return;
+            }
+            buscar('tercero', q).then(function (r) {
+                var existe = r.some(function (t) { return String(t.nit).trim() === q; });
+                aviso.hidden = existe;
+            });
+        });
+    }
 
     articulos.querySelectorAll('.registry').forEach(function (registro) {
         if (registro.dataset.remissionBase === undefined) {

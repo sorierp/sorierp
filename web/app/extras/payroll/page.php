@@ -1,6 +1,6 @@
 <?php
 // Payroll screens: periods, concepts, settlement, accounting setup. The server checks everything again on save.
-// FILE: app/payroll/page.php
+// FILE: app/extras/payroll/page.php
 $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[$k] ?? $def);
 $money = static fn(float $n): string => number_format($n, 2, ',', '.');
 $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
@@ -129,7 +129,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
     <h2><?= e($fresh_item ? 'Nuevo funcionario' : 'Funcionario ' . $v('nit')) ?></h2>
     <form method="post" action="/nomina/funcionario"><?= $token ?><input type="hidden" name="nuevo" value="<?= $fresh_item ? '1' : '0' ?>">
         <div class="form-grid">
-            <?php if ($fresh_item): ?><label><?= e('Documento (debe existir en Terceros)') ?><input type="text" name="nit" maxlength="15" value="<?= e($v('nit')) ?>" required></label>
+            <?php if ($fresh_item): ?><label><?= e('Tercero') ?><input type="text" name="nit" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" maxlength="15" value="<?= e($v('nit')) ?>" required><?= contact_hint() ?></label><?= contact_suggest() ?>
             <?php else: ?><input type="hidden" name="nit" value="<?= e($v('nit')) ?>"><?php endif; ?>
             <label><?= e('Asignación básica') ?><input type="text" name="asigna" maxlength="15" value="<?= e($v('asigna', '0')) ?>"></label>
             <label><?= e('Fecha de ingreso (dd/mm/aaaa)') ?><input type="text" name="ingreso" maxlength="10" value="<?= e($v('ingreso')) ?>" required></label>
@@ -214,7 +214,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
             <?= $posted ? e(' · Contabilizado: documento ' . PAYROLL_DOCTYPE . '-' . payroll_code($period['T138Codigo'])) : '' ?></p>
         <?php if ($writes && !$posted): ?>
         <form method="post" action="/nomina/liquidar"><?= $token ?><input type="hidden" name="p" value="<?= e(trim($period['T138Codigo'])) ?>"><input type="hidden" name="accion" value="liquidar">
-            <label><?= e('Documento de un solo funcionario (vacío = todos)') ?> <input type="text" name="nit" maxlength="15"></label>
+            <label><?= e('Documento de un solo funcionario (vacío = todos)') ?> <input type="text" name="nit" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" maxlength="15"><?= contact_hint() ?></label><?= contact_suggest() ?>
             <button class="btn-small"><?= e('Liquidar') ?></button>
         </form>
         <?php endif; ?>

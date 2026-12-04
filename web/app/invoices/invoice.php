@@ -256,7 +256,7 @@ function invoice_post(PDO $bd, array $v, string $num): void
     }
     array_push($lines, ...$retention_lines);
 
-        $rows = [];
+    $rows = [];
     $precision = isset($v['bono']) ? 2 : 0;
     foreach ($lines as $l) {
         $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], $precision), 'credit' => num_legacy((float) $l[2], $precision), 'nit' => $v['nit'], 'center' => $center,
@@ -298,7 +298,7 @@ function stock_out(PDO $bd, string $company_id, array $items): void
 }
 
 // Save a sales invoice: header, items, stock totals, accounting document when the company posts online, and audit line.
-// One transaction: if anything fails, nothing is saved. Returns ['claves' => [...], 'aviso' => text
+// One transaction: if anything fails, nothing is saved. Returns ['claves' => [...], 'aviso' => text]
 function invoice_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
@@ -459,7 +459,7 @@ function invoice_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: factura no guardada: ' . $ex->getMessage());
+        error_log('sori: invoice not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar la factura. Revise los datos e intente de nuevo; si sigue igual, avise al administrador.'];
     } finally {
         number_unlock($bd, $lock);
@@ -607,7 +607,7 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: factura no anulada: ' . $ex->getMessage());
+        error_log('sori: invoice not cancelled: ' . $ex->getMessage());
         return ['error' => 'No se pudo anular la factura.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $doc_prefix, 'k2' => $num], 'aviso' => 'La factura quedó anulada.'];

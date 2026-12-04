@@ -126,7 +126,7 @@ function order_save(PDO $bd, string $user, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: pedido no guardado: ' . $e->getMessage());
+        error_log('sori: order not saved: ' . $e->getMessage());
         return ['error' => 'No se pudo guardar el pedido.'];
     } finally {
         number_unlock($bd, $lock);

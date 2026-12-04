@@ -108,7 +108,7 @@ function purchase_post(PDO $bd, string $company_id, string $type, string $suppli
         $entry_lines[] = [$withholding_account, 0.0, $withholding_rounded, ' '];
     }
 
-        $rows = [];
+    $rows = [];
     foreach ($entry_lines as $l) {
         $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], 0), 'credit' => num_legacy((float) $l[2], 0), 'nit' => $supplier,
             'center' => $lines[0]['bodega'], 'sub' => $l[3], 'subnum' => $l[3] === $num ? 'SORI:BUY:' . $type : ' '];
@@ -179,7 +179,7 @@ function purchase_lines(PDO $bd, string $company_id, array $input): array
 }
 
 // Save a purchase. One transaction: if anything fails, nothing is saved.
-// Returns ['claves' => [...], 'aviso' => text
+// Returns ['claves' => [...], 'aviso' => text]
 function purchase_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
@@ -354,7 +354,7 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: compra no guardada: ' . $ex->getMessage());
+        error_log('sori: purchase not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar la compra.'];
     } finally {
         number_unlock($bd, $lock);
@@ -516,7 +516,7 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: compra no anulada: ' . $ex->getMessage());
+        error_log('sori: purchase not cancelled: ' . $ex->getMessage());
         return ['error' => 'No se pudo anular la compra.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $year, 'k2' => $type, 'k3' => $num], 'aviso' => 'La compra quedó anulada.'];

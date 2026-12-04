@@ -160,7 +160,7 @@ function query_run(PDO $bd, array $query_def): array
         if ($bd->inTransaction()) {
             $bd->exec('ROLLBACK');
         }
-        error_log('sori: consulta del consultador falló: ' . $ex->getMessage());
+        error_log('sori: query builder query failed: ' . $ex->getMessage());
         return ['error' => 'La consulta no se pudo ejecutar. Revise las tablas, los campos y el tiempo máximo de ' . QUERY_MAXSECS . ' segundos.'];
     }
     $cut = count($rows) > QUERY_MAXROWS;

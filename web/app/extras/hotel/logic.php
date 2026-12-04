@@ -3,7 +3,7 @@
 // Tables of the previous program: T806 room, T822 and T823 booking, T808 and T809 check-in record, T824 and T825 folio.
 // Room states (T806CodEstado, table T807): 1 free, 2 booked, 3 occupied, 4 cleaning, 5 maintenance.
 // Booking state (T822Estado): 1 valid, 2 checked in, 3 cancelled. Folio state (T824Estado): 1 open, 2 closed.
-// FILE: app/hotel/logic.php
+// FILE: app/extras/hotel/logic.php
 declare(strict_types=1);
 
 const HOTEL_STATES = [
@@ -270,6 +270,12 @@ function hotel_savebooking(PDO $bd, string $user, array $e): array
     }
     $bd->beginTransaction();
     try {
+        foreach ($lines as $l) {
+            if (($clash = hotel_clash($bd, $l['hab'], $arrival, $output)) !== null) {
+                $bd->rollBack();
+                return ['error' => "La habitación {$l['hab']} ya está tomada en esas fechas por $clash."];
+            }
+        }
         $number = hotel_next($bd, 'T822RESERVA', 'T822Numero');
         $bd->prepare('INSERT INTO T822RESERVA (T822Numero, T822Estado, T822CodTercero, T822CodPlan, T822Fecha, T822FechaLlegada, T822FechaSalida, T822HoraLlegada, T822FormaPago, T822Observacion, T822Digita, T822Empresa)'
             . " VALUES (?, '1', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -283,7 +289,7 @@ function hotel_savebooking(PDO $bd, string $user, array $e): array
         $bd->commit();
     } catch (Throwable $ex) {
         $bd->rollBack();
-        error_log('sori: reserva no guardada: ' . $ex->getMessage());
+        error_log('sori: booking not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar la reserva.'];
     } finally {
         hotel_unlock($bd);
@@ -423,6 +429,17 @@ function hotel_checkin(PDO $bd, string $user, array $e): array
     }
     $bd->beginTransaction();
     try {
+        $st = $bd->prepare('SELECT T806CodEstado FROM T806HABITACION WHERE T806Codigo = ?');
+        $st->execute([$room]);
+        $state_now = $st->fetchColumn();
+        if (!in_array($state_now, $booking !== '' ? ['1', '2'] : ['1'], true)) {
+            $bd->rollBack();
+            return ['error' => 'La habitación está ' . strtolower(HOTEL_STATES[$state_now][0] ?? 'en otro estado') . ' y no puede recibir un ingreso.'];
+        }
+        if (($clash = hotel_clash($bd, $room, $arrival, $output, $booking)) !== null) {
+            $bd->rollBack();
+            return ['error' => "La habitación ya está tomada en esas fechas por $clash."];
+        }
         $registry_row = hotel_next($bd, 'T808REGISTRO', 'T808Numero');
         $folio = hotel_next($bd, 'T824FOLIO', 'T824NumFolio');
         $bd->prepare('INSERT INTO T808REGISTRO (T808Numero, T808CodPlan, T808NumReserva, T808CodTipoHabitacion, T808CodClaseHabitacion, T808CodHabitacion, T808Valor, T808NumAdulto, T808NumNino, T808NumAdicional, T808FechaLlegada, T808FechaSalida, T808Observacion)'
@@ -446,7 +463,7 @@ function hotel_checkin(PDO $bd, string $user, array $e): array
         $bd->commit();
     } catch (Throwable $ex) {
         $bd->rollBack();
-        error_log('sori: ingreso no guardado: ' . $ex->getMessage());
+        error_log('sori: check-in not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar el ingreso.'];
     } finally {
         hotel_unlock($bd);
@@ -541,7 +558,7 @@ function hotel_addcharge(PDO $bd, string $user, string $folio, string $concept, 
         $bd->commit();
     } catch (Throwable $ex) {
         $bd->rollBack();
-        error_log('sori: cargo no guardado: ' . $ex->getMessage());
+        error_log('sori: charge not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar el cargo.'];
     }
     return ['ok' => 'El cargo quedó en el folio.'];
@@ -631,7 +648,7 @@ function hotel_saveprepay(PDO $bd, string $user, string $folio, array $e): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: anticipo no guardado: ' . $ex->getMessage());
+        error_log('sori: advance not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar el anticipo.'];
     } finally {
         number_unlock($bd, $lock);

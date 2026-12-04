@@ -1,6 +1,6 @@
 <?php
 // Hotel routes: room panel, bookings, check-in, folio, check-out and rack. Who can view sees; who can save changes.
-// FILE: app/hotel/routes.php
+// FILE: app/extras/hotel/routes.php
 declare(strict_types=1);
 
 perm('hotel', 'consultar') || fail(403, 'Prohibido');

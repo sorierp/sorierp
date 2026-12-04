@@ -11,11 +11,11 @@ $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[
     <form method="post" action="/modulo/conciliacion/traslado"><input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
         <div class="form-grid">
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
-            <label><?= e('Tipo de documento') ?><select name="tipo"><?php foreach ($types as $t): ?><option value="<?= e((string) $t['codigo']) ?>"<?= $v('tipo') === (string) $t['codigo'] ? ' selected' : '' ?>><?= e($t['codigo'] . ' ' . $t['nombre']) ?></option><?php endforeach; ?></select></label>
+            <label><?= e('Tipo de comprobante') ?><select name="tipo"><?php foreach ($types as $t): ?><option value="<?= e((string) $t['codigo']) ?>"<?= $v('tipo') === (string) $t['codigo'] ? ' selected' : '' ?>><?= e($t['codigo'] . ' ' . $t['nombre']) ?></option><?php endforeach; ?></select></label>
             <label><?= e('Cuenta de origen (sale)') ?><input type="text" name="origen" value="<?= e($v('origen')) ?>" maxlength="20" required></label>
             <label><?= e('Cuenta de destino (entra)') ?><input type="text" name="destino" value="<?= e($v('destino')) ?>" maxlength="20" required></label>
             <label><?= e('Valor') ?><input type="number" name="valor" value="<?= e($v('valor')) ?>" min="0" step="0.01" required></label>
-            <label><?= e('Tercero (documento)') ?><input type="text" name="tercero" value="<?= e($v('tercero')) ?>" maxlength="20" required></label>
+            <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>
             <label><?= e('Centro de costo') ?><input type="text" name="centro" value="<?= e($v('centro', '00')) ?>" maxlength="20"></label>
             <label class="wide"><?= e('Concepto') ?><input type="text" name="concepto" value="<?= e($v('concepto')) ?>" maxlength="255"></label>
         </div>

@@ -1,6 +1,6 @@
 <?php
 // Hotel screens: panel, bookings, check-in, folio, check-out and rack. The server checks everything again on save.
-// FILE: app/hotel/page.php
+// FILE: app/extras/hotel/page.php
 $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[$k] ?? $def);
 $money = static fn(float $n): string => number_format($n, 0, ',', '.');
 $options_sel = static function (array $list, string $current, string $col = 'codigo'): string {
@@ -69,7 +69,8 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
 <?php elseif ($screen === 'reservas'): ?>
     <h2><?= e('Reservas') ?></h2>
     <form class="search" method="get" action="/hotel/reservas">
-        <input type="text" name="q" value="<?= e($q) ?>" placeholder="<?= e('Número, documento o nombre') ?>" maxlength="60">
+        <input type="text" name="q" data-suggest="/api/sugerir-reservas" autocomplete="off" value="<?= e($q) ?>" placeholder="<?= e('Número, documento o nombre') ?>" maxlength="60">
+        <script src="/resources/search_bar.js?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/search_bar.js') ?>"></script>
         <button class="btn-small"><?= e('Buscar') ?></button>
     </form>
     <table class="content-table">
@@ -97,7 +98,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         <div class="form-grid">
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10"></label>
             <label><?= e('Plan') ?><select name="plan"><?= $options_sel($options['planes'], $v('plan')) ?></select></label>
-            <label><?= e('Cliente (documento)') ?><input type="text" name="tercero" value="<?= e($v('tercero')) ?>" maxlength="15" required></label>
+            <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="15" required><?= contact_hint() ?></label><?= contact_suggest() ?>
             <label><?= e('Llegada') ?><input type="text" name="llegada" value="<?= e($v('llegada')) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
             <label><?= e('Salida') ?><input type="text" name="salida" value="<?= e($v('salida')) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
             <label><?= e('Hora de llegada') ?><input type="text" name="hora" value="<?= e($v('hora', '14:00')) ?>" maxlength="5"></label>

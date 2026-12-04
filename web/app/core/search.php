@@ -1,5 +1,6 @@
 <?php
 // Global search: third parties, products, invoices and purchases, only in the modules the user can view.
+// Invoices and purchases match by the start of the number or prefix, or by part of the third party name.
 // FILE: app/core/search.php
 
 const SEARCH_MIN = 2;
@@ -15,7 +16,8 @@ function like_escape(string $s): string
 function search_global(string $q): array
 {
     $q = trim($q);
-    if (strlen($q) < SEARCH_MIN || strlen($q) > 60) {
+    $length = text_len($q);
+    if ($length < SEARCH_MIN || $length > 60) {
         return [];
     }
     $pdo = db_client();
@@ -54,9 +56,10 @@ function search_global(string $q): array
         $st = $pdo->prepare('SELECT f.T604CodEmpresa AS k0, f.T604Prefijo AS k1, f.T604NumFactura AS k2, f.T604Prefijo AS pre, f.T604NumFactura AS num,
                 f.T604Fecha AS dt, f.T604Total AS total, ' . contact_name('t') . ' AS name
             FROM T604FACTURA f LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = f.T604CodEmpresa AND t.T12Nit = f.T604CodTercero
-            WHERE f.T604CodEmpresa = ? AND (f.T604NumFactura = ? OR CONCAT(f.T604Prefijo, \'-\', f.T604NumFactura) = ?)
-            ORDER BY f.T604NumFactura DESC LIMIT ' . SEARCH_LIMIT);
-        $st->execute([$company, $q, $q]);
+            WHERE f.T604CodEmpresa = ? AND (f.T604NumFactura LIKE ? OR f.T604Prefijo LIKE ? OR CONCAT(f.T604Prefijo, \'-\', f.T604NumFactura) LIKE ?
+                OR ' . contact_name('t') . ' LIKE ?)
+            ORDER BY CAST(f.T604NumFactura AS UNSIGNED) DESC LIMIT ' . SEARCH_LIMIT);
+        $st->execute([$company, $starts, $starts, $starts, $has]);
         $items = [];
         foreach ($st->fetchAll() as $r) {
             $items[] = ['Factura ' . $r['pre'] . '-' . $r['num'], trim($r['name'] . ' · ' . $r['dt'] . ' · ' . num_format((float) $r['total'])),
@@ -69,9 +72,9 @@ function search_global(string $q): array
         $st = $pdo->prepare('SELECT d.T611CodEmpresa AS k0, d.T611Agno AS k1, d.T611TipoTransaccion AS k2, d.T611NumeroDoc AS k3,
                 d.T611NumeroDoc AS num, d.T611Fecha AS dt, d.T611ValorTtFactura AS total, ' . contact_name('t') . ' AS name
             FROM T611DOCUMENTO d LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = d.T611CodEmpresa AND t.T12Nit = d.T611CodProveedor
-            WHERE d.T611CodEmpresa = ? AND (d.T611NumeroDoc = ? OR d.T611NumFactura = ?)
+            WHERE d.T611CodEmpresa = ? AND (d.T611NumeroDoc LIKE ? OR d.T611NumFactura LIKE ? OR ' . contact_name('t') . ' LIKE ?)
             ORDER BY d.T611Agno DESC, CAST(d.T611NumeroDoc AS UNSIGNED) DESC LIMIT ' . SEARCH_LIMIT);
-        $st->execute([$company, $q, $q]);
+        $st->execute([$company, $starts, $starts, $has]);
         $items = [];
         foreach ($st->fetchAll() as $r) {
             $items[] = ['Compra ' . $r['num'], trim($r['name'] . ' · ' . $r['dt'] . ' · ' . num_format((float) $r['total'])),

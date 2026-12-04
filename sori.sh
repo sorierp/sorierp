@@ -123,9 +123,11 @@ check_internet() {
 web_src="${script_dir}/web"
 db_src="${script_dir}/bd"
 tools_src="${script_dir}/tools"
+connectors_src="${script_dir}/connectors"
 install_dir="/var/www/sori"
 conf_dir="/etc/sori"
 env_file="${conf_dir}/sori.env"
+connectors_env="${conf_dir}/connectors.env"
 vhost_file="/etc/apache2/sites-available/sori.conf"
 ui_port="10600"
 db_name="sori"
@@ -250,6 +252,19 @@ check_sources() {
                        "${web_src}/app/extras/service/form_svcorder.php" \
                        "${web_src}/app/extras/service/service_order.php" \
                        "${web_src}/public/index.php" \
+                       "${web_src}/public/img/icons/"{address-book,arrow-trend-down,ban,boxes-stacked}.svg \
+                       "${web_src}/public/img/icons/"{building-columns,calculator,calendar-days,cart-shopping}.svg \
+                       "${web_src}/public/img/icons/"{cash-register,certificate,chart-column,chart-pie}.svg \
+                       "${web_src}/public/img/icons/"{circle-info,clipboard-list,clock,coins}.svg \
+                       "${web_src}/public/img/icons/"{credit-card,cubes,file-export,file-invoice}.svg \
+                       "${web_src}/public/img/icons/"{file-invoice-dollar,file-lines,floppy-disk,hand-holding-dollar}.svg \
+                       "${web_src}/public/img/icons/"{hotel,id-card,key,landmark}.svg \
+                       "${web_src}/public/img/icons/"{magnifying-glass-chart,pen,people-group,play}.svg \
+                       "${web_src}/public/img/icons/"{plus,print,right-left,rotate-left}.svg \
+                       "${web_src}/public/img/icons/"{scale-balanced,screwdriver-wrench,tags,ticket}.svg \
+                       "${web_src}/public/img/icons/"{trash,truck,user,user-shield}.svg \
+                       "${web_src}/public/img/icons/"{users,utensils,wallet,warehouse}.svg \
+                       "${web_src}/public/img/icons/"wrench.svg \
                        "${web_src}/public/img/icons/LICENSE.txt" \
                        "${web_src}/public/img/sorilogo.png" \
                        "${web_src}/public/resources/cashier.js" \
@@ -276,7 +291,11 @@ check_sources() {
                        "${db_src}/control.sql" \
                        "${tools_src}/sori_env.sh" \
                        "${tools_src}/sori_imp.php" \
-                       "${tools_src}/soribk.sh"; do
+                       "${tools_src}/soribk.sh" \
+                       "${connectors_src}/contract.php" \
+                       "${connectors_src}/payload.php" \
+                       "${connectors_src}/factus.php" \
+                       "${connectors_src}/send.php"; do
         [ -f "$source_item" ] || abort "source is not a file: $(basename "$source_item") -abort"
     done
 }
@@ -284,8 +303,8 @@ check_sources() {
 # Copy the code. The .env and the databases are never touched here.
 copy_code() {
     install -d -m 755 "$install_dir" || abort "cannot create $install_dir -abort"
-    rm -rf "${install_dir}/public" "${install_dir}/app" "${install_dir}/bd" "${install_dir}/tools"
-    cp -a "${web_src}/public" "${web_src}/app" "$db_src" "$tools_src" "${install_dir}/" \
+    rm -rf "${install_dir}/public" "${install_dir}/app" "${install_dir}/bd" "${install_dir}/tools" "${install_dir}/connectors"
+    cp -a "${web_src}/public" "${web_src}/app" "$db_src" "$tools_src" "$connectors_src" "${install_dir}/" \
         || abort "cannot copy the code to $install_dir -abort"
     chown -R root:root "$install_dir"
     chmod -R go-w "$install_dir"
@@ -305,7 +324,7 @@ write_env() {
     local db_pass="$1" server_zone
     server_zone=$(detect_timezone) || exit 1
     install -d -m 750 -o root -g www-data "$conf_dir" || abort "cannot create $conf_dir -abort"
-    cat > "$env_file" <<EOF
+    cat > "$env_file" <<EOF || abort "cannot write $env_file -abort"
 # =============================================================================
 # Database
 DB_SOCKET=${db_socket}
@@ -325,8 +344,23 @@ EOF
     info "sori.env written"
 }
 
+# Provider keys live in their own file; an existing one is never overwritten
+write_connectors_env() {
+    [ -f "$connectors_env" ] && return 0
+    install -d -m 750 -o root -g www-data "$conf_dir" || abort "cannot create $conf_dir -abort"
+    cat > "$connectors_env" <<EOF || abort "cannot write $connectors_env -abort"
+# =============================================================================
+# Electronic invoicing provider (factus, facture or comfiar); empty keeps it off
+PROVIDER=
+# =============================================================================
+EOF
+    chown root:www-data "$connectors_env"
+    chmod 640 "$connectors_env"
+    info "connectors.env written"
+}
+
 write_vhost() {
-    cat > "$vhost_file" <<EOF
+    cat > "$vhost_file" <<EOF || abort "cannot write $vhost_file -abort"
 # SORI interface. It listens only on the local machine; publish it with a tunnel.
 Listen 127.0.0.1:${ui_port}
 <VirtualHost 127.0.0.1:${ui_port}>
@@ -373,14 +407,14 @@ install_packages() {
         retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive \
             apt-get install -y -qq "${missing_pkgs[@]}" \
             || abort "package installation failed -abort"
-        info "packages installed: ${missing_pkgs[*]}"
+        info "${#missing_pkgs[@]} packages installed"
     fi
 }
 
 do_install() {
     # Already installed? Checked before anything else
     if is_installed; then
-        abort "SORI is already installed; use --update or --uninstall -abort"
+        abort "already installed; use --update or --uninstall -abort"
     fi
     check_sources
     if ss -ltnH "sport = :${ui_port}" | grep -q .; then
@@ -416,6 +450,7 @@ EOF
     # Files and configuration
     copy_code
     write_env "$db_pass"
+    write_connectors_env
     bash "${install_dir}/tools/soribk.sh" --install \
         || abort "cannot register the backup cron -abort"
 
@@ -444,6 +479,7 @@ do_update() {
     install_packages
     bash "${tools_src}/soribk.sh" || abort "backup failed -abort"
     copy_code
+    write_connectors_env
     bash "${install_dir}/tools/soribk.sh" --install \
         || abort "cannot register the backup cron -abort"
     mariadb "$db_name" < "${db_src}/control.sql" \

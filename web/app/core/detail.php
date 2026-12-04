@@ -22,22 +22,53 @@ if (!$row) {
 $title = preg_replace_callback('/\{(\w+)\}/', static fn($m) => trim((string) ($row[$m[1]] ?? '')), $screen['titulo']);
 $all_rows = isset($_GET['todas_filas']);
 $row_limit = setting('DETAIL_ROWS', 500);
+$back_url = '/modulo/' . $module['id'];
+$is_invoice = $module['id'] === 'facturas';
+if ($is_invoice) {
+    $page = $_GET['p'] ?? '';
+    $search = $_GET['q'] ?? '';
+    $sort = $_GET['orden'] ?? '';
+    $direction = $_GET['dir'] ?? '';
+    $size = $_GET['por'] ?? '';
+    $from = $_GET['desde'] ?? '';
+    $to = $_GET['hasta'] ?? '';
+    $state = $_GET['f'] ?? '';
+    $back_query = http_build_query([
+        'p' => is_string($page) && ctype_digit($page) && (int) $page > 1 ? (int) $page : null,
+        'q' => is_string($search) && $search !== '' ? $search : null,
+        'desde' => is_string($from) && report_date($from) ? $from : null,
+        'hasta' => is_string($to) && report_date($to) ? $to : null,
+        'f' => is_string($state) && isset($screen['filtro']['opciones_lista'][$state]) ? $state : null,
+        'orden' => is_string($sort) && isset(invoice_list_order()[$sort]) ? $sort : null,
+        'dir' => in_array($direction, ['asc', 'desc'], true) ? $direction : null,
+        'por' => in_array($size, ['25', '50', '100'], true) ? $size : null,
+    ]);
+    if ($back_query !== '') {
+        $back_url .= '?' . $back_query;
+    }
+}
+$cancel_cfg = $screen['anular_cfg'] ?? null;
+$cancelled = $cancel_cfg !== null && trim((string) ($row[$cancel_cfg['campo']] ?? '')) === 'S';
+$can_cancel = $cancel_cfg !== null && !$cancelled && perm($module['id'], 'anular');
+$render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice): void { ?>
+    <form method="post" action="<?= e($cancel_cfg['ruta']) ?>" data-confirmar="<?= e($cancel_cfg['confirmar']) ?>">
+        <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+        <?php foreach ($pk as $i => $_): ?>
+            <input type="hidden" name="k<?= $i ?>" value="<?= e($vals[$i]) ?>">
+        <?php endforeach; ?>
+        <button type="submit" class="btn-small<?= $is_invoice ? ' btn-danger' : '' ?>"><i class="fas fa-ban"></i> <?= e($cancel_cfg['texto']) ?></button>
+    </form>
+<?php };
 ?>
 <div class="area-content">
-    <a class="btn-small" href="/modulo/<?= e($module['id']) ?>"><?= e('← Volver a') ?> <?= e($module['nombre']) ?></a>
+    <a class="btn-small" href="<?= e($back_url) ?>"><?= e('← Volver a') ?> <?= e($module['nombre']) ?></a>
     <h2><i class="fas <?= e($module['icono']) ?>"></i> <?= e($title) ?></h2>
 
-    <?php $cancel_cfg = $screen['anular_cfg'] ?? null; if ($cancel_cfg): ?>
-        <?php if (trim((string) ($row[$cancel_cfg['campo']] ?? '')) === 'S'): ?>
+    <?php if ($cancel_cfg): ?>
+        <?php if ($cancelled): ?>
             <p class="notice"><i class="fas fa-ban"></i> <?= e($cancel_cfg['anulado']) ?></p>
-        <?php elseif (perm($module['id'], 'anular')): ?>
-            <form method="post" action="<?= e($cancel_cfg['ruta']) ?>" data-confirmar="<?= e($cancel_cfg['confirmar']) ?>">
-                <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
-                <?php foreach ($pk as $i => $_): ?>
-                    <input type="hidden" name="k<?= $i ?>" value="<?= e($vals[$i]) ?>">
-                <?php endforeach; ?>
-                <button type="submit" class="btn-small"><i class="fas fa-ban"></i> <?= e($cancel_cfg['texto']) ?></button>
-            </form>
+        <?php elseif ($can_cancel): ?>
+            <?php if (!$is_invoice): $render_cancel(); endif; ?>
             <?php if (!empty($cancel_cfg['recibir'])): ?>
                 <p><a class="btn-small" href="<?= e($cancel_cfg['recibir']['ruta'] . '?' . http_build_query(['p' => $vals[1] ?? '', 'n' => $vals[2] ?? ''])) ?>"><i class="fas fa-hand-holding-dollar"></i> <?= e($cancel_cfg['recibir']['texto']) ?></a></p>
             <?php endif; ?>
@@ -54,6 +85,18 @@ $row_limit = setting('DETAIL_ROWS', 500);
                 <input type="hidden" name="k<?= $i ?>" value="<?= e($vals[$i]) ?>">
             <?php endfor; ?>
             <button type="submit" class="btn-small"><?= e('Borrar cotización') ?></button>
+        </form>
+    <?php endif; ?>
+
+    <?php $send_cfg = $screen['enviar_cfg'] ?? null;
+    if ($send_cfg) { require_once __DIR__ . '/../../connectors/contract.php'; require_once __DIR__ . '/../../connectors/send.php'; }
+    if ($send_cfg && connector_enabled() && perm($module['id'], 'grabar') && trim((string) ($row['T604CUFE'] ?? '')) === '' && trim((string) ($row['T604Cancelado'] ?? '')) !== 'S'): ?>
+        <form method="post" action="<?= e($send_cfg['ruta']) ?>" data-confirmar="<?= e('¿Enviar esta factura al proveedor de factura electrónica? Una vez enviada no se puede anular.') ?>">
+            <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+            <?php foreach ($pk as $i => $_): ?>
+                <input type="hidden" name="k<?= $i ?>" value="<?= e($vals[$i]) ?>">
+            <?php endforeach; ?>
+            <button type="submit" class="btn-small"><i class="fas fa-paper-plane"></i> <?= e($send_cfg['texto']) ?></button>
         </form>
     <?php endif; ?>
 
@@ -238,17 +281,34 @@ $row_limit = setting('DETAIL_ROWS', 500);
     unset($base['todas_filas']);
     ?>
     <?php if ($extra): ?>
-    <h3><?= e('Otros campos') ?>
+    <?php if ($is_invoice): ?>
+        <details<?= $all_rows ? ' open' : '' ?>>
+            <summary><?= e('Otros campos') ?></summary>
+    <?php else: ?>
+        <h3><?= e('Otros campos') ?></h3>
+    <?php endif; ?>
         <?php if ($empty_rows): ?>
         <a class="btn-small" href="?<?= e(http_build_query($all_rows ? $base : $base + ['todas_filas' => 1])) ?>"><?= e($all_rows ? 'Ocultar vacíos' : 'Mostrar vacíos') ?></a>
         <?php endif; ?>
-    </h3>
     <div class="table-wrap">
     <table class="content-table kv">
-        <?php foreach ($extra as $col => $v): ?>
-            <tr><th><?= e(label($col)) ?></th><td><?= e($v) ?></td></tr>
+        <?php foreach ($extra as $col => $v):
+            $label = $screen['otros_campos'][$col] ?? label($col);
+            if (in_array($col, $screen['estados_si_no'] ?? [], true)) {
+                $v = match (trim($v)) {
+                    'S' => 'Sí',
+                    'N' => 'No',
+                    default => $v,
+                };
+            }
+            ?>
+            <tr><th scope="row"><?= e($label) ?></th><td><?= e($v) ?></td></tr>
         <?php endforeach; ?>
     </table>
     </div>
+    <?php if ($is_invoice): ?></details><?php endif; ?>
+    <?php endif; ?>
+    <?php if ($is_invoice && $can_cancel): ?>
+        <?php $render_cancel(); ?>
     <?php endif; ?>
 </div>

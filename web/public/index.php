@@ -21,6 +21,7 @@ require __DIR__ . '/../app/purchases/purchase.php';
 require __DIR__ . '/../app/purchases/price_request.php';
 require __DIR__ . '/../app/purchases/debit_note.php';
 require __DIR__ . '/../app/contacts/contact.php';
+require __DIR__ . '/../app/core/company.php';
 require __DIR__ . '/../app/products/product.php';
 require __DIR__ . '/../app/products/recipe.php';
 require __DIR__ . '/../app/purchases/provider_payment.php';
@@ -41,7 +42,7 @@ require __DIR__ . '/../app/expenses/expense.php';
 
 // Dates follow the time zone the installer detected on the server
 if (!@date_default_timezone_set(env()['TIMEZONE'] ?? 'UTC')) {
-    error_log('sori: TIMEZONE no válida en la configuración');
+    error_log('sori: invalid TIMEZONE in configuration');
     fail(500, 'Error de configuración');
 }
 
@@ -136,6 +137,72 @@ if ($is_super) {
     redirect('/admin');
 }
 
+// Suggestions while typing in the search bar: the same groups as the results page
+if ($route === '/api/sugerir' && $method === 'GET') {
+    $q = trim((string) ($_GET['q'] ?? ''));
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(search_global($q), JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// Suggestions while typing in the hotel bookings filter: the bookings it would show
+if ($route === '/api/sugerir-reservas' && $method === 'GET' && extra_enabled('hotel')) {
+    perm('hotel', 'consultar') || fail(403, 'Prohibido');
+    $q = trim((string) ($_GET['q'] ?? ''));
+    $items = [];
+    if (text_len($q) >= SEARCH_MIN && text_len($q) <= 60) {
+        foreach (array_slice(hotel_bookings(db_client(), $q), 0, SEARCH_LIMIT) as $r) {
+            $items[] = ['Reserva ' . $r['numero'] . ' · ' . trim((string) $r['cliente']) . ' · ' . trim((string) $r['llegada']) . ' a ' . trim((string) $r['salida']),
+                '', '/hotel/reservas?' . http_build_query(['q' => $r['numero']])];
+        }
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode([['En las reservas', $items]], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// Suggestions while typing in the filter of a module list: the rows the filter would show
+if ($route === '/api/sugerir-lista' && $method === 'GET') {
+    $module_id = (string) ($_GET['modulo'] ?? '');
+    $q = trim((string) ($_GET['q'] ?? ''));
+    perm($module_id, 'consultar') || fail(403, 'Prohibido');
+    $screen = (require __DIR__ . '/../app/core/screens.php')[$module_id] ?? null;
+    $groups = [];
+    if ($screen !== null && !empty($screen['busqueda']) && !empty($screen['pk']) && text_len($q) >= SEARCH_MIN && text_len($q) <= 60) {
+        $like = '%' . like_escape($q) . '%';
+        $label_cols = array_slice($screen['cols'], 0, 4, true);
+        $sel = [];
+        foreach ($label_cols as $i => $c) {
+            $sel[] = "{$c[1]} AS c$i";
+        }
+        foreach ($screen['pk'] as $i => $k) {
+            $sel[] = "{$screen['alias']}.$k AS k$i";
+        }
+        $st = db_client()->prepare('SELECT ' . implode(', ', $sel) . " FROM {$screen['tablas']} WHERE ("
+            . implode(' OR ', array_map(static fn($e) => "$e LIKE ?", $screen['busqueda'])) . ") ORDER BY {$screen['orden']} LIMIT " . SEARCH_LIMIT);
+        $st->execute(array_fill(0, count($screen['busqueda']), $like));
+        $items = [];
+        foreach ($st->fetchAll() as $r) {
+            $keys = [];
+            foreach ($screen['pk'] as $i => $_) {
+                $keys["k$i"] = $r["k$i"];
+            }
+            $parts = [];
+            foreach ($label_cols as $i => $_) {
+                $part = trim((string) $r["c$i"]);
+                if ($part !== '') {
+                    $parts[] = $part;
+                }
+            }
+            $items[] = [implode(' · ', $parts), '', "/modulo/$module_id/ver?" . http_build_query($keys)];
+        }
+        $groups[] = ['En esta lista', $items];
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($groups, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 if ($route === '/buscar' && $method === 'GET') {
     $q = trim((string) ($_GET['q'] ?? ''));
     view('core/search_page', ['q' => $q, 'groups' => search_global($q)]);
@@ -182,7 +249,7 @@ if ($route === '/informes' && $method === 'GET') {
         'recaudos_tesoreria', 'relacion_terceros', 'retencion_fuente', 'retencion_iva', 'retencion_ica' => 'Documento del tercero',
         'compras_grupo' => 'Código de grupo contable',
         'compras_fecha' => 'Documento del proveedor',
-        'consecutivos' => 'Tipo de documento',
+        'consecutivos' => 'Tipo de comprobante',
         'libro', 'prueba', 'balance', 'presupuesto_ejecucion' => 'Prefijo de cuenta',
         'pagos' => 'Documento del proveedor',
         'banco_revision' => 'Cuenta contable',
@@ -241,10 +308,14 @@ if ($route === '/informes' && $method === 'GET') {
         perm('informes', 'imprimir') || fail(403, 'Prohibido');
         require __DIR__ . '/../app/accounting/report_export.php';
         $headers = array_map(static fn($col): string => $col[0], $data['columnas']);
-        $context = implode(' · ', array_filter([$from, $to, $code, $data['nota']], 'strlen'));
-        $content = $export === 'xlsx'
-            ? report_xlsx($headers, $data['filas'], $data['columnas'])
-            : report_pdf($options[$kind], $context, $headers, $data['filas']);
+        if ($export === 'xlsx') {
+            $content = report_xlsx($headers, $data['filas'], $data['columnas'], format_report: true);
+        } else {
+            $types = array_map(static fn(array $column): string => $column[1] ?? 'texto', $data['columnas']);
+            $rows = array_map(static fn(array $row): array => array_map('report_display_cell', $row, $types), $data['filas']);
+            $context = implode(' · ', array_filter([report_display_cell($from, 'fecha'), report_display_cell($to, 'fecha'), $code, $data['nota']], 'strlen'));
+            $content = report_pdf($options[$kind], $context, $headers, $rows);
+        }
         header('Content-Type: ' . ($export === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
         header('Content-Disposition: attachment; filename="sori-' . $kind . '.' . $export . '"');
         header('Cache-Control: no-store');
@@ -297,7 +368,11 @@ if ($route === '/modulo/contabilidad/nuevo' || $route === '/modulo/contabilidad/
 
 // Quote form queries. Only an editor writes, so only an editor searches.
 if ($route === '/api/buscar') {
-    (perm('facturas', 'grabar') || perm('cotizaciones', 'grabar') || perm('ordenes_trabajo', 'grabar')) || fail(403, 'Prohibido');
+    $can_search = false;
+    foreach (['facturas', 'cotizaciones', 'ordenes_trabajo', 'inventario', 'traslados', 'compras', 'gastos', 'contabilidad', 'recaudos', 'bonos', 'hotel', 'nomina'] as $search_module) {
+        $can_search = $can_search || perm($search_module, 'grabar');
+    }
+    $can_search || fail(403, 'Prohibido');
     $q = trim((string) ($_GET['q'] ?? ''));
     $type = (string) ($_GET['tipo'] ?? '');
     $res = [];
@@ -417,6 +492,32 @@ if ($route === '/modulo/cobros/nuevo') {
     }
     $invoice = $q['p'] !== '' && $q['n'] !== '' ? payment_invoice(db_client(), company_code(db_client()), $q['p'], $q['n']) : null;
     view('payments/form_payment', ['u' => $u, 'module' => $module, 'options' => payment_options(db_client()), 'invoice' => $invoice, 'q' => $q, 'prior' => $prior, 'error' => $error]);
+    exit;
+}
+
+// Company data printed on invoices. Only an editor writes.
+if ($route === '/modulo/empresa/editar') {
+    perm('empresa', 'grabar') || fail(403, 'Prohibido');
+    $module = current(array_filter($modules, static fn($x) => $x['id'] === 'empresa'));
+    $company_id = company_code(db_client());
+    $prior = company_read(db_client(), $company_id);
+    $prior !== null || fail(404, 'No encontrado');
+    $error = null;
+    if ($method === 'POST') {
+        if (!csrf_valid()) {
+            $error = 'Sesión caducada. Intente de nuevo.';
+            $prior = $_POST;
+        } else {
+            $r = company_save(db_client(), $company_id, $u['usuario'], $_POST);
+            if (isset($r['ok'])) {
+                $_SESSION['aviso'] = 'Los datos de la empresa quedaron guardados.';
+                redirect('/modulo/empresa/ver?' . http_build_query(['k0' => $company_id]));
+            }
+            $error = $r['error'];
+            $prior = $_POST;
+        }
+    }
+    view('company/form_company', ['u' => $u, 'module' => $module, 'prior' => $prior, 'error' => $error]);
     exit;
 }
 
@@ -868,7 +969,7 @@ if ($route === '/seguridad') {
                 try {
                     $security_notice = group_import(db_client(), $client_id, $perm_modules) . ' grupos traídos del programa anterior.';
                 } catch (Throwable $ex) {
-                    error_log('sori: grupos del programa anterior no importados: ' . $ex->getMessage());
+                    error_log('sori: groups of the previous program not imported: ' . $ex->getMessage());
                     $error = 'No se pudieron traer los grupos del programa anterior.';
                 }
             }
@@ -1228,6 +1329,22 @@ if ($route === '/modulo/facturas/anular' && $method === 'POST') {
     $st = db_client()->prepare('SELECT COUNT(*) FROM T604FACTURA WHERE T604CodEmpresa = ? AND T604Prefijo = ? AND T604NumFactura = ?');
     $st->execute([$keys['k0'], $keys['k1'], $keys['k2']]);
     redirect((int) $st->fetchColumn() ? '/modulo/facturas/ver?' . http_build_query($keys) : '/modulo/facturas');
+}
+
+// Send an invoice to the electronic invoicing provider (connectors/, installed next to app and public)
+if ($route === '/modulo/facturas/enviar' && $method === 'POST') {
+    perm('facturas', 'grabar') || fail(403, 'Prohibido');
+    if (!csrf_valid()) {
+        $_SESSION['aviso'] = 'Sesión caducada. Intente de nuevo.';
+        redirect('/modulo/facturas');
+    }
+    foreach (['contract', 'payload', 'send'] as $connector_file) {
+        require_once __DIR__ . '/../connectors/' . $connector_file . '.php';
+    }
+    connector_enabled() || fail(404, 'No encontrado');
+    $r = connector_invoice_send(db_client(), $u['usuario'], $_POST);
+    $_SESSION['aviso'] = $r['aviso'] ?? $r['error'];
+    redirect('/modulo/facturas/ver?' . http_build_query(['k0' => company_code(db_client()), 'k1' => field($_POST['k1'] ?? ''), 'k2' => field($_POST['k2'] ?? '')]));
 }
 
 if ($route === '/modulo/cotizaciones/eliminar' && $method === 'POST') {

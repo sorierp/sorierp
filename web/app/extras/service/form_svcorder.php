@@ -1,6 +1,6 @@
 <?php
 // Work order form, new or edited. The server checks everything again on save.
-// FILE: app/service/form_svcorder.php
+// FILE: app/extras/service/form_svcorder.php
 $o = $prior ?? [];
 $v = static fn(string $k, string $def = ''): string => (string) ($o[$k] ?? $def);
 $lines = (array) ($o['concepto'] ?? []);
@@ -19,8 +19,9 @@ $route = $number === null ? '/modulo/ordenes_trabajo/nuevo' : '/modulo/ordenes_t
             <label><?= e('Fecha') ?>
                 <input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa">
             </label>
-            <label><?= e('Cliente') ?>
+            <label><?= e('Tercero') ?>
                 <input type="text" name="tercero" id="tercero" list="lista-tercero" value="<?= e($v('tercero')) ?>" maxlength="15" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>">
+            <?= contact_hint() ?>
             </label>
             <label><?= e('Vendedor') ?>
                 <select name="vendedor">

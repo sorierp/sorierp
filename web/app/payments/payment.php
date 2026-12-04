@@ -67,7 +67,7 @@ function payment_post(PDO $bd, string $company_id, string $tax_id, array $f, str
     if ($debit_account === '') {
         throw new DocError('El abono no tiene una cuenta contable de caja o banco configurada.');
     }
-        $date = $d->format('d/m/Y');
+    $date = $d->format('d/m/Y');
     $v = num_legacy($value, 0);
     post_document($bd, $company_id, $year, $type, $num, $date, 'FACTURACIO', ' ', ' ', [
         ['cta' => trim((string) $c['T620Cuenta1']), 'debit' => '0', 'credit' => $v, 'nit' => $tax_id, 'ref' => '0', 'sub' => $f['numero']],
@@ -77,7 +77,7 @@ function payment_post(PDO $bd, string $company_id, string $tax_id, array $f, str
 }
 
 // Save a payment on a credit invoice. One transaction: if anything fails, nothing is saved.
-// Returns ['claves' => [...], 'aviso' => text
+// Returns ['claves' => [...], 'aviso' => text]
 function payment_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
@@ -112,6 +112,9 @@ function payment_save(PDO $bd, string $typed_by, array $input): array
     $value = decimal_pos(field($input['valor'] ?? ''));
     if ($value === null || ($value = round($value, 2)) <= 0) {
         return ['error' => 'Valor no válido.'];
+    }
+    if (round($value, 0) < 1) {
+        return ['error' => 'El abono debe ser de al menos $1.'];
     }
 
     $st = $bd->prepare('SELECT T10ContabilidadAbono FROM T10EMPRESA WHERE T10CodEmpresa = ?');
@@ -190,7 +193,7 @@ function payment_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: abono no guardado: ' . $ex->getMessage());
+        error_log('sori: payment not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar el abono.'];
     } finally {
         number_unlock($bd, $lock);

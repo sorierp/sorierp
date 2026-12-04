@@ -54,7 +54,7 @@
                 <tbody>
                     <?php foreach ($rows as $row): ?>
                         <tr><?php foreach ($row as $j => $value): ?>
-                            <td><?= e(($data['columnas'][$j][1] ?? '') === 'numero' ? ($value === null ? '—' : num_format((float) $value, (float) $value == round((float) $value) ? 0 : 4)) : (string) $value) ?></td>
+                            <td><?= e(report_display_cell($value, $data['columnas'][$j][1] ?? 'texto')) ?></td>
                         <?php endforeach; ?></tr>
                     <?php endforeach; ?>
                     <?php if (!$data['filas']): ?>

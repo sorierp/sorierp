@@ -6,6 +6,7 @@
 $module_list = [
     ['id' => 'terceros',     'grupo' => 'catalogos', 'nombre' => 'Terceros',                 'icono' => 'fa-users',                'tabla' => 'T12TERCERO'],
     ['id' => 'facturas',  'grupo' => 'ventas', 'nombre' => 'Facturas',              'icono' => 'fa-file-invoice-dollar',  'tabla' => 'T604FACTURA'],
+    ['id' => 'empresa',      'grupo' => 'ventas', 'nombre' => 'Empresa', 'icono' => 'fa-building', 'tabla' => 'T10EMPRESA'],
     ['id' => 'resoluciones',         'grupo' => 'ventas', 'nombre' => 'Resoluciones', 'icono' => 'fa-landmark',             'tabla' => 'T629PREFIJO'],
     ['id' => 'productos',    'grupo' => 'catalogos', 'nombre' => 'Productos',                'icono' => 'fa-tags',                 'tabla' => 'T603CONCEPTO'],
     ['id' => 'remisiones', 'grupo' => 'ventas', 'nombre' => 'Remisiones', 'icono' => 'fa-truck', 'tabla' => 'SORI_REMISION'],

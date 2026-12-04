@@ -18,7 +18,7 @@ $items = is_array($prior['items'] ?? null) ? array_values($prior['items']) : [];
                     <?php endforeach; ?>
                 </select>
             </label>
-            <label>Documento del tercero <input name="tercero" maxlength="15" value="<?= e(field($prior['tercero'] ?? '')) ?>" required></label>
+            <label>Tercero <input name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" maxlength="15" value="<?= e(field($prior['tercero'] ?? '')) ?>" required><?= contact_hint() ?></label><?= contact_suggest() ?>
             <label>Cuenta de caja o banco <input name="cuenta" maxlength="20" value="<?= e(field($prior['cuenta'] ?? '')) ?>" required></label>
             <label>Centro de costo <input name="centro" maxlength="6" value="<?= e(field($prior['centro'] ?? '00')) ?>"></label>
             <label>Observación <input name="observacion" maxlength="255" value="<?= e(field($prior['observacion'] ?? '')) ?>"></label>

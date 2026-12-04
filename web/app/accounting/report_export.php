@@ -3,7 +3,7 @@
 // FILE: app/accounting/report_export.php
 declare(strict_types=1);
 
-function report_xlsx(array $headers, array $rows, array $columns): string
+function report_xlsx(array $headers, array $rows, array $columns, bool $format_report = false): string
 {
     $xml = static function (string $s): string {
         $valid = preg_replace('/[^\x09\x0a\x0d\x20-\x{d7ff}\x{e000}-\x{fffd}\x{10000}-\x{10ffff}]/u', '', $s);
@@ -17,11 +17,20 @@ function report_xlsx(array $headers, array $rows, array $columns): string
         $sheet .= '<row r="' . ($i + 1) . '">';
         foreach ($row as $j => $value) {
             $cell = chr(65 + $j) . ($i + 1);
-            if ($i > 0 && ($columns[$j][1] ?? '') === 'numero' && is_numeric($value)) {
-                $sheet .= '<c r="' . $cell . '"><v>' . $xml((string) $value) . '</v></c>';
+            $type = $i > 0 ? ($columns[$j][1] ?? 'texto') : 'texto';
+            $date = $format_report && $type === 'fecha' ? report_cell_date($value) : null;
+            if ($date !== null && $date->format('Y-m-d') >= '1900-01-01') {
+                // Excel includes the fictitious 29 February 1900 in its date serials.
+                $serial = (int) $date->diff(new DateTimeImmutable('1899-12-31', $date->getTimezone()))->days;
+                $serial += $date->format('Y-m-d') >= '1900-03-01' ? 1 : 0;
+                $sheet .= '<c r="' . $cell . '" s="1"><v>' . $serial . '</v></c>';
+            } elseif ($type === 'numero' && is_numeric($value)) {
+                $style = $format_report ? ' s="' . (report_number_decimals((float) $value) === 0 ? 2 : 3) . '"' : '';
+                $sheet .= '<c r="' . $cell . '"' . $style . '><v>' . $xml((string) $value) . '</v></c>';
             } else {
+                $text = $format_report && $type === 'fecha' ? report_display_cell($value, $type) : (string) $value;
                 $sheet .= '<c r="' . $cell . '" t="inlineStr"><is><t xml:space="preserve">'
-                    . $xml((string) $value) . '</t></is></c>';
+                    . $xml($text) . '</t></is></c>';
             }
         }
         $sheet .= '</row>';
@@ -40,6 +49,25 @@ function report_xlsx(array $headers, array $rows, array $columns): string
             . '/relationships"><Relationship Id="rId1" Type="' . $office . '/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
         'xl/worksheets/sheet1.xml' => $sheet . '</sheetData></worksheet>',
     ];
+    if ($format_report) {
+        $files['[Content_Types].xml'] = str_replace('</Types>',
+            '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+            $files['[Content_Types].xml']);
+        $files['xl/_rels/workbook.xml.rels'] = str_replace('</Relationships>',
+            '<Relationship Id="rId2" Type="' . $office . '/styles" Target="styles.xml"/></Relationships>',
+            $files['xl/_rels/workbook.xml.rels']);
+        $files['xl/styles.xml'] = '<styleSheet xmlns="' . $spreadsheet . '">'
+            . '<numFmts count="2"><numFmt numFmtId="164" formatCode="dd&quot;/&quot;mm&quot;/&quot;yyyy"/><numFmt numFmtId="165" formatCode="#,##0.0000"/></numFmts>'
+            . '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+            . '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+            . '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+            . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            . '<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            . '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+            . '<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+            . '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
+            . '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+    }
     $dir = sys_get_temp_dir() . '/sori-' . bin2hex(random_bytes(12));
     if (!mkdir($dir, 0700)) {
         throw new RuntimeException('No se pudo crear la carpeta de la hoja de cálculo.');

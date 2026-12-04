@@ -1,6 +1,6 @@
 <?php
 // Single-table modules: Tables, Schedules and Maintenance. Create, edit and delete with the same logic.
-// FILE: app/registry/registry.php
+// FILE: app/extras/registry/registry.php
 
 // Each field: [column, label, length, class]. Class: clave, texto, opcional, num, fecha, fecha_opcional, tercero, consecutivo, suma,
 // an options list, or automatic (empresa, hoy, ahora, hora). Keys are: clave, empresa, tercero, hoy, ahora and consecutivo.

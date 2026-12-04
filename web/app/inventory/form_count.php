@@ -18,7 +18,7 @@ $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[
     <form method="post" action="/modulo/inventario/conteo"><input type="hidden" name="csrf" value="<?= e(csrf()) ?>"><input type="hidden" name="bodega" value="<?= e($warehouse) ?>">
         <div class="form-grid">
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa"></label>
-            <label><?= e('Tercero del ajuste (documento)') ?><input type="text" name="tercero" value="<?= e($v('tercero')) ?>" maxlength="20" required></label>
+            <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>
         </div>
         <p class="dim"><?= e('Escriba solo lo que contó. Lo que deje vacío no cambia. Se muestran hasta 300 artículos.') ?></p>
         <table class="table"><thead><tr><th><?= e('Código') ?></th><th><?= e('Producto') ?></th><th><?= e('Según el sistema') ?></th><th><?= e('Conteo') ?></th></tr></thead><tbody>

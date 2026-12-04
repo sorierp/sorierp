@@ -11,9 +11,9 @@ $items = is_array($prior['items'] ?? null) ? $prior['items'] : [];
         <div class="form-grid">
             <label>Fecha <input name="fecha" value="<?= e(field($prior['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
             <label>Concepto <input name="concepto" value="<?= e(field($prior['concepto'] ?? '')) ?>" maxlength="255"></label>
-            <label>Proveedor principal <input name="proveedor" value="<?= e(field($prior['proveedor'] ?? '')) ?>" maxlength="15"></label>
+            <label>Proveedor principal <input name="proveedor" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e(field($prior['proveedor'] ?? '')) ?>" maxlength="15"><?= contact_hint() ?></label><?= contact_suggest() ?>
             <?php for ($slot = 1; $slot <= 4; $slot++): ?>
-                <label>Proveedor <?= $slot ?> <input name="proveedores[<?= $slot ?>]" value="<?= e(field($prior['proveedores'][$slot] ?? '')) ?>" maxlength="15"></label>
+                <label>Proveedor <?= $slot ?> <input name="proveedores[<?= $slot ?>]" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e(field($prior['proveedores'][$slot] ?? '')) ?>" maxlength="15"><?= contact_hint() ?></label>
             <?php endfor; ?>
         </div>
         <div class="table-wrap">

@@ -124,7 +124,7 @@ function debitnote_post(PDO $bd, string $company_id, array $purchase, array $lin
         array_splice($entry_lines, 1, 0, [[$withholding_account, $withholding_rounded, 0.0, ' ']]);
     }
 
-        $rows = [];
+    $rows = [];
     foreach ($entry_lines as $l) {
         $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], 0), 'credit' => num_legacy((float) $l[2], 0), 'nit' => $purchase['proveedor'],
             'center' => $lines[0]['bodega'], 'sub' => $l[3]];
@@ -312,7 +312,7 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: devolución a proveedor no guardada: ' . $ex->getMessage());
+        error_log('sori: supplier return not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar la devolución.'];
     } finally {
         number_unlock($bd, $lock);

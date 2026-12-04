@@ -68,7 +68,7 @@ function out(string $s): void
 
 function stop(string $s): never
 {
-    fwrite(STDERR, "ERROR: $s\n");
+    fwrite(STDERR, date('Y-m-d H:i:s') . " ERROR: $s -abort\n");
     exit(1);
 }
 
@@ -170,7 +170,8 @@ function anon_row(string $table, array $cols, array $row, string $client_name, a
         }
     } elseif ($table === 'T10EMPRESA') {
         $set_value('T10Nombre', $client_name);
-        foreach (['T10Direccion', 'T10Observacion', 'T10WebSite', 'T10NomRepresentante', 'T10NomContador',
+        foreach (['T10Nit', 'T10Telefono', 'T10EMail', 'T10Resolucion', 'T10ObservacionFact1', 'T10ObservacionFact2',
+                  'T10Direccion', 'T10Observacion', 'T10WebSite', 'T10NomRepresentante', 'T10NomContador',
                   'T10NomRevisor', 'T10NomTesorero'] as $c) {
             $set_value($c, '');
         }
@@ -1171,7 +1172,9 @@ if ($st->fetchColumn()) {
     stop("username $client_code belongs to another account");
 }
 
-$exists = (bool) $root->query("SHOW DATABASES LIKE '" . $dbname . "'")->fetch();
+$st = $root->prepare('SELECT 1 FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME = ?');
+$st->execute([$dbname]);
+$exists = (bool) $st->fetchColumn();
 if ($exists && !isset($o['replace'])) {
     stop("database $dbname already exists; use --replace to drop it first");
 }
@@ -1357,10 +1360,10 @@ foreach ($mdb_tablas as $table) {
 }
 out("Rows loaded: $total");
 foreach ($incomplete as $note) {
-    fwrite(STDERR, "WARNING: $note\n");
+    fwrite(STDERR, date('Y-m-d H:i:s') . " WARNING: $note -alert\n");
 }
 foreach ($failures as $t => $msg) {
-    fwrite(STDERR, "ERROR: table $t failed: $msg\n");
+    fwrite(STDERR, date('Y-m-d H:i:s') . " WARNING: table $t failed: $msg -alert\n");
 }
 if ($from === 'agil' && !$failures) {
     load_agil($pdo, $agil_dir, $agil_data);

@@ -34,6 +34,5 @@ body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; backgr
     body { background: #fff; }
     .print-bar { display: none; }
     .invoice { margin: 0; box-shadow: none; min-height: 0 !important; }
-    .format-carta { }
 }
 @page { margin: 8mm; }

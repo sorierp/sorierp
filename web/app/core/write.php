@@ -95,6 +95,18 @@ function find_contacts(PDO $bd, string $q): array
     return array_map(static fn($r) => ['nit' => trim($r['nit']), 'nombre' => $r['nombre']], $st->fetchAll());
 }
 
+function doc_line_options(PDO $bd): array
+{
+    $warehouses = $bd->query("SELECT TRIM(T24CodCentro) AS codigo, T24Nombre AS nombre FROM T24CENTROCOSTO WHERE T24EsBodega = 'S' ORDER BY T24CodCentro")->fetchAll();
+    $lists = $bd->query('SELECT DISTINCT TRIM(T630Codigo) AS codigo FROM T630LISTAVALORES ORDER BY CAST(codigo AS UNSIGNED), codigo')->fetchAll();
+    return [
+        'bodegas' => $warehouses,
+        'listas' => $lists,
+        'bodega_predeterminada' => in_array('00', array_column($warehouses, 'codigo'), true) ? '00' : ($warehouses[0]['codigo'] ?? ''),
+        'lista_predeterminada' => in_array('1', array_column($lists, 'codigo'), true) ? '1' : ($lists[0]['codigo'] ?? ''),
+    ];
+}
+
 // Options of the quote and invoice form. $tabla_nombre and $col are fixed names in the code, never user data.
 function doc_options(PDO $bd, string $table, string $col): array
 {
@@ -102,8 +114,7 @@ function doc_options(PDO $bd, string $table, string $col): array
         'prefijos' => $bd->query('SELECT T629Codigo AS codigo, T629Nombre AS nombre FROM T629PREFIJO ORDER BY CAST(T629Codigo AS UNSIGNED)')->fetchAll(),
         'pagos' => $bd->query('SELECT T616Codigo AS codigo, T616Nombre AS nombre FROM T616TIPOFORMAPAGO ORDER BY CAST(T616Codigo AS UNSIGNED)')->fetchAll(),
         'vendedores' => $bd->query("SELECT T625Codigo AS codigo, T625Nombre AS nombre FROM T625VENDEDOR WHERE T625Activo = 'S' ORDER BY T625Nombre")->fetchAll(),
-        'bodegas' => $bd->query("SELECT T24CodCentro AS codigo, T24Nombre AS nombre FROM T24CENTROCOSTO WHERE T24EsBodega = 'S' ORDER BY T24CodCentro")->fetchAll(),
-        'listas' => $bd->query('SELECT DISTINCT T630Codigo AS codigo FROM T630LISTAVALORES ORDER BY CAST(T630Codigo AS UNSIGNED)')->fetchAll(),
+        ...doc_line_options($bd),
         'ultimo_prefijo' => (string) $bd->query("SELECT $col FROM $table ORDER BY CAST(" . str_replace('Prefijo', 'NumFactura', $col) . ' AS UNSIGNED) DESC LIMIT 1')->fetchColumn(),
     ];
 }
@@ -156,6 +167,9 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
     }
 
     $date = field($input['fecha'] ?? '');
+    if ($module === 'facturas' && report_date($date)) {
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $date)->format('d/m/Y');
+    }
     $d = DateTimeImmutable::createFromFormat('!d/m/Y', $date);
     if ($d === false || $d->format('d/m/Y') !== $date) {
         return ['error' => 'Fecha no válida.'];
@@ -178,9 +192,9 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         }
         $input[$list_field] = array_values($input[$list_field]);
     }
-    // Warehouse and price list of each line; if not chosen, the general warehouse (00) and list 1
-    $warehouses = array_map('trim', $bd->query("SELECT T24CodCentro FROM T24CENTROCOSTO WHERE T24EsBodega = 'S'")->fetchAll(PDO::FETCH_COLUMN));
-    $lists = array_map('trim', $bd->query('SELECT DISTINCT T630Codigo FROM T630LISTAVALORES')->fetchAll(PDO::FETCH_COLUMN));
+    $line_options = doc_line_options($bd);
+    $warehouses = array_column($line_options['bodegas'], 'codigo');
+    $lists = array_column($line_options['listas'], 'codigo');
     $codes = $input['articulo'];
     if (!$codes) {
         return ['error' => 'Agregue al menos un ítem.'];
@@ -212,13 +226,14 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
             $items[] = ['codigo_articulo' => $item_code, 'cantidad' => $quantity];
             continue;
         }
-        // Without permission to change the warehouse or the list, the general warehouse and list 1 are used
-        $warehouse = perm($module, 'bodega') ? (field($input['bodega'][$i] ?? '') ?: '00') : '00';
-        if (!in_array($warehouse, $warehouses, true)) {
+        $warehouse = perm($module, 'bodega') ? field($input['bodega'][$i] ?? '') : '';
+        $warehouse = $warehouse === '' ? $line_options['bodega_predeterminada'] : $warehouse;
+        if ($warehouse === '' || !in_array($warehouse, $warehouses, true)) {
             return ['error' => str_replace('{n}', (string) $n, 'Bodega no válida en el ítem {n}.')];
         }
-        $list = perm($module, 'lista') ? (field($input['lista'][$i] ?? '') ?: '1') : '1';
-        if (!in_array($list, $lists, true)) {
+        $list = perm($module, 'lista') ? field($input['lista'][$i] ?? '') : '';
+        $list = $list === '' ? $line_options['lista_predeterminada'] : $list;
+        if ($list === '' || !in_array($list, $lists, true)) {
             return ['error' => str_replace('{n}', (string) $n, 'Lista de precios no válida en el ítem {n}.')];
         }
         $line->execute([$list, $company_id, $item_code]);
@@ -362,7 +377,7 @@ function quote_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: cotización no guardada: ' . $ex->getMessage());
+        error_log('sori: quote not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar la cotización.'];
     } finally {
         number_unlock($bd, $lock);
@@ -452,7 +467,7 @@ function quote_cancel(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: cotización no anulada: ' . $ex->getMessage());
+        error_log('sori: quote not cancelled: ' . $ex->getMessage());
         return ['error' => 'No se pudo anular la cotización.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $doc_prefix, 'k2' => $num, 'k3' => $owner], 'aviso' => 'La cotización quedó anulada.'];
@@ -486,7 +501,7 @@ function quote_delete(PDO $bd, string $user, array $input): string
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: cotización no eliminada: ' . $e->getMessage());
+        error_log('sori: quote not deleted: ' . $e->getMessage());
         return 'No se pudo borrar la cotización. Intente de nuevo.';
     } finally {
         number_unlock($bd, $lock);

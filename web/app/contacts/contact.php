@@ -217,7 +217,7 @@ function contact_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
         if ($ex->getCode() === '23000') {
             return ['error' => 'Ya existe un tercero con ese documento.'];
         }
-        error_log('sori: tercero no guardado: ' . $ex->getMessage());
+        error_log('sori: third party not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar el tercero.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $tax_id]];

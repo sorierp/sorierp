@@ -68,9 +68,10 @@ $o = $prior ?? [];
             <label><?= e('Fecha') ?>
                 <input type="text" name="fecha" value="<?= e((string) ($o['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa">
             </label>
-            <label><?= e('Proveedor') ?>
-                <input type="text" name="proveedor" value="<?= e((string) ($o['proveedor'] ?? '')) ?>" maxlength="20" placeholder="<?= e('Documento del proveedor') ?>"<?= !$order_doc && field($o['solicitud'] ?? '') !== '' ? ' readonly' : '' ?>>
-            </label>
+            <label><?= e('Tercero') ?>
+                <input type="text" name="proveedor" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e((string) ($o['proveedor'] ?? '')) ?>" maxlength="20"<?= !$order_doc && field($o['solicitud'] ?? '') !== '' ? ' readonly' : '' ?>>
+            <?= contact_hint() ?>
+            </label><?= contact_suggest() ?>
             <?php if ($order_doc): ?>
                 <label><?= e('Concepto') ?>
                     <input type="text" name="concepto" value="<?= e(field($o['concepto'] ?? '')) ?>" maxlength="255">

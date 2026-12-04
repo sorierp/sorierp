@@ -130,7 +130,7 @@ function creditnote_post(PDO $bd, string $company_id, array $f, array $lines, st
         return;
     }
 
-        $rows = [];
+    $rows = [];
     $precision = $bonus_refund === null ? 0 : 2;
     foreach ($entry_lines as $l) {
         $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], $precision), 'credit' => num_legacy((float) $l[2], $precision), 'nit' => $f['tercero'], 'ref' => $l[3], 'sub' => $l[4]];
@@ -140,7 +140,7 @@ function creditnote_post(PDO $bd, string $company_id, array $f, array $lines, st
 
 // Save a customer return. One transaction: if anything fails, nothing is saved.
 // $entrada['cantidad'] maps the invoice line number to the returned quantity.
-// Returns ['claves' => [...], 'aviso' => text
+// Returns ['claves' => [...], 'aviso' => text]
 function creditnote_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
@@ -336,7 +336,7 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: devolución no guardada: ' . $ex->getMessage());
+        error_log('sori: return not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar la devolución.'];
     } finally {
         number_unlock($bd, $lock);

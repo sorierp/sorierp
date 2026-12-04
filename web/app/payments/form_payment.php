@@ -52,7 +52,7 @@ if ($invoice) {
                     <input type="text" name="fecha" value="<?= e((string) ($o['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa">
                 </label>
                 <label><?= e('Valor') ?>
-                    <input type="number" name="valor" value="<?= e((string) ($o['valor'] ?? round($invoice['balance'], 2))) ?>" min="0.01" step="0.01">
+                    <input type="number" name="valor" value="<?= e((string) ($o['valor'] ?? round($invoice['balance'], 2))) ?>" min="1" step="0.01">
                 </label>
                 <label><?= e('Cuenta de pago') ?>
                     <select name="cuenta">

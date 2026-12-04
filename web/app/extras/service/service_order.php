@@ -1,6 +1,6 @@
 <?php
 // Workshop work orders: header (T646) and lines (T647). An invoiced or cancelled order is not edited.
-// FILE: app/service/service_order.php
+// FILE: app/extras/service/service_order.php
 
 // Order and lines, or null if it does not exist
 function svcorder_read(PDO $bd, string $company_id, string $number): ?array

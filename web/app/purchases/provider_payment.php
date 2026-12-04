@@ -49,7 +49,7 @@ function provpay_post(PDO $bd, string $company_id, array $purchase, string $num,
     if ($credit_account === '') {
         throw new DocError('El pago no tiene una cuenta contable de caja o banco configurada.');
     }
-        $date = $d->format('d/m/Y');
+    $date = $d->format('d/m/Y');
     $v = num_legacy($value, 0);
     post_document($bd, $company_id, $year, $type, $num, $date, 'FACTURACIO', ' ', ' ', [
         ['cta' => trim((string) $c['T620Cuenta1']), 'debit' => $v, 'credit' => '0', 'nit' => $purchase['proveedor'], 'ref' => '0', 'sub' => $purchase['numero']],
@@ -59,7 +59,7 @@ function provpay_post(PDO $bd, string $company_id, array $purchase, string $num,
 }
 
 // Save a payment on a credit purchase. One transaction: if anything fails, nothing is saved.
-// Returns ['claves' => [...], 'aviso' => text
+// Returns ['claves' => [...], 'aviso' => text]
 function provpay_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
@@ -96,6 +96,9 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
     $value = decimal_pos(field($input['valor'] ?? ''));
     if ($value === null || ($value = round($value, 2)) <= 0) {
         return ['error' => 'Valor no válido.'];
+    }
+    if (round($value, 0) < 1) {
+        return ['error' => 'El pago debe ser de al menos $1.'];
     }
     $st = $bd->prepare('SELECT T10ContabilidadAbono FROM T10EMPRESA WHERE T10CodEmpresa = ?');
     $st->execute([$company_id]);
@@ -168,7 +171,7 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: pago a proveedor no guardado: ' . $ex->getMessage());
+        error_log('sori: supplier payment not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar el pago.'];
     } finally {
         number_unlock($bd, $lock);

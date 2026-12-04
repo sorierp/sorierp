@@ -56,7 +56,7 @@ $yq = '?a=' . urlencode($year);
     <form method="post" action="/gastos/causar"><?= $token ?>
         <div class="form-grid">
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
-            <label><?= e('Tercero (documento)') ?><input type="text" name="tercero" value="<?= e($v('tercero')) ?>" maxlength="20" required></label>
+            <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>
             <label><?= e('Concepto') ?><select name="concepto"><?php foreach ($concepts as $c): ?><option value="<?= e($c['codigo']) ?>"<?= $v('concepto') === $c['codigo'] ? ' selected' : '' ?>><?= e($c['codigo'] . ' ' . $c['nombre']) ?></option><?php endforeach; ?></select></label>
             <label><?= e('Valor') ?><input type="number" name="valor" value="<?= e($v('valor')) ?>" min="1" step="1" required></label>
             <label><?= e('Centro de costo') ?><input type="text" name="centro" value="<?= e($v('centro', '00')) ?>" maxlength="20"></label>
@@ -103,7 +103,7 @@ $yq = '?a=' . urlencode($year);
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
             <label><?= e('Cuenta de banco o caja') ?><select name="banco"><?php foreach ($banks as $b): ?><option value="<?= e($b['codigo']) ?>"<?= $v('banco') === $b['codigo'] ? ' selected' : '' ?>><?= e($b['codigo'] . ' ' . $b['nombre']) ?></option><?php endforeach; ?></select></label>
             <?php if ($cause === null): ?>
-            <label><?= e('Tercero (documento)') ?><input type="text" name="tercero" value="<?= e($v('tercero')) ?>" maxlength="20" required></label>
+            <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>
             <label><?= e('Concepto') ?><select name="concepto"><?php foreach ($concepts as $c): ?><option value="<?= e($c['codigo']) ?>"<?= $v('concepto') === $c['codigo'] ? ' selected' : '' ?>><?= e($c['codigo'] . ' ' . $c['nombre']) ?></option><?php endforeach; ?></select></label>
             <label><?= e('Valor') ?><input type="number" name="valor" value="<?= e($v('valor')) ?>" min="1" step="1" required></label>
             <?php else: ?>

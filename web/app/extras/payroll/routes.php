@@ -1,6 +1,6 @@
 <?php
 // Payroll routes: periods, concepts, periodic settlement, accounting setup and posting, pay slip. Who can see views; who can save changes.
-// FILE: app/payroll/routes.php
+// FILE: app/extras/payroll/routes.php
 declare(strict_types=1);
 
 perm('nomina', 'consultar') || fail(403, 'Prohibido');

@@ -1,6 +1,6 @@
 <?php
 // Pay slip of one employee and period. Complete page without the application layout, to print or save as PDF.
-// FILE: app/payroll/receipt.php
+// FILE: app/extras/payroll/receipt.php
 $money = static fn(float $n): string => number_format($n, 2, ',', '.');
 $p = $d['periodo'];
 ?>

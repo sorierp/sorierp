@@ -1,7 +1,7 @@
 <?php
 // Form of a single-table module (Tables, Schedules). The keys do not change when editing.
 // The date and time of a schedule are set by the server.
-// FILE: app/registry/form_registry.php
+// FILE: app/extras/registry/form_registry.php
 $def = REGISTRY[$module['id']];
 $o = $prior ?? [];
 $route = '/modulo/' . $module['id'] . ($edit ? '/editar' : '/nuevo');

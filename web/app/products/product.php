@@ -159,7 +159,7 @@ function product_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
         if ($ex->getCode() === '23000') {
             return ['error' => 'Ya existe un producto con ese código.'];
         }
-        error_log('sori: producto no guardado: ' . $ex->getMessage());
+        error_log('sori: product not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar el producto.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $code, 'k2' => SEASON_GENERAL]];

@@ -12,7 +12,7 @@ function fail(int $code, string $msg): never
     http_response_code($code);
     header('Content-Type: text/plain; charset=utf-8');
     echo $msg;
-    exit;
+    exit(PHP_SAPI === 'cli' ? 1 : 0);
 }
 
 function e(?string $s): string
@@ -43,7 +43,7 @@ function env(): array
     $route = getenv('SORI_ENTORNO') ?: SORI_ENVFILE;
     $lines = @file($route, FILE_IGNORE_NEW_LINES);
     if ($lines === false) {
-        error_log("sori: no se puede leer $route");
+        error_log("sori: cannot read $route");
         fail(500, 'Error de configuración');
     }
     $environment = [];
@@ -53,7 +53,7 @@ function env(): array
         }
         if (!preg_match('/^([A-Z][A-Z0-9_]*)=(.*)$/', $line, $m)
             || $m[2] !== trim($m[2], " \t\"'")) {
-            error_log("sori: línea mal formada en $route");
+            error_log("sori: malformed line in $route");
             fail(500, 'Error de configuración');
         }
         $environment[$m[1]] = $m[2];
@@ -75,7 +75,7 @@ function connect(string $dbname): PDO
             PDO::ATTR_EMULATE_PREPARES => false,
         ]);
     } catch (PDOException $ex) {
-        error_log('sori: falló la conexión a la base de datos: ' . $ex->getMessage());
+        error_log('sori: database connection failed: ' . $ex->getMessage());
         fail(500, 'Error de base de datos');
     }
 }
@@ -281,6 +281,16 @@ function num_format(float|int $n, int $decimals = 0): string
     return number_format($n, $decimals, ',', '.');
 }
 
+function invoice_list_order(): array
+{
+    return [
+        'fecha' => date_sql('f.T604Fecha'),
+        'numero' => 'CAST(f.T604NumFactura AS UNSIGNED)',
+        'tercero' => contact_name('t'),
+        'total' => num_sql('f.T604Total'),
+    ];
+}
+
 // Readable label from a previous column name: T604NumFactura -> Num Factura
 function label(string $col): string
 {
@@ -289,6 +299,22 @@ function label(string $col): string
 }
 
 // Draw a view inside the layout
+// Help shown under every third party field, and the suggestion list with its script, written once per page
+function contact_hint(): string
+{
+    return '<small class="field-hint">' . e('Cliente, proveedor o empleado. Escriba el documento o parte del nombre.') . '</small>';
+}
+
+function contact_suggest(): string
+{
+    static $written = false;
+    if ($written) {
+        return '';
+    }
+    $written = true;
+    return '<datalist id="lista-tercero"></datalist><script src="/resources/suggest.js?v=' . (int) @filemtime(__DIR__ . '/../../public/resources/suggest.js') . '"></script>';
+}
+
 function view(string $name, array $vars = []): void
 {
     extract($vars, EXTR_SKIP);

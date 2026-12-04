@@ -9,7 +9,7 @@
         <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
         <div class="form-grid">
             <label>Fecha <input name="fecha" value="<?= e(field($prior['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" required></label>
-            <label>Documento del cliente <input name="tercero" value="<?= e(field($prior['tercero'] ?? '')) ?>" maxlength="15" required></label>
+            <label>Tercero <input name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e(field($prior['tercero'] ?? '')) ?>" maxlength="15" required><?= contact_hint() ?></label><?= contact_suggest() ?>
             <label>Valor recibido <input type="number" name="valor" min="0.01" step="0.01" value="<?= e(field($prior['valor'] ?? '')) ?>" required></label>
             <label>Tipo de recibo
                 <select name="tipo" required>

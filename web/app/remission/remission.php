@@ -91,7 +91,7 @@ function remission_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: remision no guardada: ' . $ex->getMessage());
+        error_log('sori: delivery note not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar la remisión. Revise los datos e intente de nuevo; si sigue igual, avise al administrador.'];
     } finally {
         number_unlock($bd, $lock);
@@ -148,7 +148,7 @@ function remission_cancel(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: remision no anulada: ' . $ex->getMessage());
+        error_log('sori: delivery note not cancelled: ' . $ex->getMessage());
         return ['error' => 'No se pudo anular la remisión.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $num], 'aviso' => 'La remisión quedó anulada.'];
@@ -201,7 +201,7 @@ function remission_return(PDO $bd, string $typed_by, string $num, array $input):
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: devolucion de remision no guardada: ' . $ex->getMessage());
+        error_log('sori: delivery note return not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar la devolución.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $num], 'aviso' => 'La devolución quedó registrada.'];

@@ -7,6 +7,30 @@ require_once __DIR__ . '/../bonos/bono.php';
 
 const REPORT_ROWS = 30000;
 
+function report_cell_date(mixed $value): ?DateTimeImmutable
+{
+    if (!is_string($value) || str_contains($value, "\0")) {
+        return null;
+    }
+    $format = str_contains($value, '/') ? 'd/m/Y' : 'Y-m-d';
+    $date = DateTimeImmutable::createFromFormat('!' . $format, $value, new DateTimeZone('UTC'));
+    return $date !== false && $date->format($format) === $value ? $date : null;
+}
+
+function report_number_decimals(float $value): int
+{
+    return $value === round($value) ? 0 : 4;
+}
+
+function report_display_cell(mixed $value, string $type): string
+{
+    return match ($type) {
+        'fecha' => report_cell_date($value)?->format('d/m/Y') ?? (string) $value,
+        'numero' => $value === null ? '—' : num_format((float) $value, report_number_decimals((float) $value)),
+        default => (string) $value,
+    };
+}
+
 function report_options(): array
 {
     return [
@@ -134,7 +158,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $group = $kind === 'ventas' ? $invoice_date : 'f.T604CodTercero, nombre';
             $label = $kind === 'ventas' ? 'Fecha' : 'Cliente';
             $select = $kind === 'ventas' ? $invoice_date : "CONCAT_WS(' · ', f.T604CodTercero, NULLIF(" . contact_name('t') . ", ''))";
-            $columns = [[$label], ['Facturas', 'numero'], ['Total facturado', 'numero']];
+            $columns = [[$label, $kind === 'ventas' ? 'fecha' : 'texto'], ['Facturas', 'numero'], ['Total facturado', 'numero']];
             $source = "SELECT $select AS nombre, COUNT(*), SUM($invoice_total)
                 FROM T604FACTURA f CROSS JOIN c
                 LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = f.T604CodEmpresa AND t.T12Nit = f.T604CodTercero
@@ -161,7 +185,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             break;
         case 'recaudos_tesoreria':
             $date = date_sql('r.T132Fecha');
-            $columns = [['Fecha'], ['Recaudo'], ['Tercero'], ['Cuenta de caja o banco'], ['Valor', 'numero'], ['Observación']];
+            $columns = [['Fecha', 'fecha'], ['Recaudo'], ['Tercero'], ['Cuenta de caja o banco'], ['Valor', 'numero'], ['Observación']];
             $source = "SELECT $date, CONCAT_WS('-', r.T132Agno, r.T132Prefijo, r.T132Numero),
                     CONCAT_WS(' · ', r.T132Nit, NULLIF(" . contact_name('t') . ", '')),
                     r.T132CuentaBanco, " . num_sql('r.T132Valor') . ", r.T132Observacion
@@ -175,7 +199,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $date = date_sql('a.T626Fecha');
             $value = num_sql('a.T626Valor');
             $withholding = num_sql('a.T626Retencion');
-            $columns = [['Fecha'], ['Abono'], ['Factura'], ['Cliente'], ['Vendedor'],
+            $columns = [['Fecha', 'fecha'], ['Abono'], ['Factura'], ['Cliente'], ['Vendedor'],
                 ['Valor', 'numero'], ['Retención', 'numero'], ['Observación']];
             $source = "SELECT $date, CONCAT_WS('-', a.T626PrefijoAbono, a.T626NumAbono),
                     CONCAT_WS('-', a.T626Prefijo, a.T626NumFactura),
@@ -200,7 +224,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $paid = num_sql('f.T604ValorPagado');
             $returned_amount = returned_sql('f');
             $due = date_sql('f.T604FechaVence');
-            $columns = [['Factura'], ['Cliente'], ['Fecha'], ['Vence'], ['Total', 'numero'], ['Pagado', 'numero'],
+            $columns = [['Factura'], ['Cliente'], ['Fecha', 'fecha'], ['Vence', 'fecha'], ['Total', 'numero'], ['Pagado', 'numero'],
                 ['Devuelto', 'numero'], ['Saldo', 'numero'], ['Estado']];
             $source = "SELECT CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura),
                     CONCAT_WS(' · ', f.T604CodTercero, NULLIF(" . contact_name('t') . ", '')),
@@ -243,7 +267,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                 $columns = [['Vendedor'], ...$tail];
                 $source = "SELECT TRIM(f.T604Vendedor) AS vendedor, $measures $from_sql GROUP BY vendedor ORDER BY 1";
             } else {
-                $columns = [['Factura'], ['Fecha'], ['Cliente'], ...$tail];
+                $columns = [['Factura'], ['Fecha', 'fecha'], ['Cliente'], ...$tail];
                 $source = "SELECT CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura) AS factura, f.T604Fecha,
                     CONCAT_WS(' · ', f.T604CodTercero, NULLIF(" . contact_name('t') . ", '')) AS nombre, $measures $from_sql
                   AND (c.codigo = '' OR f.T604CodTercero = c.codigo)
@@ -269,7 +293,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                     HAVING saldo > 0) x GROUP BY nit, cliente ORDER BY 1";
             break;
         case 'estado_cuenta':
-            $columns = [['Fecha'], ['Documento'], ['Detalle'], ['Cargo', 'numero'], ['Abono', 'numero'], ['Saldo del período', 'numero']];
+            $columns = [['Fecha', 'fecha'], ['Documento'], ['Detalle'], ['Cargo', 'numero'], ['Abono', 'numero'], ['Saldo del período', 'numero']];
             $note = 'Facturas a crédito (cargo), abonos y devoluciones de cliente (abono) del período. El saldo acumula desde la fecha inicial.';
             $paid_sql = num_sql('a.T626Valor');
             $source = "SELECT fecha, documento, detalle, cargo, abono, SUM(cargo - abono) OVER (ORDER BY fecha_d, orden, documento) AS saldo FROM (
@@ -298,7 +322,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                 ) m ORDER BY fecha_d, orden, documento";
             break;
         case 'no_vendidos':
-            $columns = [['Código'], ['Producto'], ['Última venta']];
+            $columns = [['Código'], ['Producto'], ['Última venta', 'fecha']];
             $note = 'Productos sin ninguna venta en el período. La última venta mira todo el historial; Nunca vendido es un producto sin facturas.';
             $source = "SELECT p.T603Codigo, MIN(TRIM(p.T603Nombre)), COALESCE(DATE_FORMAT(MAX(u.ult), '%d/%m/%Y'), 'Nunca vendido')
                 FROM T603CONCEPTO p CROSS JOIN c
@@ -314,7 +338,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             break;
         case 'remisiones_pendientes':
             $open = '(' . num_sql('d.Cantidad') . ' - ' . num_sql('d.Facturado') . ' - ' . num_sql('d.Devuelto') . ')';
-            $columns = [['Remisión'], ['Fecha'], ['Tercero'], ['Código'], ['Producto'], ['Pendiente', 'numero'], ['Valor pendiente', 'dinero']];
+            $columns = [['Remisión'], ['Fecha', 'fecha'], ['Tercero'], ['Código'], ['Producto'], ['Pendiente', 'numero'], ['Valor pendiente', 'numero']];
             $note = 'Lo que salió de la bodega con remisión y todavía no se factura ni se devuelve. No usa el período: muestra lo pendiente hoy.';
             $source = "SELECT d.Numero, r.Fecha, " . contact_name('t') . ", d.Concepto,
                     (SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = d.Empresa AND p.T603Codigo = d.Concepto ORDER BY p.T603CodTemporada LIMIT 1),
@@ -334,20 +358,20 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                 JOIN c ON 1 = 1 LEFT JOIN T100CUENTA a ON a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = m.T106CodCta
                 WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S' AND $journal_date BETWEEN c.fecha_desde AND c.fecha_hasta";
             if ($kind === 'docs_descuadrados') {
-                $columns = [['Tipo'], ['Número'], ['Fecha'], ['Débito', 'numero'], ['Crédito', 'numero'], ['Diferencia', 'numero']];
+                $columns = [['Tipo'], ['Número'], ['Fecha', 'fecha'], ['Débito', 'numero'], ['Crédito', 'numero'], ['Diferencia', 'numero']];
                 $note = 'Documentos contables del período con una diferencia superior a 0,50 entre débitos y créditos.';
                 $source = "SELECT m.T106CodTipoDoc, m.T106NumeroDoc, DATE_FORMAT(MIN($journal_date), '%d/%m/%Y'), SUM($deb), SUM($cre), SUM($deb - $cre) $from_lines
                     GROUP BY m.T106CodEmpresa, m.T106Agno, m.T106CodTipoDoc, m.T106NumeroDoc HAVING ABS(SUM($deb - $cre)) > 0.5 ORDER BY 1, CAST(m.T106NumeroDoc AS UNSIGNED)";
             } else {
                 $missing = $kind === 'docs_sin_tercero' ? "a.T100Tercero = 'S' AND TRIM(COALESCE(m.T106Nit, '')) = ''" : "a.T100CentroCosto = 'S' AND TRIM(COALESCE(m.T106CodCentro, '')) = ''";
-                $columns = [['Tipo'], ['Número'], ['Fecha'], ['Cuenta'], ['Débito', 'numero'], ['Crédito', 'numero']];
+                $columns = [['Tipo'], ['Número'], ['Fecha', 'fecha'], ['Cuenta'], ['Débito', 'numero'], ['Crédito', 'numero']];
                 $note = $kind === 'docs_sin_tercero' ? 'Movimientos de cuentas que exigen tercero y no lo tienen.' : 'Movimientos de cuentas que exigen centro de costo y no lo tienen.';
                 $source = "SELECT m.T106CodTipoDoc, m.T106NumeroDoc, DATE_FORMAT($journal_date, '%d/%m/%Y'), m.T106CodCta, $deb, $cre $from_lines AND $missing
                     ORDER BY 1, CAST(m.T106NumeroDoc AS UNSIGNED), CAST(m.T106ConsecCta AS UNSIGNED)";
             }
             break;
         case 'gastos_pagados':
-            $columns = [['Pago'], ['Fecha'], ['Tercero'], ['Cuenta'], ['Causación'], ['Valor', 'numero']];
+            $columns = [['Pago'], ['Fecha', 'fecha'], ['Tercero'], ['Cuenta'], ['Causación'], ['Valor', 'numero']];
             $note = 'Pagos de gastos del período, sin los anulados: lo que salió de caja y bancos por gastos diarios.';
             $source = "SELECT g.T129Numero, g.T129Fecha, TRIM(g.T129Nit), g.T129CuentaBanco,
                     COALESCE((SELECT CONCAT(p.T130AgnoCausacion, '-', p.T130NumCausacion) FROM T130PAGOCAUSACION p WHERE p.T130CodEmpresa = g.T129CodEmpresa AND p.T130Agno = g.T129Agno AND p.T130Numero = g.T129Numero LIMIT 1), 'Directo'),
@@ -356,7 +380,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                   AND (c.codigo = '' OR TRIM(g.T129Nit) = c.codigo) ORDER BY " . date_sql('g.T129Fecha') . ", CAST(g.T129Numero AS UNSIGNED)";
             break;
         case 'docs_anulados':
-            $columns = [['Tipo'], ['Número'], ['Fecha'], ['Concepto'], ['Aplicación']];
+            $columns = [['Tipo'], ['Número'], ['Fecha', 'fecha'], ['Concepto'], ['Aplicación']];
             $note = 'Documentos contables marcados como anulados en el período.';
             $source = "SELECT h.T104CodTipoDoc, h.T104NumeroDoc, h.T104Fecha, TRIM(h.T104Concepto), TRIM(h.T104Aplicacion) FROM T104DOCUMENTO h CROSS JOIN c
                 WHERE h.T104CodEmpresa = c.empresa AND h.T104Anulado = 'S' AND " . date_sql('h.T104Fecha') . " BETWEEN c.fecha_desde AND c.fecha_hasta
@@ -399,7 +423,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                 GROUP BY h.T611CodProveedor, h.T611CodEmpresa, " . contact_name('t') . " ORDER BY 6 DESC";
             break;
         case 'auditoria':
-            $columns = [['Fecha'], ['Hora'], ['Usuario'], ['Tipo'], ['Detalle']];
+            $columns = [['Fecha', 'fecha'], ['Hora'], ['Usuario'], ['Tipo'], ['Detalle']];
             $note = 'Registro de lo que cada usuario guardó o borró en los documentos.';
             $source = "SELECT a.Fecha, a.Hora, a.Usuario, COALESCE(NULLIF(TRIM(ty.Nombre), ''), a.TipoAuditoria), a.Detalle
                 FROM CAUDITORIA a CROSS JOIN c LEFT JOIN CTIPOAUDITORIA ty ON ty.Codigo = a.TipoAuditoria
@@ -435,7 +459,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
         case 'movimientos':
             $sale_qty = num_sql('l.T605Cantidad');
             $stock_qty = num_sql('m.T612Cantidad');
-            $columns = [['Fecha'], ['Documento'], ['Movimiento'], ['Bodega'], ['Entradas', 'numero'], ['Salidas', 'numero']];
+            $columns = [['Fecha', 'fecha'], ['Documento'], ['Movimiento'], ['Bodega'], ['Entradas', 'numero'], ['Salidas', 'numero']];
             $note = 'El kardex muestra los movimientos disponibles para el producto en el período.';
             $source = "SELECT $invoice_date, CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura), 'Factura de venta', l.T605CodCentro, 0, $sale_qty
                 FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa
@@ -463,7 +487,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $paid = num_sql('a.T628Valor') . ' + ' . num_sql('a.T628TotalDescuentos');
             $rdate = date_sql('r.T611Fecha');
             $prior_date = date_sql('other.T611Fecha');
-            $columns = [['Compra'], ['Proveedor'], ['Fecha'], ['Vence'], ['Valor neto', 'numero'], ['Pagado', 'numero'],
+            $columns = [['Compra'], ['Proveedor'], ['Fecha', 'fecha'], ['Vence', 'fecha'], ['Valor neto', 'numero'], ['Pagado', 'numero'],
                 ['Devuelto', 'numero'], ['Saldo', 'numero'], ['Devoluciones por conciliar', 'numero']];
             $note = 'Las devoluciones con más de una compra posible se muestran por conciliar.';
             $source = ", purchases AS (
@@ -510,7 +534,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
         case 'bonos_saldos':
             $value = num_sql('b.T709Valor');
             $paid = bonus_applied_sql();
-            $columns = [['Número'], ['Fecha'], ['Tipo'], ['Cliente'], ['Valor', 'numero'], ['Aplicado', 'numero'], ['Saldo', 'numero']];
+            $columns = [['Número'], ['Fecha', 'fecha'], ['Tipo'], ['Cliente'], ['Valor', 'numero'], ['Aplicado', 'numero'], ['Saldo', 'numero']];
             $source = "SELECT b.T709Numero, b.T709Fecha, b.T709Tipo,
                     CONCAT_WS(' · ', b.T709CodCliente, NULLIF(" . contact_name('t') . ", '')),
                     $value, $paid AS pagado, $value - $paid AS balance
@@ -524,8 +548,8 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $reconciled = date_sql('m.T106FechaConciliado');
             $debit = num_sql('m.T106ValorDebito');
             $credit = num_sql('m.T106ValorCredito');
-            $columns = [['Fecha'], ['Comprobante'], ['Referencia'], ['Detalle'], ['Débito', 'numero'],
-                ['Crédito', 'numero'], ['Fecha de conciliación']];
+            $columns = [['Fecha', 'fecha'], ['Comprobante'], ['Referencia'], ['Detalle'], ['Débito', 'numero'],
+                ['Crédito', 'numero'], ['Fecha de conciliación', 'fecha']];
             $source = "SELECT $date, CONCAT_WS('-', m.T106Agno, m.T106CodTipoDoc, m.T106NumeroDoc),
                     m.T106Referencia, m.T106Detalle, $debit, $credit,
                     CASE WHEN $reconciled BETWEEN '1900-01-02' AND c.fecha_hasta THEN $reconciled ELSE NULL END
@@ -552,7 +576,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                      WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S'
                         AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)";
             if ($kind === 'libro') {
-                $columns = [['Fecha'], ['Documento'], ['Cuenta'], ['Nombre de la cuenta'], ['Tercero'], ['Detalle'],
+                $columns = [['Fecha', 'fecha'], ['Documento'], ['Cuenta'], ['Nombre de la cuenta'], ['Tercero'], ['Detalle'],
                     ['Débito', 'numero'], ['Crédito', 'numero']];
                 $source = "SELECT h.T104Fecha, CONCAT_WS('-', h.T104CodTipoDoc, h.T104NumeroDoc), m.T106CodCta, a.T100Nombre,
                               m.T106Nit, m.T106Detalle, $deb, $cre $join
@@ -624,7 +648,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
         case 'facturas_resumen':
             $invoice_vat = num_sql('f.T604TotalIVA');
             $invoice_discount = num_sql('f.T604TotalDescuento');
-            $columns = [['Forma de pago'], ['Factura'], ['Fecha'], ['Cliente'], ['Valor sin IVA', 'numero'], ['Descuentos', 'numero'],
+            $columns = [['Forma de pago'], ['Factura'], ['Fecha', 'fecha'], ['Cliente'], ['Valor sin IVA', 'numero'], ['Descuentos', 'numero'],
                 ['Sin IVA menos descuentos', 'numero'], ['IVA', 'numero'], ['Total', 'numero'], ['Estado']];
             $note = 'Incluye las facturas anuladas, marcadas en la columna Estado.';
             $source = "SELECT TRIM(p.T616Nombre), CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura), f.T604Fecha,
@@ -640,7 +664,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             break;
         case 'impacto':
             $line_qty = num_sql('l.T605Cantidad');
-            $columns = [['Cliente'], ['Veces que compró', 'numero'], ['Cantidad', 'numero'], ['Primera compra'], ['Última compra']];
+            $columns = [['Cliente'], ['Veces que compró', 'numero'], ['Cantidad', 'numero'], ['Primera compra', 'fecha'], ['Última compra', 'fecha']];
             $note = 'Cuenta las facturas activas del período en las que cada cliente compró el producto.';
             $source = "SELECT CONCAT_WS(' · ', f.T604CodTercero, NULLIF(" . contact_name('t') . ", '')), COUNT(DISTINCT f.T604Prefijo, f.T604NumFactura),
                     SUM($line_qty), DATE_FORMAT(MIN($invoice_date), '%d/%m/%Y'), DATE_FORMAT(MAX($invoice_date), '%d/%m/%Y')
@@ -717,7 +741,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $line_qty = num_sql('l.T605Cantidad');
             $line_base = num_sql('l.T605Valor');
             $line_vat = num_sql('l.T605ValorIVA');
-            $columns = [['Fecha'], ['Prefijo'], ['Factura inicial'], ['Factura final'], ['Facturas', 'numero'], ['Ventas gravadas', 'numero'], ['Ventas sin IVA', 'numero'], ['IVA', 'numero'], ['Total', 'numero']];
+            $columns = [['Fecha', 'fecha'], ['Prefijo'], ['Factura inicial'], ['Factura final'], ['Facturas', 'numero'], ['Ventas gravadas', 'numero'], ['Ventas sin IVA', 'numero'], ['IVA', 'numero'], ['Total', 'numero']];
             $note = 'Informe diario por prefijo. Gravadas son las líneas con IVA; sin IVA son las exentas o excluidas.';
             $source = "SELECT DATE_FORMAT($invoice_date, '%d/%m/%Y'), f.T604Prefijo, MIN(CAST(f.T604NumFactura AS UNSIGNED)), MAX(CAST(f.T604NumFactura AS UNSIGNED)), COUNT(DISTINCT f.T604NumFactura),
                     SUM(IF($line_vat > 0, $line_qty * $line_base, 0)), SUM(IF($line_vat > 0, 0, $line_qty * $line_base)), SUM($line_vat),
@@ -727,7 +751,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                 GROUP BY $invoice_date, f.T604Prefijo ORDER BY $invoice_date, 2";
             break;
         case 'devoluciones_clientes':
-            $columns = [['Fecha'], ['Devolución'], ['Código'], ['Producto'], ['Cantidad', 'numero'], ['Valor unitario sin IVA', 'numero'], ['IVA', 'numero'], ['Total con IVA', 'numero']];
+            $columns = [['Fecha', 'fecha'], ['Devolución'], ['Código'], ['Producto'], ['Cantidad', 'numero'], ['Valor unitario sin IVA', 'numero'], ['IVA', 'numero'], ['Total con IVA', 'numero']];
             $source = "SELECT h.T611Fecha, CONCAT_WS('-', h.T611TipoTransaccion, h.T611NumeroDoc), m.T612CodArticulo,
                     (SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = h.T611CodEmpresa AND p.T603Codigo = m.T612CodArticulo ORDER BY p.T603CodTemporada LIMIT 1),
                     " . num_sql('m.T612Cantidad') . ", " . num_sql('m.T612ValorArticulo') . ", " . num_sql('m.T612ValorIVA') . ",
@@ -746,7 +770,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $return_base = '(SELECT COALESCE(SUM(' . num_sql('d.T611ValorBase') . "), 0) FROM T611DOCUMENTO d WHERE d.T611CodEmpresa = f.T604CodEmpresa AND d.T611TipoTransaccion = '6'
                 AND COALESCE(d.T611Anular, 'N') <> 'S' AND d.T611Prefijo = f.T604Prefijo AND d.T611NumFactura = f.T604NumFactura)";
             $percent = '(SELECT ' . num_sql($credit ? 'e.T10ComisionCredito' : 'e.T10ComisionContado') . ' FROM T10EMPRESA e WHERE e.T10CodEmpresa = c.empresa)';
-            $columns = [['Vendedor'], ['Factura'], ['Fecha'], ['Total', 'numero'], ['IVA', 'numero'], ['Descuento', 'numero'], ['Devoluciones sin IVA', 'numero'], ['Base', 'numero'], ['% comisión', 'numero'], ['Comisión', 'numero']];
+            $columns = [['Vendedor'], ['Factura'], ['Fecha', 'fecha'], ['Total', 'numero'], ['IVA', 'numero'], ['Descuento', 'numero'], ['Devoluciones sin IVA', 'numero'], ['Base', 'numero'], ['% comisión', 'numero'], ['Comisión', 'numero']];
             $note = 'Base: total de la factura menos IVA y menos devoluciones sin IVA; el total ya descuenta el descuento. El porcentaje sale de la empresa.';
             $source = "SELECT CONCAT_WS(' · ', NULLIF(TRIM(f.T604Vendedor), ''), NULLIF(TRIM(v.T625Nombre), '')), CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura), f.T604Fecha,
                     $invoice_total, $invoice_vat, $invoice_discount, $return_base, $invoice_total - $invoice_vat - $return_base, $percent,
@@ -762,7 +786,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $invoice_vat = num_sql('f.T604TotalIVA');
             $vat_payment = "IF($invoice_total > 0, $value * $invoice_vat / $invoice_total, 0)";
             $percent = '(SELECT ' . num_sql('e.T10ComisionRecaudo') . ' FROM T10EMPRESA e WHERE e.T10CodEmpresa = c.empresa)';
-            $columns = [['Vendedor'], ['Factura'], ['Abono'], ['Fecha'], ['Recaudo', 'numero'], ['IVA del recaudo', 'numero'], ['Base', 'numero'], ['% comisión', 'numero'], ['Comisión', 'numero']];
+            $columns = [['Vendedor'], ['Factura'], ['Abono'], ['Fecha', 'fecha'], ['Recaudo', 'numero'], ['IVA del recaudo', 'numero'], ['Base', 'numero'], ['% comisión', 'numero'], ['Comisión', 'numero']];
             $note = 'El IVA del recaudo es proporcional al IVA de la factura. Base: recaudo menos su IVA.';
             $source = "SELECT CONCAT_WS(' · ', NULLIF(TRIM(f.T604Vendedor), ''), NULLIF(TRIM(v.T625Nombre), '')), CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura),
                     CONCAT_WS('-', a.T626PrefijoAbono, a.T626NumAbono), a.T626Fecha, $value, $vat_payment, $value - $vat_payment, $percent, ROUND(($value - $vat_payment) * $percent / 100, 2)
@@ -797,7 +821,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                 ) z LEFT JOIN T625VENDEDOR v ON v.T625Codigo = z.vendedor GROUP BY z.vendedor, v.T625Nombre, z.codigo, z.empresa, z.porc ORDER BY 1, 3";
             break;
         case 'compras_fecha':
-            $columns = [['Documento'], ['Fecha'], ['Factura del proveedor'], ['Proveedor'], ['Subtotal', 'numero'], ['IVA', 'numero'], ['Total', 'numero']];
+            $columns = [['Documento'], ['Fecha', 'fecha'], ['Factura del proveedor'], ['Proveedor'], ['Subtotal', 'numero'], ['IVA', 'numero'], ['Total', 'numero']];
             $source = "SELECT CONCAT_WS('-', h.T611TipoTransaccion, h.T611NumeroDoc), h.T611Fecha, h.T611NumFactura,
                     CONCAT_WS(' · ', h.T611CodProveedor, NULLIF(" . contact_name('t') . ", '')), " . num_sql('h.T611ValorBase') . ', ' . num_sql('h.T611ValorIVA') . ', ' . num_sql('h.T611ValorTtFactura') . "
                 FROM T611DOCUMENTO h JOIN T617TIPOTRANSACCION x ON x.T617Codigo = h.T611TipoTransaccion AND x.T617Tipo = 'E' AND x.T617Nombre LIKE 'COMPRA%'
@@ -989,8 +1013,8 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                 GROUP BY m.T106CodEmpresa, m.T106Agno, m.T106CodCta HAVING SUM($deb) + SUM($cre) <> 0 ORDER BY 1";
             break;
         case 'consecutivos':
-            $columns = [['Tipo de documento'], ['Falta desde', 'numero'], ['Falta hasta', 'numero'], ['Cantidad', 'numero']];
-            $note = 'Consecutivos que faltan en los comprobantes contables de cada tipo de documento entre las fechas indicadas, desde el primero hasta el último que existe. Sirve para ver cuáles se borraron o no pasaron de facturación a contabilidad. Sin filas, no falta ninguno. Con documento se limita a un tipo.';
+            $columns = [['Tipo de comprobante'], ['Falta desde', 'numero'], ['Falta hasta', 'numero'], ['Cantidad', 'numero']];
+            $note = 'Consecutivos que faltan en los comprobantes contables de cada tipo de comprobante entre las fechas indicadas, desde el primero hasta el último que existe. Sirve para ver cuáles se borraron o no pasaron de facturación a contabilidad. Sin filas, no falta ninguno. Con documento se limita a un tipo.';
             $source = "SELECT g.tipo, g.numero + 1, g.siguiente - 1, g.siguiente - g.numero - 1
                 FROM (
                     SELECT TRIM(h.T104CodTipoDoc) AS tipo, CAST(h.T104NumeroDoc AS UNSIGNED) AS numero,

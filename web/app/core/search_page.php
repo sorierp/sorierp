@@ -3,7 +3,7 @@
 // FILE: app/core/search_page.php
 ?>
 <h2><?= e('Resultados de la búsqueda') ?></h2>
-<?php if (strlen($q) < SEARCH_MIN): ?>
+<?php if (text_len($q) < SEARCH_MIN): ?>
     <p class="notice"><?= e('Escriba al menos 2 letras o números. Puede buscar por nombre, documento, código de producto o número de factura.') ?></p>
 <?php else: ?>
     <?php $found = false; foreach ($groups as [$title, $items]): ?>
@@ -16,6 +16,6 @@
         </ul>
     <?php endforeach; ?>
     <?php if (!$found): ?>
-        <p class="notice"><?= e('No hay resultados para «' . $q . '». Revise la escritura o pruebe con otra parte del nombre. Para una factura o compra escriba su número completo, con su prefijo, como en 3-155.') ?></p>
+        <p class="notice"><?= e('No hay resultados para «' . $q . '». Revise la escritura o pruebe con otra parte del nombre, del documento o del número.') ?></p>
     <?php endif; ?>
 <?php endif; ?>

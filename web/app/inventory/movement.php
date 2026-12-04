@@ -156,7 +156,7 @@ function movement_save(PDO $bd, string $typed_by, array $input, string $kind): a
     $typed_by = substr($typed_by, 0, 20);
     $type = field($input['tipo'] ?? '');
     if (!in_array($type, array_column(movement_types($bd, $kind), 'codigo'), true)) {
-        return ['error' => 'Tipo de documento no válido.'];
+        return ['error' => 'Tipo de movimiento no válido.'];
     }
     $tax_id = field($input['tercero'] ?? '');
     $st = $bd->prepare('SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ?');
@@ -170,7 +170,7 @@ function movement_save(PDO $bd, string $typed_by, array $input, string $kind): a
     }
     $concept = field($input['concepto'] ?? '');
     if (text_len($concept) > 255) {
-        return ['error' => 'El concepto es muy largo.'];
+        return ['error' => 'La observación es muy larga.'];
     }
     $r = movement_lines($bd, $company_id, $input, $kind);
     if (isset($r['error'])) {
@@ -218,7 +218,7 @@ function movement_save(PDO $bd, string $typed_by, array $input, string $kind): a
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: movimiento no guardado: ' . $ex->getMessage());
+        error_log('sori: movement not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar el movimiento.'];
     } finally {
         number_unlock($bd, $lock);
@@ -252,7 +252,7 @@ function transfer_save(PDO $bd, string $typed_by, array $input): array
     }
     $concept = field($input['concepto'] ?? '');
     if (text_len($concept) > 255) {
-        return ['error' => 'El concepto es muy largo.'];
+        return ['error' => 'La observación es muy larga.'];
     }
     $source = field($input['origen'] ?? '');
     $target = field($input['destino'] ?? '');
@@ -310,7 +310,7 @@ function transfer_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: traslado no guardado: ' . $ex->getMessage());
+        error_log('sori: transfer not saved: ' . $ex->getMessage());
         return ['error' => 'No se pudo guardar el traslado.'];
     } finally {
         number_unlock($bd, $lock);
@@ -347,7 +347,7 @@ function count_apply(PDO $bd, string $typed_by, array $input): array
     $entry_type = $pick($entry_types, 'AJUSTE');
     $exit_type = $pick($exit_types, 'BAJA');
     if ($entry_type === null || $exit_type === null) {
-        return ['error' => 'Faltan los tipos de documento de ajuste o de baja en la configuración.'];
+        return ['error' => 'Faltan los tipos de movimiento de ajuste o de baja en la configuración.'];
     }
     $stock = $bd->prepare('SELECT ' . num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida') . ' FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?');
     $cost = $bd->prepare('SELECT T603CostoPromedio FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Codigo = ? LIMIT 1');

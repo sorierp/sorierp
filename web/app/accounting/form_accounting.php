@@ -38,7 +38,7 @@ $prior = $prior ?? [];
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
             <input type="hidden" name="fecha" value="<?= e($date) ?>">
             <div class="form-grid">
-                <label><?= e('Tipo de documento') ?>
+                <label><?= e('Tipo de comprobante') ?>
                     <select name="tipo" required>
                         <?php foreach ($types as $type): ?>
                             <option value="<?= e($type['codigo']) ?>"<?= $type['codigo'] === ($prior['tipo'] ?? '') ? ' selected' : '' ?>><?= e($type['nombre']) ?></option>

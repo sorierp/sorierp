@@ -3,7 +3,7 @@
 // Tables of the previous program: T138 period, T137 concept, T139 novelty, T143 fixed setting per employee, T140 settlement,
 // T136 employee file, T122 accounting setup of a concept, T104 and T106 accounting document.
 // Accounting document type of the payroll is 16 and its number is the period code (video "Parametrizacion Contable Nomina").
-// FILE: app/payroll/logic.php
+// FILE: app/extras/payroll/logic.php
 declare(strict_types=1);
 
 const PAYROLL_DOCTYPE = '16';
