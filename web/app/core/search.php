@@ -62,7 +62,7 @@ function search_global(string $q): array
         $st->execute([$company, $starts, $starts, $starts, $has]);
         $items = [];
         foreach ($st->fetchAll() as $r) {
-            $items[] = ['Factura ' . $r['pre'] . '-' . $r['num'], trim($r['name'] . ' · ' . $r['dt'] . ' · ' . num_format((float) $r['total'])),
+            $items[] = ['Factura ' . $r['pre'] . '-' . $r['num'], trim($r['name'] . ' · ' . $r['dt'] . ' · ' . num_format((float) $r['total'], 2)),
                 '/modulo/facturas/ver?' . http_build_query(['k0' => $r['k0'], 'k1' => $r['k1'], 'k2' => $r['k2']])];
         }
         $groups[] = ['Facturas de venta', $items];
@@ -77,7 +77,7 @@ function search_global(string $q): array
         $st->execute([$company, $starts, $starts, $has]);
         $items = [];
         foreach ($st->fetchAll() as $r) {
-            $items[] = ['Compra ' . $r['num'], trim($r['name'] . ' · ' . $r['dt'] . ' · ' . num_format((float) $r['total'])),
+            $items[] = ['Compra ' . $r['num'], trim($r['name'] . ' · ' . $r['dt'] . ' · ' . num_format((float) $r['total'], 2)),
                 '/modulo/compras/ver?' . http_build_query(['k0' => $r['k0'], 'k1' => $r['k1'], 'k2' => $r['k2'], 'k3' => $r['k3']])];
         }
         $groups[] = ['Compras', $items];

@@ -30,7 +30,7 @@ Solo probado en Ubuntu 24.04/26.04 LTS. Otras versiones o distribuciones no est�
 
 ### Red
 
-Se necesita Internet para instalar paquetes. Los íconos están dentro de Sori, en <code>web/public/img/icons</code> (Font Awesome Free 6.5.2, licencia CC BY 4.0), así que el navegador no consulta ningún servidor externo. La interfaz escucha en <code>127.0.0.1:10600</code>, por lo que no es accesible desde la LAN salvo que lo cambies.
+Se necesita acceso a Internet si el instalador debe descargar paquetes.
 
 ### Software
 
@@ -52,6 +52,7 @@ sori/
 ├── sori.sh                             # instalador, actualizador y desinstalador
 ├── bd/
 │   ├── demo.mdb                        # empresa de demostración con datos ficticios
+│   ├── template.mdb                    # catálogos técnicos que usa la importación de Ágil
 │   ├── schema.sql                      # estructura de la base del cliente (sin datos)
 │   ├── tables.sql                      # tablas que solo tiene SORI (remisiones); se aplican a cada cliente
 │   └── control.sql                     # tablas de control: clientes, usuarios, intentos de ingreso
@@ -124,7 +125,7 @@ var/
 | `sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source ARCHIVO.mdb` | Crea un cliente y copia todos sus datos desde una base Access anterior, tal cual. |
 | `sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source ARCHIVO.mdb --anonymize` | Solo para demostraciones: reemplaza los datos de identidad y contacto de terceros, y omite los accesos anteriores, el registro de auditoría y las tablas de informes. |
 | `sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source ARCHIVO.mdb --replace` | Borra primero la base del cliente y la carga de nuevo. |
-| `sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source CARPETA_DE_AGIL [--datos CARPETA_DATOS]` | El importador detecta el origen: con una carpeta de archivos `.DBF` es Ágil. Crea un cliente con la configuración del demo y le carga los vendedores, bodegas, terceros, productos, listas de precios y existencias (la carpeta `COMUNES`). Si encuentra la carpeta de la empresa o se indica con `--datos`, carga los archivos disponibles de ventas, compras, saldos, devoluciones, remisiones y contabilidad por ejercicio. Al final lista las filas que no pudo cargar y por qué. |
+| `sudo php /var/www/sori/tools/sori_imp.php --client CODIGO --name "NOMBRE" --source CARPETA_DE_AGIL [--datos CARPETA_DATOS]` | El importador detecta el origen: con una carpeta de archivos `.DBF` es Ágil. Crea un cliente con los catálogos técnicos de `bd/template.mdb` y le carga los vendedores, bodegas, terceros, productos, listas de precios y existencias de la carpeta `COMUNES`. Si encuentra la carpeta de la empresa o se indica con `--datos`, carga los archivos disponibles de ventas, compras, saldos, devoluciones, remisiones y contabilidad por ejercicio. Al final lista las filas que no pudo cargar y por qué. |
 | `sudo bash /var/www/sori/tools/soribk.sh` | Respalda ahora las bases de datos y la configuración. |
 | `sudo apt-get remove --auto-remove mdbtools` | Retira el lector de Access cuando terminen las migraciones. |
 
@@ -143,7 +144,7 @@ var/
 
 > Las bases de datos de ambos programas están en `C:\`, que Sori no puede leer. Copia primero el archivo `.mdb` de PuntoSoftware, o la carpeta completa de Ágil (con `COMUNES` y la carpeta de la empresa), a una ubicación Linux, y usa esa ruta en `--source`. Cambia `CODIGO` y `NOMBRE` por los del cliente. El importador muestra una sola vez la contraseña del usuario creado.
 
-> **⚠️ WARNING -- bd/demo.mdb:** `demo.mdb` no se despliega como cliente, pero es importante para migrar desde otros proveedores. No se recomienda eliminarla de `/var/www/sori/bd/`.
+> `bd/template.mdb` contiene los catálogos y la configuración que requiere la conversión de Ágil: plan de cuentas, configuración contable, meses, impuestos, formas de pago, tipos de movimiento, departamentos y ciudades. No contiene datos de la empresa ni habitaciones. La empresa, los prefijos de ventas, las bodegas y las formas de pago `5` y `10` proceden de los DBF. PuntoSoftware se importa desde el MDB suministrado y `bd/demo.mdb` se usa para el cliente de demostración.
 
 ## ALCANCE
 
@@ -151,9 +152,9 @@ var/
 
 <table width="100%">
   <tr><th>ALCANCE</th></tr>
-  <tr><td><ul><li>Varios clientes en una instalación, cada uno con su acceso y su base de datos.</li><li>La pantalla inicial es el acceso con usuario y clave, con el botón <i>Administrar</i> para soporte técnico. Después de entrar, el cliente ve sus módulos en dos pestañas: <i>Activos</i>, los que tienen registros, e <i>Inactivos</i>, los que están vacíos. La interfaz está solo en español.</li><li>Los 29 módulos listan y buscan sus registros. Las pantallas con clave única abren registros individuales. Solo los usuarios con el rol editor pueden escribir, y pueden crear cotizaciones, facturas de venta (y su anulación), abonos recibidos, devoluciones de clientes, pedidos, compras, devoluciones y pagos a proveedores, terceros, productos, entradas, salidas y traslados de inventario, órdenes de trabajo, mesas, horarios, órdenes de mantenimiento, comprobantes contables manuales y las operaciones del hotel; todo lo demás es de solo lectura.</li><li>Carga de una empresa desde una base Access anterior, con anonimización opcional.</li><li>Un usuario de plataforma que lista los clientes sin ver sus datos.</li></ul></td></tr>
+  <tr><td><ul><li>Varios clientes en una instalación, cada uno con su acceso y su base de datos.</li><li>La pantalla inicial es el acceso con usuario y clave, con el botón <i>Administrar</i> para soporte técnico. Después de entrar, el cliente ve sus módulos en dos pestañas: <i>Activos</i>, los que tienen registros, e <i>Inactivos</i>, los que están vacíos. La interfaz está solo en español.</li><li>Los 29 módulos listan y buscan sus registros. Las pantallas con clave única abren registros individuales. Solo los usuarios con el rol editor pueden escribir, y pueden crear cotizaciones, facturas de venta (y su anulación), abonos recibidos, devoluciones de clientes, pedidos, compras, devoluciones y pagos a proveedores, terceros, productos, entradas, salidas y traslados de inventario, órdenes de trabajo, mesas, horarios, órdenes de mantenimiento, comprobantes contables manuales y las operaciones del hotel; todo lo demás es de solo lectura.</li><li>Carga de una empresa desde una base Access anterior, con anonimización opcional.</li><li>Un usuario de plataforma que lista los clientes sin ver sus datos.</li><li>Importes desde 0,01, sin negativos y con hasta 2 decimales. Lo que pasa de 2 decimales se pondera (redondea) a 2 en facturas, gastos, abonos, compras, devoluciones a proveedores (notas débito), pagos a proveedores y cierre contable.</li></ul></td></tr>
   <tr><th>FUERA DE ALCANCE</th></tr>
-  <tr><td><ul><li>Editar y eliminar los demás registros ya guardados, las notas crédito electrónicas, asientos contables distintos de los de ventas y liquidación de nómina: aún no implementados.</li><li>Pantallas para crear o editar clientes y usuarios: los crean el instalador y la herramienta de migración.</li><li>Recuperación de contraseñas.</li><li>HTTPS: lo aporta el túnel.</li><li>Iniciar sesión con los usuarios anteriores: se copian solo como datos.</li><li>Las consultas guardadas de la base anterior, que alimentan sus informes: aún no se migran.</li><li>Las fechas y los importes se conservan como texto, igual que en la base anterior.</li></ul></td></tr>
+  <tr><td><ul><li>Editar y eliminar los demás registros ya guardados, las notas crédito electrónicas, asientos contables distintos de los de ventas y liquidación de nómina: aún no implementados.</li><li>Pantallas para crear o editar clientes y usuarios: los crean el instalador y la herramienta de migración.</li><li>Recuperación de contraseñas.</li><li>HTTPS: lo aporta el túnel.</li><li>Iniciar sesión con los usuarios anteriores: se copian solo como datos.</li><li>Las consultas guardadas de la base anterior, que alimentan sus informes: aún no se migran.</li><li>Las fechas y los importes se conservan como texto, igual que en la base anterior.</li><li>Conciliar al centavo los importes de las facturas enviadas a Factus: el envío no se ha probado con importes de centavos.</li></ul></td></tr>
 </table>
 
 ## CÓMO FUNCIONA
@@ -257,7 +258,7 @@ El instalador escribe `/etc/sori/sori.env` con estas claves:
 
 ### Instalación
 
-<ul><li>No pregunta nada. Instala los paquetes que falten: <code>apache2</code>, <code>libapache2-mod-php</code>, <code>php-cli</code>, <code>php-mysql</code>, <code>mariadb-server</code>, <code>mariadb-client</code>, <code>mdbtools</code>, <code>curl</code>, <code>zip</code> y <code>cron</code>.</li><li>Crea <code>/var/www/sori</code> para el código y <code>/etc/sori</code> para la configuración.</li><li>Agrega el sitio de Apache <code>sori.conf</code>, que escucha solo en <code>127.0.0.1:10600</code>. Se conservan los ajustes existentes de Apache y MariaDB, y se recarga Apache.</li><li>Crea la base <code>sori</code> y el usuario de base de datos <code>sori</code>, que puede leer y escribir datos pero no cambiar la estructura.</li><li>Crea el usuario de plataforma <code>admin</code>.</li><li>Se detiene si el puerto está ocupado o si SORI ya está instalado.</li></ul>
+<ul><li>No pregunta nada. Instala los paquetes que falten: <code>apache2</code>, <code>libapache2-mod-php</code>, <code>php-cli</code>, <code>php-mysql</code>, <code>mariadb-server</code>, <code>mariadb-client</code>, <code>mdbtools</code>, <code>curl</code>, <code>zip</code> y <code>cron</code>.</li><li>Crea <code>/var/www/sori</code> para el código y <code>/etc/sori</code> para la configuración.</li><li>Agrega el sitio de Apache <code>sori.conf</code> con la dirección local <code>127.0.0.1:10600</code>. Se conservan los ajustes existentes de Apache y MariaDB, y se recarga Apache.</li><li>Crea la base <code>sori</code> y el usuario de base de datos <code>sori</code>, que puede leer y escribir datos pero no cambiar la estructura.</li><li>Crea el usuario de plataforma <code>admin</code>.</li><li>Se detiene si el puerto está ocupado o si SORI ya está instalado.</li></ul>
 
 ### Actualización y desinstalación
 

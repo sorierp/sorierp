@@ -365,10 +365,10 @@ function close_preview(PDO $bd, string $year): array
     $accounts = [];
     $result = 0.0;
     foreach ($by_account as $cta => $net) {
-        $net = round($net, 0);
+        $net = round($net, 2);
         if ($net != 0) {
             $accounts[$cta] = $net;
-            $result += $net;
+            $result = round($result + $net, 2);
         }
     }
     ksort($accounts);
@@ -413,17 +413,17 @@ function close_year(PDO $bd, string $typed_by, string $year, string $tax_id, str
         }
         $lines = [];
         foreach ($preview['accounts'] as $cta => $net) {
-            $lines[] = ['cta' => $cta, 'debit' => num_legacy(max(0.0, -$net), 0), 'credit' => num_legacy(max(0.0, $net), 0), 'nit' => $tax_id, 'center' => $center];
+            $lines[] = ['cta' => $cta, 'debit' => num_legacy(max(0.0, -$net), 2), 'credit' => num_legacy(max(0.0, $net), 2), 'nit' => $tax_id, 'center' => $center];
         }
         $result = $preview['result'];
         $lines[] = $result >= 0
-            ? ['cta' => $profit_account, 'debit' => '0', 'credit' => num_legacy($result, 0), 'nit' => $tax_id, 'center' => $center]
-            : ['cta' => $loss_account, 'debit' => num_legacy(-$result, 0), 'credit' => '0', 'nit' => $tax_id, 'center' => $center];
+            ? ['cta' => $profit_account, 'debit' => '0', 'credit' => num_legacy($result, 2), 'nit' => $tax_id, 'center' => $center]
+            : ['cta' => $loss_account, 'debit' => num_legacy(-$result, 2), 'credit' => '0', 'nit' => $tax_id, 'center' => $center];
         $number = (string) (1 + (int) expense_one($bd, 'SELECT COALESCE(MAX(CAST(T104NumeroDoc AS UNSIGNED)), 0) FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ?', [$company_id, $year, CLOSE_DOCTYPE]));
         $total = array_sum(array_map(static fn($l) => (float) $l['debit'], $lines));
-        post_document($bd, $company_id, $year, CLOSE_DOCTYPE, $number, $date->format('d/m/Y'), 'CONTABILID', 'Cierre del ejercicio ' . $year, num_legacy($total, 0), $lines);
+        post_document($bd, $company_id, $year, CLOSE_DOCTYPE, $number, $date->format('d/m/Y'), 'CONTABILID', 'Cierre del ejercicio ' . $year, num_legacy($total, 2), $lines);
         audit($bd, substr($typed_by, 0, 20), 'CIERRE EJERCICIO ' . $year);
-        return ['ok' => 'Cierre de ' . $year . ' guardado en el documento ' . CLOSE_DOCTYPE . '-' . $number . ($result >= 0 ? ': utilidad ' : ': pérdida ') . number_format(abs($result), 0, ',', '.') . '.'];
+        return ['ok' => 'Cierre de ' . $year . ' guardado en el documento ' . CLOSE_DOCTYPE . '-' . $number . ($result >= 0 ? ': utilidad ' : ': pérdida ') . number_format(abs($result), 2, ',', '.') . '.'];
     }, 'No se pudo guardar el cierre.');
 }
 

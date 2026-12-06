@@ -34,9 +34,9 @@ if ($invoice) {
             <tr><th><?= e('Fecha') ?></th><td><?= e($invoice['fecha']) ?></td></tr>
             <tr><th><?= e('Fecha de vencimiento') ?></th><td><?= e($invoice['vencimiento']) ?></td></tr>
             <tr><th><?= e('Forma de pago') ?></th><td><?= e(trim((string) $invoice['pago'])) ?></td></tr>
-            <tr><th><?= e('Total') ?></th><td><?= e(num_format((float) $invoice['total'])) ?></td></tr>
-            <tr><th><?= e('Pagado') ?></th><td><?= e(num_format((float) trim((string) $invoice['pagado']))) ?></td></tr>
-            <tr><th><?= e('Saldo') ?></th><td><strong><?= e(num_format($invoice['balance'])) ?></strong></td></tr>
+            <tr><th><?= e('Total') ?></th><td><?= e(value_format((string) $invoice['total'], 'dinero')) ?></td></tr>
+            <tr><th><?= e('Pagado') ?></th><td><?= e(value_format(trim((string) $invoice['pagado']), 'dinero')) ?></td></tr>
+            <tr><th><?= e('Saldo') ?></th><td><strong><?= e(value_format((string) $invoice['balance'], 'dinero')) ?></strong></td></tr>
         </table>
         </div>
 
@@ -52,7 +52,7 @@ if ($invoice) {
                     <input type="text" name="fecha" value="<?= e((string) ($o['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa">
                 </label>
                 <label><?= e('Valor') ?>
-                    <input type="number" name="valor" value="<?= e((string) ($o['valor'] ?? round($invoice['balance'], 2))) ?>" min="1" step="0.01">
+                    <input type="number" name="valor" value="<?= e((string) ($o['valor'] ?? round($invoice['balance'], 2))) ?>" min="0.01" step="0.01">
                 </label>
                 <label><?= e('Cuenta de pago') ?>
                     <select name="cuenta">

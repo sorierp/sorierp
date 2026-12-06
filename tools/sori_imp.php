@@ -33,7 +33,7 @@ Usage: sudo php sori_imp.php --client CODE --name "NAME" --source PATH [--replac
     --datos      Folder with the company .DBF files. When omitted, the importer looks for VENTAS.DBF inside the source.
                  Without a company folder, it loads only master data and opening stock.
                  With those files available, it also loads sales, purchases, balances, returns, delivery notes and yearly accounting.
-                 The client takes the setup of bd/demo.mdb (chart of accounts, prefixes, payment methods, accounting setup).
+                 The importer uses bd/template.mdb for the technical catalogs. Company data comes from Agil.
 
 TXT;
 
@@ -41,9 +41,6 @@ TXT;
 // of the previous program, the audit log and the report work tables hold names or secrets.
 const ANON_SKIP = ['CUSUARIO', 'CAUDITORIA', 'CGRUPOSXUSUARIO'];
 const ANON_SKIPRE = '/^(RPT_|TOTALES_UPD$)/';
-// The client of Agil keeps the setup (chart of accounts, prefixes, payment methods, accounting setup) and skips the business data:
-// third parties, items, prices, stock, documents, accounting movements, payroll, hotel and workshop records.
-const TEMPLATE_SKIPRE = '/^(T12TERCERO|T13TERCEROPORTIPO|T603CONCEPTO|T623CONCEPTOxGRUPO|T630LISTAVALORES|T637TOTALES|T625VENDEDOR|T104DOCUMENTO.*|T106MOV.*|T107TOTAL.*|T604FACTURA|T605.*|T606.*|T610.*|T611.*|T612.*|T614.*|T626.*|T628.*|T633.*|T634.*|T635.*|T636.*|T638.*|T639.*|T12[5-9].*|T13[0-3].*|T136.*|T139.*|T140.*|T147.*|T143.*|T646.*|T647.*|T649.*|T655.*|T678.*|T679.*|T709.*|T82[2-5].*|T808.*|T809.*|TOTALES.*|RPT_.*|CAUDITORIA)$/';
 // These catalogs can contain repeated copies of the same Access record.
 const EXACT_DUPLICATE_CATALOGS = ['CIDEAVERSION', 'CUSUARIO', 'T53FORMATOEXOGENA'];
 // Leftovers of MG 2025.mdb checked on 2026-12-03: pasted-error rows, a stray copy of T10EMPRESA and a price-list column that is zero in every row.
@@ -247,7 +244,7 @@ function dbf_rows(string $path): Generator
         foreach ($fields as [$name, $type, $len, $at]) {
             $raw = substr($rec, $at, $len);
             $row[$name] = match ($type) {
-                'C' => trim((string) iconv('CP1252', 'UTF-8//TRANSLIT', rtrim($raw, " \0"))),
+                'C' => trim((string) iconv('CP1252', 'UTF-8//TRANSLIT//IGNORE', rtrim($raw, " \0"))),
                 'N', 'F' => trim($raw),
                 'Y' => (string) (unpack('q', $raw)[1] / 10000),
                 'D' => strlen(trim($raw)) === 8 && trim($raw) !== '00000000' ? substr($raw, 6, 2) . '/' . substr($raw, 4, 2) . '/' . substr($raw, 0, 4) : '',
@@ -308,7 +305,7 @@ function insert_batch(PDO $pdo, string $table, array $cols, array $rows): void
     $pdo->prepare("INSERT INTO $table (" . implode(',', $cols) . ') VALUES ' . implode(',', array_fill(0, count($rows), $one)))->execute(array_merge(...$rows));
 }
 
-// Load the masters of an Agil installation and, with $datos, its sales invoices into the client created from the demo setup
+// Load the masters of an Agil installation and, with $datos, its historical documents.
 function load_agil(PDO $pdo, string $dir, ?string $datos): void
 {
     $company = (string) $pdo->query('SELECT T10CodEmpresa FROM T10EMPRESA LIMIT 1')->fetchColumn();
@@ -322,17 +319,17 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
         if ($r['vencod'] === '') {
             continue;
         }
-        insert_row($pdo, 'T625VENDEDOR', ['T625Codigo' => $r['vencod'], 'T625Nombre' => $r['vennom'] ?? ($r['vendnom'] ?? $r['vencod']), 'T625Activo' => 'S']);
+        insert_row($pdo, 'T625VENDEDOR', ['T625Codigo' => $r['vencod'], 'T625Nombre' => $r['vennom'] ?? ($r['vendnom'] ?? $r['vencod']), 'T625Activo' => ($r['veninact'] ?? '0') === '1' ? 'N' : 'S']);
         $n_sellers++;
     }
 
-    // Warehouses: the ones of Agil that the setup does not have
+    // Warehouses from the Agil catalog
     $existing = array_column($pdo->query('SELECT T24CodCentro FROM T24CENTROCOSTO')->fetchAll(), 'T24CodCentro');
     $existing = array_map('trim', $existing);
     $n_warehouses = 0;
     foreach (dbf_rows(find_ci($dir, 'BODEGAS.DBF')) as $r) {
         if ($r['bodcod'] !== '' && !in_array($r['bodcod'], $existing, true)) {
-            insert_row($pdo, 'T24CENTROCOSTO', ['T24CodCentro' => $r['bodcod'], 'T24Nombre' => $r['bodnom'] ?? $r['bodcod'], 'T24EsBodega' => 'S']);
+            insert_row($pdo, 'T24CENTROCOSTO', ['T24CodEmpresa' => $company, 'T24CodCentro' => $r['bodcod'], 'T24Nombre' => $r['bodnom'] ?? $r['bodcod'], 'T24EsBodega' => 'S']);
             $existing[] = $r['bodcod'];
             $n_warehouses++;
         }
@@ -935,7 +932,7 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
         }
         $accounting['years']++;
         $pdo->beginTransaction();
-        // The accounts that the demo setup already has for that year stay as they are: the posting setup points to them
+        // Keep accounts already loaded for this company and year.
         $known_accounts = array_flip(array_map('trim', $pdo->query("SELECT T100CodCta FROM T100CUENTA WHERE T100CodEmpresa = " . $pdo->quote($company) . " AND T100Agno = " . $pdo->quote($year))->fetchAll(PDO::FETCH_COLUMN)));
         $account_cols = array_column($pdo->query('SHOW COLUMNS FROM T100CUENTA')->fetchAll(), 'Field');
         $account_default = array_fill_keys($account_cols, ' ');
@@ -1108,8 +1105,7 @@ if (is_file($source) && preg_match('/\.mdb$/i', $source)) {
             break;
         }
     }
-    // Agil starts from the setup of the demo
-    $mdb = dirname(__DIR__) . '/bd/demo.mdb';
+    $mdb = dirname(__DIR__) . '/bd/template.mdb';
 } else {
     stop('the source is not a .mdb file or a folder');
 }
@@ -1135,13 +1131,25 @@ if (!preg_match(SORI_CLIENTRE, $client_code)) {
 if (!preg_match('/^.{1,100}$/us', $name)) {
     stop('invalid client name');
 }
+if (!preg_match('/^[0-9]{1,5}$/', $company)) {
+    stop('invalid company code');
+}
+$agil_company = [];
+if ($template && !$anon) {
+    $company_file = find_ci($source, 'EMPRESA.DBF') ?? find_ci(dirname($agil_dir), 'EMPRESA.DBF');
+    foreach ($company_file === null ? [] : dbf_rows($company_file) as $row) {
+        $code = $row['empcod'];
+        if (ctype_digit($code) && (int) $code === (int) $company) {
+            $agil_company = $row;
+            break;
+        }
+    }
+}
+
 need_cmd('mdb-tables');
 need_cmd('mdb-export');
 if (!is_file($mdb) || !is_readable($mdb)) {
     stop('cannot read the database file');
-}
-if (!preg_match('/^[0-9]{1,5}$/', $company)) {
-    stop('invalid company code');
 }
 $mdb_tablas = run_lines(['mdb-tables', '-1', $mdb]);
 $group_without_key = false;
@@ -1214,9 +1222,6 @@ $incomplete = [];
 
 foreach ($mdb_tablas as $table) {
     if ($anon && (in_array($table, ANON_SKIP, true) || preg_match(ANON_SKIPRE, $table))) {
-        continue;
-    }
-    if ($template && preg_match(TEMPLATE_SKIPRE, $table)) {
         continue;
     }
     if (in_array($table, DISCARDED_TABLES, true)) {
@@ -1365,8 +1370,31 @@ foreach ($incomplete as $note) {
 foreach ($failures as $t => $msg) {
     fwrite(STDERR, date('Y-m-d H:i:s') . " WARNING: table $t failed: $msg -alert\n");
 }
-if ($from === 'agil' && !$failures) {
+if ($template) {
+    if ($failures || $incomplete) {
+        stop('cannot load the technical catalogs');
+    }
+    // The company uses its own identity and manual posting until its accounts are configured.
+    insert_row($pdo, 'T10EMPRESA', [
+        'T10CodEmpresa' => $company, 'T10Nombre' => $name,
+        'T10Nit' => $agil_company['empnit'] ?? '', 'T10Direccion' => $agil_company['empdir'] ?? '',
+        'T10Telefono' => $agil_company['emptel'] ?? '', 'T10EMail' => $agil_company['empcorele'] ?? '',
+        'T10ContabilidadBloque' => 'S', 'T10ContabilidadAbono' => 'S',
+    ]);
+    $payment_file = $agil_data === null ? null : find_ci($agil_data, 'PAGFORMA.DBF');
+    $payment_codes = ['CH' => '10', 'CN' => '5'];
+    foreach ($payment_file === null ? [] : dbf_rows($payment_file) as $row) {
+        $code = $payment_codes[$row['fpgcod']] ?? null;
+        if ($code !== null && $row['fpgnom'] !== '') {
+            insert_row($pdo, 'T616TIPOFORMAPAGO', [
+                'T616Codigo' => $code, 'T616Nombre' => $row['fpgnom'],
+                'T616DiasInc' => '0', 'T616Cartera' => 'N',
+            ]);
+            unset($payment_codes[$row['fpgcod']]);
+        }
+    }
     load_agil($pdo, $agil_dir, $agil_data);
+    fwrite(STDERR, date('Y-m-d H:i:s') . " WARNING: configure accounting before enabling automatic posting -alert\n");
 }
 
 // ----------------------------------------------------------------------------

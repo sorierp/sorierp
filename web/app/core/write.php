@@ -275,7 +275,7 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
     return [
         'empresa_id' => $company_id, 'prefijo_documento' => $doc_prefix, 'nit' => $tax_id, 'pago' => $payment, 'credito' => $f['T616Cartera'] === 'S', 'pago_es_bono' => strcasecmp($f['nombre'] ?? '', 'BONO') === 0,
         'vendedor' => $seller, 'fecha' => $date, 'd' => $d, 'vencimiento' => $due, 'detalle' => $detail, 'articulos' => $items,
-        'total' => round($total, 0), 'total_iva' => $total_vat, 'total_descuento' => $total_discount,
+        'total' => round($total, 2), 'total_iva' => $total_vat, 'total_descuento' => $total_discount,
     ];
 }
 
@@ -352,7 +352,7 @@ function quote_save(PDO $bd, string $typed_by, array $input): array
                 T638Vendedor, T638Digita, T638PorcRetencion, T638Retencion)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )->execute([
-            $company_id, $v['prefijo_documento'], $num, $v['fecha'], $v['nit'], num_legacy($v['total'], 0), num_legacy($v['total_iva'], 2),
+            $company_id, $v['prefijo_documento'], $num, $v['fecha'], $v['nit'], num_legacy($v['total'], 2), num_legacy($v['total_iva'], 2),
             num_legacy($v['total_descuento'], 2), $v['pago'], $v['detalle'] === '' ? ' ' : $v['detalle'], 'N', ' ', date('H:i'),
             ' ', ' ', ' ', ' ', ' ', ' ', $v['vencimiento'], $v['vendedor'] === '' ? ' ' : $v['vendedor'], $typed_by, '0', '0',
         ]);

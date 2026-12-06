@@ -30,8 +30,8 @@ if ($invoice) {
             <tr><th><?= e('Factura') ?></th><td><?= e(trim($invoice['prefijo']) . '-' . $invoice['numero']) ?></td></tr>
             <tr><th><?= e('Tercero') ?></th><td><?= e($invoice['nombre']) ?></td></tr>
             <tr><th><?= e('Fecha') ?></th><td><?= e($invoice['fecha']) ?></td></tr>
-            <tr><th><?= e('Total') ?></th><td><?= e(num_format((float) $invoice['total'])) ?></td></tr>
-            <tr><th><?= e('Devuelto') ?></th><td><?= e(num_format($invoice['devuelto'])) ?></td></tr>
+            <tr><th><?= e('Total') ?></th><td><?= e(num_format((float) $invoice['total'], 2)) ?></td></tr>
+            <tr><th><?= e('Devuelto') ?></th><td><?= e(num_format($invoice['devuelto'], 2)) ?></td></tr>
         </table>
         </div>
 

@@ -67,27 +67,51 @@
             registro.querySelector('.f-vat').textContent = formato(tarifa);
         });
         document.getElementById('t-iva').textContent = formato(iva);
-        document.getElementById('t-total').textContent = formato(Math.round(total));
+        document.getElementById('t-total').textContent = formato(Math.round(total * 100) / 100);
     }
 
-    // Load the item of a row. If the row comes back from a rejected save, the typed values are kept.
+    var consultas = new WeakMap();
+
+    function limpiarArticulo(registro) {
+        registro.querySelector('.f-name').textContent = '';
+        registro.dataset.iva = '0';
+        var valor = registro.querySelector('.f-value');
+        var desc = registro.querySelector('.f-disc');
+        valor.value = '';
+        desc.value = '0';
+        valor.readOnly = true;
+        desc.readOnly = true;
+    }
+
+    // Keep typed values when the form comes back from a rejected save.
     function llenar(registro, conservar) {
-        var codigoArticulo = registro.querySelector('.f-code').value.trim();
-        if (codigoArticulo === '') {
+        if (registro.dataset.remissionBase !== undefined) {
             return;
         }
-        buscar('articulo', codigoArticulo, registro.querySelector('.f-list').value).then(function (resultados) {
-            var c = resultados.filter(function (x) { return x.codigo === codigoArticulo; })[0];
-            var valor = registro.querySelector('.f-value');
-            var desc = registro.querySelector('.f-disc');
+        var codigo = registro.querySelector('.f-code');
+        var lista = registro.querySelector('.f-list');
+        var codigoArticulo = codigo.value.trim();
+        var codigoLista = lista.value;
+        if (codigoArticulo === '') {
+            consultas.delete(registro);
+            limpiarArticulo(registro);
+            totales();
+            return;
+        }
+        var consulta = {};
+        consultas.set(registro, consulta);
+        buscar('articulo', codigoArticulo, codigoLista).then(function (resultados) {
+            if (consultas.get(registro) !== consulta || codigo.value.trim() !== codigoArticulo || lista.value !== codigoLista) {
+                return;
+            }
+            var c = resultados.find(function (x) { return x.codigo === codigoArticulo; });
             if (!c) {
-                registro.querySelector('.f-name').textContent = '';
-                registro.dataset.iva = '0';
-                valor.readOnly = true;
-                desc.readOnly = true;
+                limpiarArticulo(registro);
                 totales();
                 return;
             }
+            var valor = registro.querySelector('.f-value');
+            var desc = registro.querySelector('.f-disc');
             registro.querySelector('.f-name').textContent = c.nombre;
             registro.dataset.iva = c.iva;
             valor.readOnly = !c.precio_libre;
@@ -114,9 +138,14 @@
         if (!ev.target.classList.contains('f-remove')) {
             return;
         }
+        var registro = ev.target.closest('.registry');
         if (articulos.querySelectorAll('.registry').length > 1) {
-            ev.target.closest('.registry').remove();
+            registro.remove();
             totales();
+        } else if (plantilla) {
+            registro.replaceWith(plantilla.content.firstElementChild.cloneNode(true));
+            totales();
+            articulos.querySelector('.f-code').focus();
         }
     });
 
@@ -124,7 +153,13 @@
         if (ev.target.classList.contains('f-code')) {
             var input = ev.target;
             var q = input.value.trim();
-            var priceList = input.closest('.registry').querySelector('.f-list');
+            var registro = input.closest('.registry');
+            if (registro.dataset.remissionBase !== undefined) {
+                return;
+            }
+            consultas.delete(registro);
+            limpiarArticulo(registro);
+            var priceList = registro.querySelector('.f-list');
             var listCode = priceList.value;
             var options = document.getElementById('lista-articulo');
             options.innerHTML = '';

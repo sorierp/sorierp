@@ -6,7 +6,7 @@ $company = $data['empresa'];
 $client = $data['cliente'];
 $res = $data['resolucion'];
 $n = static fn($v): float => (float) (trim((string) $v) === '' ? 0 : $v);
-$money = static fn(float $v): string => num_format($v, 0);
+$money = static fn(float $v): string => num_format($v, 2);
 $total = $n($f['T604Total']);
 $subtotal = 0.0;
 foreach ($data['lineas'] as $l) {

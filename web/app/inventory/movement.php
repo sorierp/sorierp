@@ -26,7 +26,7 @@ function movement_options(PDO $bd): array
 
 // Read and validate the lines. Entry: typed cost. Exit and transfer: average cost of the item.
 // Only warehouse items (type 1) move. Returns ['lineas' => [...]] or ['error' => message].
-function movement_lines(PDO $bd, string $company_id, array $input, string $kind, ?string $fixed_warehouse = null): array
+function movement_lines(PDO $bd, string $company_id, array $input, string $kind, ?string $fixed_warehouse = null, int $max_lines = 200): array
 {
     foreach (['articulo', 'cantidad'] as $k) {
         if (!isset($input[$k]) || !is_array($input[$k])) {
@@ -34,7 +34,7 @@ function movement_lines(PDO $bd, string $company_id, array $input, string $kind,
         }
     }
     $codes = array_values($input['articulo']);
-    if (!$codes || count($codes) > 200) {
+    if (!$codes || count($codes) > $max_lines) {
         return ['error' => 'Agregue al menos un ítem.'];
     }
     $warehouses = array_map('trim', $bd->query("SELECT T24CodCentro FROM T24CENTROCOSTO WHERE T24EsBodega = 'S'")->fetchAll(PDO::FETCH_COLUMN));
@@ -150,7 +150,7 @@ function movement_date(string $date): DateTimeImmutable|string
 
 // Save an inventory entry or exit. One transaction: if anything fails, nothing is saved.
 // Returns ['claves' => ['tipo' => ..., 'numero' => ...], 'aviso' => text] or ['error' => message].
-function movement_save(PDO $bd, string $typed_by, array $input, string $kind): array
+function movement_save(PDO $bd, string $typed_by, array $input, string $kind, int $max_lines = 200): array
 {
     $company_id = company_code($bd);
     $typed_by = substr($typed_by, 0, 20);
@@ -172,7 +172,7 @@ function movement_save(PDO $bd, string $typed_by, array $input, string $kind): a
     if (text_len($concept) > 255) {
         return ['error' => 'La observación es muy larga.'];
     }
-    $r = movement_lines($bd, $company_id, $input, $kind);
+    $r = movement_lines($bd, $company_id, $input, $kind, max_lines: $max_lines);
     if (isset($r['error'])) {
         return $r;
     }
@@ -386,14 +386,14 @@ function count_apply(PDO $bd, string $typed_by, array $input): array
     $base = ['tercero' => $input['tercero'] ?? '', 'fecha' => $input['fecha'] ?? '', 'concepto' => 'Ajuste por conteo físico'];
     $done = [];
     if ($in['articulo']) {
-        $r = movement_save($bd, $typed_by, $base + ['tipo' => $entry_type] + $in, 'entrada');
+        $r = movement_save($bd, $typed_by, $base + ['tipo' => $entry_type] + $in, 'entrada', 300);
         if (isset($r['error'])) {
             return $r;
         }
         $done[] = count($in['articulo']) . ' con entrada por ajuste';
     }
     if ($out['articulo']) {
-        $r = movement_save($bd, $typed_by, $base + ['tipo' => $exit_type] + $out, 'salida');
+        $r = movement_save($bd, $typed_by, $base + ['tipo' => $exit_type] + $out, 'salida', 300);
         if (isset($r['error'])) {
             return ['error' => ($done ? 'La entrada por ajuste ya se guardó. ' : '') . $r['error']];
         }

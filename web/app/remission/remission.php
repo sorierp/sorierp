@@ -345,7 +345,7 @@ function remission_apply(PDO $bd, array &$v, array $input): ?string
         $total_vat += $vat;
         $total_discount += $desc;
     }
-    $v['total'] = round($total, 0);
+    $v['total'] = round($total, 2);
     $v['total_iva'] = $total_vat;
     $v['total_descuento'] = $total_discount;
     return null;

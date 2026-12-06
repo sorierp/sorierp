@@ -207,10 +207,10 @@ function expense_post(PDO $bd, string $company, string $year, string $type, stri
     }
     $rows = [];
     foreach ($lines as [$account, $d, $c, $tax_id, $center]) {
-        $rows[] = ['cta' => $account, 'debit' => num_legacy($d, 0), 'credit' => num_legacy($c, 0), 'nit' => $tax_id === '' ? ' ' : $tax_id, 'center' => $center,
+        $rows[] = ['cta' => $account, 'debit' => num_legacy($d, 2), 'credit' => num_legacy($c, 2), 'nit' => $tax_id === '' ? ' ' : $tax_id, 'center' => $center,
             'detail' => $detail === '' ? ' ' : text_cut($detail, 100)];
     }
-    post_document($bd, $company, $year, $type, $number, $date, 'CONTABILID', $detail === '' ? ' ' : text_cut($detail, 100), num_legacy($debit, 0), $rows);
+    post_document($bd, $company, $year, $type, $number, $date, 'CONTABILID', $detail === '' ? ' ' : text_cut($detail, 100), num_legacy($debit, 2), $rows);
 }
 
 function expense_unpost(PDO $bd, string $company, string $year, string $type, string $number): void
@@ -243,8 +243,9 @@ function expense_checkbase(PDO $bd, string $company, array $e, bool $needs_third
 
 function expense_value(array $e): ?float
 {
-    $v = decimal_pos(field($e['valor'] ?? ''));
-    return $v === null || $v != round($v, 0) || $v > 999999999999 ? null : $v;
+    $raw = field($e['valor'] ?? '');
+    $v = preg_match('/^\d{1,9}(\.\d+)?$/D', $raw) ? round((float) $raw, 2) : 0.0;
+    return $v < 0.01 ? null : $v;
 }
 
 function expense_center(PDO $bd, array $e): ?string
@@ -267,7 +268,7 @@ function expense_cause(PDO $bd, string $user, array $e): array
     $value = expense_value($e);
     $center = expense_center($bd, $e);
     if ($value === null || $value <= 0) {
-        return ['error' => 'Indique un valor entero mayor que cero.'];
+        return ['error' => 'Indique un valor mayor que cero.'];
     }
     if ($center === null) {
         return ['error' => 'Centro de costo no válido.'];
@@ -292,7 +293,7 @@ function expense_cause(PDO $bd, string $user, array $e): array
         if (!preg_match('/^(0|[1-9][0-9]?|100)$/D', $iva_pct)) {
             throw new DocError('El IVA debe ser un porcentaje entero entre 0 y 100.');
         }
-        $iva = round($value * (int) $iva_pct / 100);
+        $iva = round($value * (int) $iva_pct / 100, 2);
         if ($iva > 0 && $taxes['iva'] === '') {
             throw new DocError('Falta la cuenta del IVA descontable. Configúrela en Conceptos.');
         }
@@ -302,7 +303,7 @@ function expense_cause(PDO $bd, string $user, array $e): array
             if ($w === false || $w['cuenta'] === '') {
                 throw new DocError('La retención ' . $code . ' no existe o no tiene cuenta configurada.');
             }
-            $withheld[] = $w + ['valor' => round($value * $w['factor'])];
+            $withheld[] = $w + ['valor' => round($value * $w['factor'], 2)];
         }
         $discount = array_sum(array_column(array_filter($withheld, static fn($w) => !$w['asumido']), 'valor'));
         $reteiva = 0.0;
@@ -310,7 +311,7 @@ function expense_cause(PDO $bd, string $user, array $e): array
             if ($iva <= 0 || $taxes['reteiva'] === '') {
                 throw new DocError('El reteIVA necesita IVA y la cuenta del reteIVA configurada en Conceptos.');
             }
-            $reteiva = round($iva * 0.15);
+            $reteiva = round($iva * 0.15, 2);
         }
         $net = $value + $iva - $discount - $reteiva;
         if ($net <= 0) {
@@ -321,17 +322,17 @@ function expense_cause(PDO $bd, string $user, array $e): array
         $detail = field($e['observacion'] ?? '');
         $bd->prepare("INSERT INTO T125CAUSACION (T125CodEmpresa, T125Agno, T125Numero, T125Nit, T125Observacion, T125Fecha, T125Valor, T125Prefijo, T125PorcIva, T125IVA,
             T125ValorNeto, T125IvaDescontable, T125ReteIVARegSimpl, T125TipoCausacion) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '1')")
-            ->execute([$company, $year, $number, $tax_id, $detail === '' ? ' ' : $detail, $d->format('d/m/Y'), num_legacy($value, 0), EXPENSE_PREFIX, $iva_pct, num_legacy($iva, 0),
-                num_legacy($net, 0), $iva > 0 ? 'S' : 'N', $reteiva > 0 ? 'S' : 'N']);
+            ->execute([$company, $year, $number, $tax_id, $detail === '' ? ' ' : $detail, $d->format('d/m/Y'), num_legacy($value, 2), EXPENSE_PREFIX, $iva_pct, num_legacy($iva, 2),
+                num_legacy($net, 2), $iva > 0 ? 'S' : 'N', $reteiva > 0 ? 'S' : 'N']);
         $bd->prepare("INSERT INTO T126CAUSACIONCONCEPTO (T126CodEmpresa, T126Agno, T126Numero, T126CodCpto, T126Valor, T126Prefijo, T126ValorDescuento, T126TipoCausacion, T126CodCentro)
-            VALUES (?, ?, ?, ?, ?, ?, ?, '1', ?)")->execute([$company, $year, $number, $concept, num_legacy($value, 0), EXPENSE_PREFIX, num_legacy($discount + $reteiva, 0), $center]);
+            VALUES (?, ?, ?, ?, ?, ?, ?, '1', ?)")->execute([$company, $year, $number, $concept, num_legacy($value, 2), EXPENSE_PREFIX, num_legacy($discount + $reteiva, 2), $center]);
         $lines = [[$accounts['expense'], $value, 0.0, $tax_id, $center]];
         if ($iva > 0) {
             $lines[] = [$taxes['iva'], $iva, 0.0, $tax_id, $center];
         }
         foreach ($withheld as $w) {
             $bd->prepare("INSERT INTO T127CAUSACIONDESCUENTO (T127CodEmpresa, T127Agno, T127Numero, T127CodDescuento, T127Valor, T127Prefijo, T127TipoCausacion, T127ValorAsumido)
-                VALUES (?, ?, ?, ?, ?, ?, '1', ?)")->execute([$company, $year, $number, $w['codigo'], num_legacy($w['valor'], 0), EXPENSE_PREFIX, $w['asumido'] ? num_legacy($w['valor'], 0) : '0']);
+                VALUES (?, ?, ?, ?, ?, ?, '1', ?)")->execute([$company, $year, $number, $w['codigo'], num_legacy($w['valor'], 2), EXPENSE_PREFIX, $w['asumido'] ? num_legacy($w['valor'], 2) : '0']);
             if ($w['asumido']) {
                 $lines[] = [$accounts['expense'], $w['valor'], 0.0, $tax_id, $center];
             }
@@ -423,7 +424,7 @@ function expense_pay(PDO $bd, string $user, array $e): array
             $concept = field($e['concepto'] ?? '');
             $value = expense_value($e);
             if ($value === null || $value <= 0) {
-                throw new DocError('Indique un valor entero mayor que cero.');
+                throw new DocError('Indique un valor mayor que cero.');
             }
             $accounts = expense_accounts($bd, $year, $concept);
             if ($accounts === null || expense_one($bd, 'SELECT 1 FROM T123CONCEPTO WHERE T123CodEmpresa = ? AND T123Agno = ? AND T123Codigo = ?', [$company, $year, $concept]) === null) {
@@ -455,11 +456,11 @@ function expense_pay(PDO $bd, string $user, array $e): array
         $number = (string) expense_next($bd, $company, $year, 'T129PAGO', 'T129', EXPENSE_PAY_DOC);
         $bd->prepare("INSERT INTO T129PAGO (T129CodEmpresa, T129Agno, T129Numero, T129Nit, T129Observacion, T129Fecha, T129Valor, T129ValorDescuento, T129ValorNeto,
             T129CuentaBanco, T129Prefijo, T129Digita, T129TipoDoc, T129Anulado, T129Impresa, T129Hora) VALUES (?, ?, ?, ?, ?, ?, ?, '0', ?, ?, ?, ?, ?, 'N', 'N', ?)")
-            ->execute([$company, $year, $number, $tax_id, $detail === '' ? ' ' : $detail, $d->format('d/m/Y'), num_legacy($value, 0), num_legacy($value, 0), $bank,
+            ->execute([$company, $year, $number, $tax_id, $detail === '' ? ' ' : $detail, $d->format('d/m/Y'), num_legacy($value, 2), num_legacy($value, 2), $bank,
                 EXPENSE_PREFIX, $user, EXPENSE_PAY_DOC, date('H:i')]);
         $bd->prepare("INSERT INTO T131PAGOCONCEPTO (T131CodEmpresa, T131Agno, T131Numero, T131AgnoCausacion, T131NumCausacion, T131CodCpto, T131Valor, T131Prefijo,
             T131ValorDescuento, T131TipoDoc, T131CodCentro, T131Nit, T131Cheque, T131Plazo, T131Observacion, T131PrefijoCausa) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '0', ?, ?, ?, ?, '0', ' ', ?)")
-            ->execute([$company, $year, $number, $direct ? $year : $cause_year, $direct ? '0' : $cause_number, $concept, num_legacy($value, 0), EXPENSE_PREFIX,
+            ->execute([$company, $year, $number, $direct ? $year : $cause_year, $direct ? '0' : $cause_number, $concept, num_legacy($value, 2), EXPENSE_PREFIX,
                 EXPENSE_PAY_DOC, $center, $tax_id === '' ? ' ' : $tax_id, $check, $direct ? ' ' : EXPENSE_PREFIX]);
         if (!$direct) {
             $bd->prepare("INSERT INTO T130PAGOCAUSACION (T130CodEmpresa, T130Agno, T130Numero, T130AgnoCausacion, T130NumCausacion, T130Prefijo, T130ValorDescuento, T130PrefijoCausa)

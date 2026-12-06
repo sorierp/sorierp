@@ -2,7 +2,7 @@
 // Expense screens: causes, payments and concepts. The server checks everything again on save.
 // FILE: app/expenses/page.php
 $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[$k] ?? $def);
-$money = static fn(float $n): string => number_format($n, 0, ',', '.');
+$money = static fn(float $n): string => number_format($n, 2, ',', '.');
 $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
 $yq = '?a=' . urlencode($year);
 ?>
@@ -58,7 +58,7 @@ $yq = '?a=' . urlencode($year);
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
             <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>
             <label><?= e('Concepto') ?><select name="concepto"><?php foreach ($concepts as $c): ?><option value="<?= e($c['codigo']) ?>"<?= $v('concepto') === $c['codigo'] ? ' selected' : '' ?>><?= e($c['codigo'] . ' ' . $c['nombre']) ?></option><?php endforeach; ?></select></label>
-            <label><?= e('Valor') ?><input type="number" name="valor" value="<?= e($v('valor')) ?>" min="1" step="1" required></label>
+            <label><?= e('Valor') ?><input type="number" name="valor" value="<?= e($v('valor')) ?>" min="0.01" step="0.01" required></label>
             <label><?= e('Centro de costo') ?><input type="text" name="centro" value="<?= e($v('centro', '00')) ?>" maxlength="20"></label>
             <label><?= e('IVA descontable (%)') ?><input type="number" name="iva" value="<?= e($v('iva', '0')) ?>" min="0" max="100" step="1"></label>
             <?php if ($taxes['reteiva'] !== ''): ?><label><input type="checkbox" name="reteiva" value="1"<?= $v('reteiva') === '1' ? ' checked' : '' ?>> <?= e('ReteIVA (15 % del IVA)') ?></label><?php endif; ?>
@@ -79,7 +79,7 @@ $yq = '?a=' . urlencode($year);
         <tr><th><?= e('Valor') ?></th><td><?= e($money((float) $cause['T125Valor'])) ?></td></tr>
         <tr><th><?= e('IVA descontable') ?></th><td><?= e($money((float) $cause['T125IVA'])) ?></td></tr>
         <?php foreach ($cause['retenciones'] as $w): ?><tr><th><?= e((string) $w['nombre']) ?><?= (float) $w['asumido'] > 0 ? e(' (asumida)') : '' ?></th><td><?= (float) $w['asumido'] > 0 ? '' : '-' ?><?= e($money((float) $w['valor'])) ?></td></tr><?php endforeach; ?>
-        <?php if ($cause['T125ReteIVARegSimpl'] === 'S'): ?><tr><th><?= e('ReteIVA') ?></th><td>-<?= e($money(round((float) $cause['T125IVA'] * 0.15))) ?></td></tr><?php endif; ?>
+        <?php if ($cause['T125ReteIVARegSimpl'] === 'S'): ?><tr><th><?= e('ReteIVA') ?></th><td>-<?= e($money(round((float) $cause['T125IVA'] * 0.15, 2))) ?></td></tr><?php endif; ?>
         <tr><th><?= e('Neto a pagar') ?></th><td><?= e($money((float) $cause['T125ValorNeto'])) ?></td></tr>
         <tr><th><?= e('Estado') ?></th><td><?= $cause['pago'] === null ? e('Pendiente') : e('Pagada (pago ' . $cause['pago'] . ')') ?></td></tr>
     </tbody></table>
@@ -105,7 +105,7 @@ $yq = '?a=' . urlencode($year);
             <?php if ($cause === null): ?>
             <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>
             <label><?= e('Concepto') ?><select name="concepto"><?php foreach ($concepts as $c): ?><option value="<?= e($c['codigo']) ?>"<?= $v('concepto') === $c['codigo'] ? ' selected' : '' ?>><?= e($c['codigo'] . ' ' . $c['nombre']) ?></option><?php endforeach; ?></select></label>
-            <label><?= e('Valor') ?><input type="number" name="valor" value="<?= e($v('valor')) ?>" min="1" step="1" required></label>
+            <label><?= e('Valor') ?><input type="number" name="valor" value="<?= e($v('valor')) ?>" min="0.01" step="0.01" required></label>
             <?php else: ?>
             <p><?= e('Valor a pagar') ?>: <strong><?= e($money((float) $cause['T125ValorNeto'])) ?></strong></p>
             <?php endif; ?>

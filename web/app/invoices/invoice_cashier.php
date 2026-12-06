@@ -25,7 +25,7 @@ $total = (float) (trim((string) $f['T604Total']) === '' ? 0 : $f['T604Total']);
                 <option value="word"><?= e('Archivo de Word') ?></option>
             </select>
         </label>
-        <p><strong><?= e('Total de la factura') ?>:</strong> <?= e(num_format($total, 0)) ?></p>
+        <p><strong><?= e('Total de la factura') ?>:</strong> <?= e(num_format($total, 2)) ?></p>
         <?php if ($cashier): ?>
             <label><?= e('Valor recibido') ?>
                 <input type="number" name="recibido" id="recibido" min="0" step="any" autofocus>

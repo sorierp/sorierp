@@ -40,10 +40,10 @@ if ($purchase) {
             <tr><th><?= e('Fecha') ?></th><td><?= e($purchase['fecha']) ?></td></tr>
             <tr><th><?= e('Fecha de vencimiento') ?></th><td><?= e($purchase['vencimiento']) ?></td></tr>
             <tr><th><?= e('Forma de pago') ?></th><td><?= e(trim((string) $purchase['pago_nombre'])) ?></td></tr>
-            <tr><th><?= e('Deuda') ?></th><td><?= e(num_format($s['deuda'])) ?></td></tr>
-            <tr><th><?= e('Pagado') ?></th><td><?= e(num_format($s['pagado'])) ?></td></tr>
-            <tr><th><?= e('Devuelto') ?></th><td><?= e(num_format($s['devuelto'])) ?></td></tr>
-            <tr><th><?= e('Saldo') ?></th><td><strong><?= e(num_format($s['balance'])) ?></strong></td></tr>
+            <tr><th><?= e('Deuda') ?></th><td><?= e(value_format((string) $s['deuda'], 'dinero')) ?></td></tr>
+            <tr><th><?= e('Pagado') ?></th><td><?= e(value_format((string) $s['pagado'], 'dinero')) ?></td></tr>
+            <tr><th><?= e('Devuelto') ?></th><td><?= e(value_format((string) $s['devuelto'], 'dinero')) ?></td></tr>
+            <tr><th><?= e('Saldo') ?></th><td><strong><?= e(value_format((string) $s['balance'], 'dinero')) ?></strong></td></tr>
         </table>
         </div>
 
@@ -60,7 +60,7 @@ if ($purchase) {
                     <input type="text" name="fecha" value="<?= e((string) ($o['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa">
                 </label>
                 <label><?= e('Valor') ?>
-                    <input type="number" name="valor" value="<?= e((string) ($o['valor'] ?? round($s['balance'], 2))) ?>" min="1" step="0.01">
+                    <input type="number" name="valor" value="<?= e((string) ($o['valor'] ?? round($s['balance'], 2))) ?>" min="0.01" step="0.01">
                 </label>
                 <label><?= e('Cuenta de pago') ?>
                     <select name="cuenta">

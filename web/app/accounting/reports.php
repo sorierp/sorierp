@@ -19,7 +19,10 @@ function report_cell_date(mixed $value): ?DateTimeImmutable
 
 function report_number_decimals(float $value): int
 {
-    return $value === round($value) ? 0 : 4;
+    if ($value === round($value)) {
+        return 0;
+    }
+    return $value === round($value, 2) ? 2 : 4;
 }
 
 function report_display_cell(mixed $value, string $type): string
@@ -342,7 +345,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $note = 'Lo que salió de la bodega con remisión y todavía no se factura ni se devuelve. No usa el período: muestra lo pendiente hoy.';
             $source = "SELECT d.Numero, r.Fecha, " . contact_name('t') . ", d.Concepto,
                     (SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = d.Empresa AND p.T603Codigo = d.Concepto ORDER BY p.T603CodTemporada LIMIT 1),
-                    $open, ROUND($open * (" . num_sql('d.Valor') . " * (1 + " . num_sql('d.PorcIVA') . " / 100) - " . num_sql('d.Descuento') . " / " . num_sql('d.Cantidad') . "), 0)
+                    $open, ROUND($open * (" . num_sql('d.Valor') . " * (1 + " . num_sql('d.PorcIVA') . " / 100) - " . num_sql('d.Descuento') . " / " . num_sql('d.Cantidad') . "), 2)
                 FROM SORI_REMISIONDET d CROSS JOIN c
                 JOIN SORI_REMISION r ON r.Empresa = d.Empresa AND r.Numero = d.Numero AND r.Anulada <> 'S'
                 LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = r.Empresa AND t.T12Nit = r.Tercero

@@ -207,19 +207,21 @@ function invoice_post(PDO $bd, array $v, string $num): void
         $debit_account = $acct;
     }
 
-    // Lines. Each amount is rounded to whole pesos and the debit is the sum of the credits, so the document balances.
+    // Lines. Credits are rounded to cents on the running sum, so they add up to the invoice total and the document balances.
     $lines = [];
     $total = 0.0;
+    $running = 0.0;
     foreach ($credits as $acct => $value) {
-        $r = round($value, 0);
+        $running += $value;
+        $r = round(round($running, 2) - $total, 2);
+        $total = round($running, 2);
         if ($r != 0) {
             $lines[] = [$acct, 0.0, $r, '0'];
-            $total += $r;
         }
     }
     foreach ($costs as $pair => $value) {
         [$debit_cost_account, $credit_cost_account] = explode('|', $pair);
-        $r = round($value, 0);
+        $r = round($value, 2);
         if ($r != 0) {
             $lines[] = [$debit_cost_account, $r, 0.0, ' '];
             $lines[] = [$credit_cost_account, 0.0, $r, ' '];
@@ -257,9 +259,8 @@ function invoice_post(PDO $bd, array $v, string $num): void
     array_push($lines, ...$retention_lines);
 
     $rows = [];
-    $precision = isset($v['bono']) ? 2 : 0;
     foreach ($lines as $l) {
-        $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], $precision), 'credit' => num_legacy((float) $l[2], $precision), 'nit' => $v['nit'], 'center' => $center,
+        $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], 2), 'credit' => num_legacy((float) $l[2], 2), 'nit' => $v['nit'], 'center' => $center,
             'ref' => $l[3], 'sub' => $l[4] ?? ' ', 'subnum' => isset($l[4]) ? 'SORI:SALE:' . $v['prefijo_documento'] : ' '];
     }
     post_document($bd, $company_id, $year, $document_type, $num, $v['fecha'], 'FACTURACIO', ' ', ' ', $rows);
@@ -368,7 +369,7 @@ function invoice_save(PDO $bd, string $typed_by, array $input): array
                 $bd->rollBack();
                 return ['error' => 'La retención no es válida: use un porcentaje entre 0 y 100.'];
             }
-            $amount = round($base_amount * $percent / 100, 0);
+            $amount = round($base_amount * $percent / 100, 2);
             $v['retenciones'][$kind] = ['percent' => $percent, 'amount' => $amount, 'column' => $account_column];
             $v['retencion'] += $amount;
         }
@@ -384,7 +385,7 @@ function invoice_save(PDO $bd, string $typed_by, array $input): array
             $v['bono'] = bonus_for_invoice($bd, $v, $bonus_number, $bonus_amount);
         }
         [$num, $notice] = invoice_number($bd, $company_id, $v['prefijo_documento'], $v['d']);
-        $total = num_legacy($v['total'], 0);
+        $total = num_legacy($v['total'], 2);
         $credit = $v['credito'];
 
         $header_row = [
@@ -395,10 +396,10 @@ function invoice_save(PDO $bd, string $typed_by, array $input): array
             'T604HoraIni' => date('H:i'), 'T604FechaFin' => ' ', 'T604HoraFin' => ' ', 'T604TiempoFactura' => ' ', 'T604Piso' => ' ',
             'T604Area' => ' ', 'T604Habitacion' => ' ', 'T604FechaVence' => $v['vencimiento'],
             'T604Vendedor' => $v['vendedor'] === '' ? ' ' : $v['vendedor'], 'T604Digita' => $typed_by, 'T604PorcRetencion' => num_legacy($v['retenciones']['renta']['percent'], 2),
-            'T604Retencion' => num_legacy($v['retenciones']['renta']['amount'], 0), 'T604Impresa' => 'N', 'T604PorcReteIVA' => num_legacy($v['retenciones']['iva']['percent'], 2), 'T604ReteIVA' => num_legacy($v['retenciones']['iva']['amount'], 0), 'T604PorcReteICA' => num_legacy($v['retenciones']['ica']['percent'], 2),
-            'T604ReteICA' => num_legacy($v['retenciones']['ica']['amount'], 0), 'T604PorcAUIAdmon' => '0', 'T604AUIAdmon' => '0', 'T604PorcAUIImprevisto' => '0',
+            'T604Retencion' => num_legacy($v['retenciones']['renta']['amount'], 2), 'T604Impresa' => 'N', 'T604PorcReteIVA' => num_legacy($v['retenciones']['iva']['percent'], 2), 'T604ReteIVA' => num_legacy($v['retenciones']['iva']['amount'], 2), 'T604PorcReteICA' => num_legacy($v['retenciones']['ica']['percent'], 2),
+            'T604ReteICA' => num_legacy($v['retenciones']['ica']['amount'], 2), 'T604PorcAUIAdmon' => '0', 'T604AUIAdmon' => '0', 'T604PorcAUIImprevisto' => '0',
             'T604AUIImprevisto' => '0', 'T604PorcAUIUtilidad' => '0', 'T604AUIUtilidad' => '0', 'T604PorcAUIIVA' => '0',
-            'T604AUIIVA' => '0', 'T604ValorPagado' => num_legacy($v['retencion'], 0), 'T604DetalleLargo' => ' ', 'T604PorcOtrosDesc' => '0',
+            'T604AUIIVA' => '0', 'T604ValorPagado' => num_legacy($v['retencion'], 2), 'T604DetalleLargo' => ' ', 'T604PorcOtrosDesc' => '0',
             'T604OtroDescuento' => '0', 'T604CodFormaPago2' => ' ', 'T604TotalFormaPago1' => $total, 'T604TotalFormaPago2' => '0',
             'T604OtroTercero' => ' ', 'T604NomOtroTercero' => ' ', 'T604ObservaOtroTercero' => ' ', 'T604NumAbono1' => '0',
             'T604NumAbono2' => '0', 'T604CUFE' => ' ', 'T604DesComercial' => '0', 'T604Placa' => ' ', 'T604Moneda' => 'COP',

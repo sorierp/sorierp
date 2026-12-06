@@ -90,7 +90,7 @@ function purchase_post(PDO $bd, string $company_id, string $type, string $suppli
     $entry_lines = [];
     $total = 0.0;
     foreach ($debits as $acct => $value) {
-        $r = round($value, 0);
+        $r = round($value, 2);
         if ($r != 0) {
             $entry_lines[] = [$acct, $r, 0.0, ' '];
             $total += $r;
@@ -99,7 +99,7 @@ function purchase_post(PDO $bd, string $company_id, string $type, string $suppli
     if (!$entry_lines) {
         return;
     }
-    $withholding_rounded = round($withholding_amount, 0);
+    $withholding_rounded = round($withholding_amount, 2);
     if ($withholding_rounded > 0 && $withholding_account === '') {
         throw new DocError('No hay cuenta contable para la retención en la fuente.');
     }
@@ -110,7 +110,7 @@ function purchase_post(PDO $bd, string $company_id, string $type, string $suppli
 
     $rows = [];
     foreach ($entry_lines as $l) {
-        $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], 0), 'credit' => num_legacy((float) $l[2], 0), 'nit' => $supplier,
+        $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], 2), 'credit' => num_legacy((float) $l[2], 2), 'nit' => $supplier,
             'center' => $lines[0]['bodega'], 'sub' => $l[3], 'subnum' => $l[3] === $num ? 'SORI:BUY:' . $type : ' '];
     }
     post_document($bd, $company_id, $year, $document_type, $num, $date, 'FACTURACIO', ' ', ' ', $rows);

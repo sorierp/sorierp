@@ -50,7 +50,7 @@ function provpay_post(PDO $bd, string $company_id, array $purchase, string $num,
         throw new DocError('El pago no tiene una cuenta contable de caja o banco configurada.');
     }
     $date = $d->format('d/m/Y');
-    $v = num_legacy($value, 0);
+    $v = num_legacy($value, 2);
     post_document($bd, $company_id, $year, $type, $num, $date, 'FACTURACIO', ' ', ' ', [
         ['cta' => trim((string) $c['T620Cuenta1']), 'debit' => $v, 'credit' => '0', 'nit' => $purchase['proveedor'], 'ref' => '0', 'sub' => $purchase['numero']],
         ['cta' => $credit_account, 'debit' => '0', 'credit' => $v, 'nit' => $purchase['proveedor']],
@@ -93,12 +93,10 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
     if ($d > new DateTimeImmutable('today')) {
         return ['error' => 'La fecha no puede ser futura.'];
     }
-    $value = decimal_pos(field($input['valor'] ?? ''));
-    if ($value === null || ($value = round($value, 2)) <= 0) {
+    $raw_value = field($input['valor'] ?? '');
+    $value = preg_match('/^\d{1,9}(\.\d+)?$/D', $raw_value) ? round((float) $raw_value, 2) : 0.0;
+    if ($value < 0.01) {
         return ['error' => 'Valor no válido.'];
-    }
-    if (round($value, 0) < 1) {
-        return ['error' => 'El pago debe ser de al menos $1.'];
     }
     $st = $bd->prepare('SELECT T10ContabilidadAbono FROM T10EMPRESA WHERE T10CodEmpresa = ?');
     $st->execute([$company_id]);

@@ -690,8 +690,8 @@ function hotel_checkout(PDO $bd, string $user, string $folio, array $e): array
     if (isset($v['error'])) {
         return $v;
     }
-    if (abs($v['total'] - round($f['total_cargos'], 0)) > 0.5) {
-        return ['error' => 'El total de la factura (' . num_legacy($v['total'], 0) . ') no coincide con el del folio (' . num_legacy(round($f['total_cargos'], 0), 0) . '). Revise que los conceptos del folio permitan el valor cargado.'];
+    if (abs($v['total'] - round($f['total_cargos'], 2)) > 0.5) {
+        return ['error' => 'El total de la factura (' . num_legacy($v['total'], 2) . ') no coincide con el del folio (' . num_legacy(round($f['total_cargos'], 2), 2) . '). Revise que los conceptos del folio permitan el valor cargado.'];
     }
     if ($f['total_abonos'] > 0 && !$v['credito']) {
         return ['error' => 'El folio tiene anticipos: elija una forma de pago a crédito para cruzarlos con la factura.'];

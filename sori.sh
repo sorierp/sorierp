@@ -286,6 +286,7 @@ check_sources() {
                        "${web_src}/app/purchases/form_price_request.php" \
                        "${web_src}/app/recaudos/recaudo.php" \
                        "${web_src}/app/recaudos/form_direct.php" \
+                       "${db_src}/template.mdb" \
                        "${db_src}/schema.sql" \
                        "${db_src}/tables.sql" \
                        "${db_src}/control.sql" \
@@ -303,9 +304,17 @@ check_sources() {
 # Copy the code. The .env and the databases are never touched here.
 copy_code() {
     install -d -m 755 "$install_dir" || abort "cannot create $install_dir -abort"
+    local stage
+    stage=$(mktemp -d -- "${install_dir%/*}/.sori-code.XXXXXX") \
+        || abort "cannot stage the code -abort"
+    if ! cp -a "${web_src}/public" "${web_src}/app" "$db_src" "$tools_src" "$connectors_src" "${stage}/"; then
+        rm -rf -- "$stage"
+        abort "cannot stage the code -abort"
+    fi
     rm -rf "${install_dir}/public" "${install_dir}/app" "${install_dir}/bd" "${install_dir}/tools" "${install_dir}/connectors"
-    cp -a "${web_src}/public" "${web_src}/app" "$db_src" "$tools_src" "$connectors_src" "${install_dir}/" \
-        || abort "cannot copy the code to $install_dir -abort"
+    mv -- "$stage"/{public,app,bd,tools,connectors} "${install_dir}/" \
+        || abort "cannot publish the code to $install_dir -abort"
+    rmdir -- "$stage"
     chown -R root:root "$install_dir"
     chmod -R go-w "$install_dir"
     chmod 750 "${install_dir}/tools/soribk.sh" || abort "cannot set permissions on the backup script -abort"
@@ -496,27 +505,30 @@ do_update() {
 }
 
 do_uninstall() {
-    is_installed || abort "SORI is not installed -abort"
-
-    if ! ask_no "Remove SORI?"; then
-        info "uninstall cancelled"
-        return 0
-    fi
-
-    bash "${install_dir}/tools/soribk.sh" --uninstall || warn "cannot remove the backup cron -alert"
-    a2dissite sori >/dev/null 2>&1 || true
-    rm -f "$vhost_file"
-    if apache2ctl configtest >/dev/null 2>&1; then
-        systemctl reload apache2 || warn "cannot reload apache2 -alert"
-    fi
-    rm -rf "$install_dir" "$conf_dir"
-
     # Client data is removed only after a separate, explicit confirmation
     local client_dbs
-    client_dbs="$(mariadb -N -e "SHOW DATABASES LIKE '${db_name}\\_%'" 2>/dev/null; \
-                     mariadb -N -e "SHOW DATABASES LIKE '${db_name}'" 2>/dev/null)"
+    client_dbs="$(mariadb -N -e "SHOW DATABASES LIKE '${db_name}\\_%'" 2>/dev/null && \
+                     mariadb -N -e "SHOW DATABASES LIKE '${db_name}'" 2>/dev/null)" || abort "cannot list client databases -abort"
+    if is_installed; then
+        if ! ask_no "Remove SORI?"; then
+            info "uninstall cancelled"
+            return 0
+        fi
+
+        bash "${install_dir}/tools/soribk.sh" --uninstall || warn "cannot remove the backup cron -alert"
+        a2dissite sori >/dev/null 2>&1 || true
+        rm -f "$vhost_file"
+        if apache2ctl configtest >/dev/null 2>&1; then
+            systemctl reload apache2 || warn "cannot reload apache2 -alert"
+        fi
+        rm -rf "$install_dir" "$conf_dir"
+    elif [ -z "$client_dbs" ]; then
+        abort "SORI is not installed -abort"
+    fi
+
     if [ -n "$client_dbs" ]; then
-        if ask_no "Remove the databases ($(echo "$client_dbs" | paste -sd' ')) and the user ${db_user}?"; then
+        printf 'Databases: %s\n' "$(printf '%s\n' "$client_dbs" | paste -sd' ')" | fold -s -w 80
+        if ask_no "Remove these databases and user ${db_user}?"; then
             local db_item
             while IFS= read -r db_item; do
                 mariadb -e "DROP DATABASE \`${db_item}\`" \
