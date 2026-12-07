@@ -25,8 +25,8 @@
         return n.toLocaleString(idioma, { maximumFractionDigits: 2 });
     }
 
-    function buscar(tipo, q, lista) {
-        return fetch('/api/buscar?tipo=' + tipo + '&q=' + encodeURIComponent(q) + '&lista=' + encodeURIComponent(lista || '1'), { credentials: 'same-origin' })
+    function buscar(tipo, q, lista, bodega) {
+        return fetch('/api/buscar?tipo=' + tipo + '&q=' + encodeURIComponent(q) + '&lista=' + encodeURIComponent(lista || '1') + '&bodega=' + encodeURIComponent(bodega || ''), { credentials: 'same-origin' })
             .then(function (r) { return r.ok ? r.json() : []; })
             .catch(function () { return []; });
     }
@@ -74,6 +74,7 @@
 
     function limpiarArticulo(registro) {
         registro.querySelector('.f-name').textContent = '';
+        registro.querySelector('.f-stock').textContent = '';
         registro.dataset.iva = '0';
         var valor = registro.querySelector('.f-value');
         var desc = registro.querySelector('.f-disc');
@@ -92,6 +93,8 @@
         var lista = registro.querySelector('.f-list');
         var codigoArticulo = codigo.value.trim();
         var codigoLista = lista.value;
+        var bodega = registro.querySelector('.f-warehouse');
+        var codigoBodega = bodega.value;
         if (codigoArticulo === '') {
             consultas.delete(registro);
             limpiarArticulo(registro);
@@ -100,8 +103,8 @@
         }
         var consulta = {};
         consultas.set(registro, consulta);
-        buscar('articulo', codigoArticulo, codigoLista).then(function (resultados) {
-            if (consultas.get(registro) !== consulta || codigo.value.trim() !== codigoArticulo || lista.value !== codigoLista) {
+        buscar('articulo', codigoArticulo, codigoLista, codigoBodega).then(function (resultados) {
+            if (consultas.get(registro) !== consulta || codigo.value.trim() !== codigoArticulo || lista.value !== codigoLista || bodega.value !== codigoBodega) {
                 return;
             }
             var c = resultados.find(function (x) { return x.codigo === codigoArticulo; });
@@ -113,6 +116,8 @@
             var valor = registro.querySelector('.f-value');
             var desc = registro.querySelector('.f-disc');
             registro.querySelector('.f-name').textContent = c.nombre;
+            registro.querySelector('.f-stock').textContent = c.existencia !== null && c.existencia <= 0
+                ? 'Sin existencias en esta bodega.' : '';
             registro.dataset.iva = c.iva;
             valor.readOnly = !c.precio_libre;
             desc.readOnly = !c.descuento_libre;
@@ -134,7 +139,66 @@
 
     document.getElementById('agregar')?.addEventListener('click', agregar);
 
+    articulos.addEventListener('keydown', function (ev) {
+        if (ev.key !== 'Enter' || ev.target.tagName !== 'INPUT') {
+            return;
+        }
+        ev.preventDefault();
+        var registro = ev.target.closest('.registry');
+        var input = registro.querySelector('.f-code');
+        var q = input.value.trim();
+        if (!document.getElementById('agregar') || q === '' || ev.repeat) {
+            return;
+        }
+        if (ev.target !== input) {
+            agregar();
+            return;
+        }
+        var lista = registro.querySelector('.f-list').value;
+        var bodega = registro.querySelector('.f-warehouse').value;
+        buscar('articulo', q, lista, bodega).then(function (rows) {
+            if (document.activeElement !== input || input.value.trim() !== q
+                || registro.querySelector('.f-list').value !== lista || registro.querySelector('.f-warehouse').value !== bodega) {
+                return;
+            }
+            var barcodes = rows.filter(function (item) { return item.coincide_barra; });
+            var item = rows.find(function (candidate) { return candidate.codigo === q; });
+            if (!item && barcodes.length === 1 && rows.length < 20) {
+                item = barcodes[0];
+            }
+            if (item) {
+                if (input.value !== item.codigo) {
+                    input.value = item.codigo;
+                    llenar(registro, false);
+                }
+                registro.querySelector('.f-suggestions').hidden = true;
+                agregar();
+            } else {
+                var matches = mostrarArticulos(registro, rows);
+                if (rows.length) {
+                    matches.focus();
+                } else {
+                    registro.querySelector('.f-stock').textContent = 'Código de artículo sin coincidencias.';
+                }
+            }
+        });
+    });
+
     articulos.addEventListener('click', function (ev) {
+        if (ev.target.classList.contains('f-pick')) {
+            var row = ev.target.closest('.registry');
+            var select = row.querySelector('.f-matches');
+            if (select.value !== '') {
+                var code = row.querySelector('.f-code');
+                code.value = select.value;
+                row.querySelector('.f-suggestions').hidden = true;
+                code.focus();
+                llenar(row, false);
+            } else {
+                select.focus();
+            }
+            return;
+        }
         if (!ev.target.classList.contains('f-remove')) {
             return;
         }
@@ -149,6 +213,18 @@
         }
     });
 
+    function mostrarArticulos(registro, rows) {
+        var select = registro.querySelector('.f-matches');
+        sugerir(select, rows, 'codigo', function (item) {
+            return item.codigo + ' · ' + item.nombre + ' · $' + formato(item.precio)
+                + (item.existencia === null ? '' : ' · Existencia: ' + formato(item.existencia));
+        });
+        select.prepend(new Option('Seleccione un artículo', ''));
+        select.value = '';
+        registro.querySelector('.f-suggestions').hidden = rows.length === 0;
+        return select;
+    }
+
     articulos.addEventListener('input', function (ev) {
         if (ev.target.classList.contains('f-code')) {
             var input = ev.target;
@@ -161,16 +237,14 @@
             limpiarArticulo(registro);
             var priceList = registro.querySelector('.f-list');
             var listCode = priceList.value;
-            var options = document.getElementById('lista-articulo');
-            options.innerHTML = '';
+            var warehouse = registro.querySelector('.f-warehouse');
+            var warehouseCode = warehouse.value;
+            registro.querySelector('.f-suggestions').hidden = true;
             if (q.length >= 2) {
-                buscar('articulo', q, listCode).then(function (rows) {
-                    if (document.activeElement !== input || input.value.trim() !== q || priceList.value !== listCode) {
-                        return;
+                buscar('articulo', q, listCode, warehouseCode).then(function (rows) {
+                    if (registro.isConnected && input.value.trim() === q && priceList.value === listCode && warehouse.value === warehouseCode) {
+                        mostrarArticulos(registro, rows);
                     }
-                    sugerir(options, rows, 'codigo', function (item) {
-                        return item.precio > 0 ? item.nombre + ' · $' + formato(item.precio) : item.nombre;
-                    });
                 });
             }
         }
@@ -178,8 +252,12 @@
     });
 
     articulos.addEventListener('change', function (ev) {
-        if (ev.target.classList.contains('f-code') || ev.target.classList.contains('f-list')) {
-            llenar(ev.target.closest('.registry'), false);
+        var registro = ev.target.closest('.registry');
+        if (ev.target.matches('.f-code, .f-list, .f-warehouse')) {
+            if (!ev.target.classList.contains('f-code') && registro.querySelector('.f-matches')) {
+                registro.querySelector('.f-suggestions').hidden = true;
+            }
+            llenar(registro, ev.target.classList.contains('f-warehouse'));
         }
     });
 

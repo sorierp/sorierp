@@ -63,6 +63,25 @@ if ($is_invoice) {
         $conditions[] = '1 = 0';
     }
 }
+$extra = [];
+if ($is_invoice) {
+    $invoice_filters = [
+        'tercero' => 'f.T604CodTercero = ?',
+        'forma' => 'f.T604CodFormaPago = ?',
+        'vendedor' => 'f.T604Vendedor = ?',
+        'min' => $sort_options['total'] . ' >= ?',
+        'max' => $sort_options['total'] . ' <= ?',
+    ];
+    foreach ($invoice_filters as $key => $condition) {
+        $value = $_GET[$key] ?? '';
+        if (!is_string($value) || $value === '' || (($key === 'min' || $key === 'max') && !is_numeric($value))) {
+            continue;
+        }
+        $extra[$key] = $value;
+        $conditions[] = $condition;
+        $args[] = $value;
+    }
+}
 $where = $conditions ? 'WHERE ' . implode(' AND ', $conditions) : '';
 
 $st = db_client()->prepare("SELECT COUNT(*) FROM {$screen['tablas']} $where");
@@ -84,7 +103,18 @@ $st->execute($args);
 $rows = $st->fetchAll();
 $filters = array_filter(['q' => $q, 'f' => $f], static fn(string $value): bool => $value !== '');
 if ($is_invoice) {
-    $filters += $dates + ['orden' => $sort, 'dir' => $direction, 'por' => $per];
+    $filters += $dates + $extra + ['orden' => $sort, 'dir' => $direction, 'por' => $per];
+}
+$active_filters = [];
+if ($is_invoice) {
+    $labels = ['q' => 'Texto', 'desde' => 'Desde', 'hasta' => 'Hasta', 'tercero' => 'Tercero',
+        'min' => 'Total desde', 'max' => 'Total hasta'];
+    foreach (array_intersect_key($filters, $labels) as $key => $value) {
+        $active_filters[$key] = $labels[$key] . ': ' . $value;
+    }
+    if ($f !== '') {
+        $active_filters['f'] = 'Estado: ' . $filter['opciones_lista'][$f][0];
+    }
 }
 $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $target] + $filters);
 ?>
@@ -123,11 +153,36 @@ $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $
             <?php endforeach; ?>
         </select>
         <?php endif; ?>
-        <input type="text" name="q" data-suggest="/api/sugerir-lista?modulo=<?= e($module['id']) ?>" autocomplete="off" value="<?= e($q) ?>" placeholder="<?= e('Filtrar esta lista') ?>" maxlength="60">
+        <input type="text" name="q" data-suggest="/api/sugerir-lista?modulo=<?= e($module['id']) ?>" autocomplete="off" value="<?= e($q) ?>" aria-label="<?= e($is_invoice ? 'Buscar en todas las facturas' : 'Filtrar esta lista') ?>" placeholder="<?= e($is_invoice ? 'Buscar en todas las facturas' : 'Filtrar esta lista') ?>" maxlength="60">
     <script src="/resources/search_bar.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/search_bar.js') ?>"></script>
         <?php if ($is_invoice): ?>
             <label><?= e('Desde') ?> <input type="date" name="desde" value="<?= e($dates['desde'] ?? '') ?>"></label>
             <label><?= e('Hasta') ?> <input type="date" name="hasta" value="<?= e($dates['hasta'] ?? '') ?>"></label>
+            <label><?= e('Tercero') ?>
+                <input type="text" name="tercero" list="lista-tercero" autocomplete="off" maxlength="20" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($extra['tercero'] ?? '') ?>">
+                <small class="field-hint"><?= e('Seleccione un tercero o escriba su documento.') ?></small>
+            </label>
+            <?= contact_suggest() ?>
+            <?php foreach (['forma' => ['Forma de pago', 'SELECT T616Codigo, T616Nombre FROM T616TIPOFORMAPAGO ORDER BY T616Nombre'], 'vendedor' => ['Vendedor', 'SELECT T625Codigo, T625Nombre FROM T625VENDEDOR ORDER BY T625Nombre']] as $key => [$caption, $sql]): ?>
+                <label><?= e($caption) ?>
+                    <select name="<?= $key ?>">
+                        <option value=""><?= e('Todos') ?></option>
+                        <?php
+                        if (isset($extra[$key])) {
+                            $active_filters[$key] = $caption . ': ' . $extra[$key];
+                        }
+                        foreach (db_client()->query($sql)->fetchAll(PDO::FETCH_NUM) as [$code, $name]):
+                            if ((string) $code === ($extra[$key] ?? '')) {
+                                $active_filters[$key] = $caption . ': ' . $name;
+                            }
+                        ?>
+                            <option value="<?= e((string) $code) ?>"<?= (string) $code === ($extra[$key] ?? '') ? ' selected' : '' ?>><?= e((string) $name) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+            <?php endforeach; ?>
+            <label><?= e('Total desde') ?> <input type="number" name="min" min="0" step="0.01" value="<?= e($extra['min'] ?? '') ?>"></label>
+            <label><?= e('Total hasta') ?> <input type="number" name="max" min="0" step="0.01" value="<?= e($extra['max'] ?? '') ?>"></label>
             <input type="hidden" name="orden" value="<?= e($sort) ?>">
             <input type="hidden" name="dir" value="<?= e($direction) ?>">
             <label><?= e('Registros por página') ?>
@@ -136,8 +191,17 @@ $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $
                 </select>
             </label>
         <?php endif; ?>
-        <button type="submit" class="btn-small"><?= e($is_invoice ? 'Aplicar' : 'Buscar') ?></button>
+        <button type="submit" class="btn-small"><?= e($is_invoice ? 'Filtrar facturas' : 'Filtrar') ?></button>
+        <?php if ($is_invoice): ?><a class="btn-small" href="/modulo/facturas"><?= e('Limpiar') ?></a><?php endif; ?>
     </form>
+    <?php endif; ?>
+    <?php if ($active_filters): ?>
+        <div class="search" role="group" aria-label="<?= e('Filtros activos') ?>">
+            <strong><?= e('Filtros activos') ?></strong>
+            <?php foreach ($active_filters as $key => $label): ?>
+                <a class="btn-small" href="<?= e('?' . http_build_query(array_diff_key($filters, [$key => true]))) ?>" aria-label="<?= e('Quitar filtro ' . $label) ?>"><?= e($label) ?> ×</a>
+            <?php endforeach; ?>
+        </div>
     <?php endif; ?>
     <?php if ($date_error): ?><p class="error"><?= e('Período no válido.') ?></p><?php endif; ?>
 
@@ -185,15 +249,16 @@ $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $
             </tr>
         <?php endforeach; ?>
         <?php if (!$rows): ?>
-            <tr><td colspan="<?= count($screen['cols']) + ($pk ? 1 : 0) ?>"><?= e($q !== '' ? 'Sin resultados para «' . $q . '». Pruebe con otra palabra o borre la búsqueda.'
-                : (!empty($screen['nuevo']) && perm($module['id'], 'grabar') ? 'Aún no hay registros. Use el botón de arriba para crear el primero.' : 'Aún no hay registros.')) ?></td></tr>
+            <tr><td colspan="<?= count($screen['cols']) + ($pk ? 1 : 0) ?>"><?= e($active_filters ? 'Ninguna factura coincide con los filtros. Quite un filtro o use «Limpiar».'
+                : ($q !== '' ? 'Sin resultados para «' . $q . '». Pruebe con otra palabra o borre la búsqueda.'
+                : (!empty($screen['nuevo']) && perm($module['id'], 'grabar') ? 'Aún no hay registros. Use el botón de arriba para crear el primero.' : 'Aún no hay registros.'))) ?></td></tr>
         <?php endif; ?>
         </tbody>
     </table>
     </div>
 
     <p class="pager">
-        <?= num_format($total) ?> <?= e('registros') ?> · <?= e('página') ?> <?= $page ?> <?= e('de') ?> <?= $pages ?>
+        <?= num_format($total) ?> <?= e($active_filters ? 'facturas coinciden con los filtros' : 'registros') ?> · <?= e('página') ?> <?= $page ?> <?= e('de') ?> <?= $pages ?>
         <?php if ($is_invoice && $page > 1): ?><a class="btn-small" href="<?= e($page_query(1)) ?>"><?= e('Primera') ?></a><?php endif; ?>
         <?php if ($page > 1): ?><a class="btn-small" href="<?= e($page_query($page - 1)) ?>"><?= e('‹ Anterior') ?></a><?php endif; ?>
         <?php if ($is_invoice && $pages > 1): ?>

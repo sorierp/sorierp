@@ -1,12 +1,17 @@
 /* SORI: asks before a form that cannot be undone */
 /* FILE: public/resources/sori.js */
 
-document.querySelectorAll('form[data-confirmar]').forEach(function (formulario) {
-    formulario.addEventListener('submit', function (ev) {
-        if (!window.confirm(formulario.dataset.confirmar)) {
-            ev.preventDefault();
-        }
-    });
+document.addEventListener('submit', function (ev) {
+    const message = ev.submitter?.dataset.confirmar || ev.target.dataset.confirmar;
+    if (message && !window.confirm(message)) {
+        ev.preventDefault();
+    }
+});
+
+document.querySelectorAll('[data-open-dialog]').forEach(function (button) {
+    const dialog = document.getElementById(button.dataset.openDialog);
+    button.addEventListener('click', () => dialog.showModal());
+    dialog.querySelector('[data-close-dialog]').addEventListener('click', () => dialog.close());
 });
 
 document.querySelectorAll('select[data-auto-submit]').forEach(function (select) {

@@ -106,7 +106,7 @@ $o = $prior ?? [];
         <div class="table-wrap">
         <table class="content-table items">
             <thead>
-                <tr><th><?= e('Código') ?></th><th><?= e('Cantidad') ?></th><th><?= e('Costo unitario (sin IVA)') ?></th><th><?= e('IVA %') ?></th><?php if (!$order_doc): ?><th><?= e('Lista de venta') ?></th><th><?= e('Precio de venta (IVA incluido)') ?></th><?php endif; ?></tr>
+                <tr><th><?= e('Código') ?></th><th><?= e('Cantidad') ?></th><th><?= e('Costo unitario (sin IVA)') ?></th><th><?= e('IVA %') ?></th><?php if (!$order_doc): ?><th><?= e('Descuento de la línea') ?></th><th><?= e('Lista de venta') ?></th><th><?= e('Precio de venta (IVA incluido)') ?></th><?php endif; ?></tr>
             </thead>
             <tbody>
             <?php for ($i = 0; $i < min(200, max(8, count($o['articulo'] ?? []))); $i++): ?>
@@ -116,6 +116,7 @@ $o = $prior ?? [];
                     <td><input type="number" name="valor[]" value="<?= e((string) ($o['valor'][$i] ?? '')) ?>" min="0" step="any"></td>
                     <td><input type="number" name="iva[]" value="<?= e((string) ($o['iva'][$i] ?? '0')) ?>" min="0" max="100" step="any"></td>
                     <?php if (!$order_doc): ?>
+                    <td><input type="number" name="descuento[]" aria-label="<?= e('Descuento de la línea') ?>" value="<?= e((string) ($o['descuento'][$i] ?? '')) ?>" min="0" step="0.01"></td>
                     <td><select name="lista_venta[]"><option value=""></option><?php foreach ($options['listas'] as $li): ?><option value="<?= e(trim($li['codigo'])) ?>"<?= trim($li['codigo']) === (string) ($o['lista_venta'][$i] ?? '') ? ' selected' : '' ?>><?= e(trim($li['codigo'])) ?></option><?php endforeach; ?></select></td>
                     <td><input type="number" name="precio_venta[]" value="<?= e((string) ($o['precio_venta'][$i] ?? '')) ?>" min="0" step="any"></td>
                     <?php endif; ?>

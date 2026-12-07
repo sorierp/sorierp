@@ -33,7 +33,7 @@ if ($is_invoice) {
     $from = $_GET['desde'] ?? '';
     $to = $_GET['hasta'] ?? '';
     $state = $_GET['f'] ?? '';
-    $back_query = http_build_query([
+    $back_filters = [
         'p' => is_string($page) && ctype_digit($page) && (int) $page > 1 ? (int) $page : null,
         'q' => is_string($search) && $search !== '' ? $search : null,
         'desde' => is_string($from) && report_date($from) ? $from : null,
@@ -42,22 +42,39 @@ if ($is_invoice) {
         'orden' => is_string($sort) && isset(invoice_list_order()[$sort]) ? $sort : null,
         'dir' => in_array($direction, ['asc', 'desc'], true) ? $direction : null,
         'por' => in_array($size, ['25', '50', '100'], true) ? $size : null,
-    ]);
+    ];
+    foreach (['tercero', 'forma', 'vendedor', 'min', 'max'] as $key) {
+        $value = $_GET[$key] ?? '';
+        if (is_string($value) && $value !== '' && (!in_array($key, ['min', 'max'], true) || is_numeric($value))) {
+            $back_filters[$key] = $value;
+        }
+    }
+    $back_query = http_build_query($back_filters);
     if ($back_query !== '') {
         $back_url .= '?' . $back_query;
     }
 }
-$cancel_cfg = $screen['anular_cfg'] ?? null;
+$purchase_actions = $module['id'] !== 'compras'
+    || purchase_doc(db_client(), $vals[0], $vals[2], $vals[3], $vals[1]) !== null;
+$cancel_cfg = $purchase_actions ? ($screen['anular_cfg'] ?? null) : null;
 $cancelled = $cancel_cfg !== null && trim((string) ($row[$cancel_cfg['campo']] ?? '')) === 'S';
 $can_cancel = $cancel_cfg !== null && !$cancelled && perm($module['id'], 'anular');
-$render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice): void { ?>
-    <form method="post" action="<?= e($cancel_cfg['ruta']) ?>" data-confirmar="<?= e($cancel_cfg['confirmar']) ?>">
+$render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $title): void { ?>
+    <?php if ($is_invoice): ?>
+        <button type="button" class="btn-small btn-danger" data-open-dialog="invoice-cancel"><?= e($cancel_cfg['texto']) ?></button>
+        <dialog id="invoice-cancel" aria-labelledby="invoice-cancel-title" aria-describedby="invoice-cancel-effect">
+            <h3 id="invoice-cancel-title"><?= e('Anular ' . $title) ?></h3>
+            <p id="invoice-cancel-effect"><?= e($cancel_cfg['confirmar']) ?></p>
+    <?php endif; ?>
+    <form method="post" action="<?= e($cancel_cfg['ruta']) ?>"<?= $is_invoice ? '' : ' data-confirmar="' . e($title . '. ' . $cancel_cfg['confirmar']) . '"' ?>>
         <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
         <?php foreach ($pk as $i => $_): ?>
             <input type="hidden" name="k<?= $i ?>" value="<?= e($vals[$i]) ?>">
         <?php endforeach; ?>
-        <button type="submit" class="btn-small<?= $is_invoice ? ' btn-danger' : '' ?>"><i class="fas fa-ban"></i> <?= e($cancel_cfg['texto']) ?></button>
+        <?php if ($is_invoice): ?><button type="button" class="btn-small" data-close-dialog autofocus><?= e('Volver') ?></button><?php endif; ?>
+        <button type="submit" class="btn-small<?= $is_invoice ? ' btn-danger' : '' ?>"><i class="fas fa-ban"></i> <?= e($is_invoice ? 'Anular ' . ($vals[1] ?? '') . '-' . ($vals[2] ?? '') : $cancel_cfg['texto']) ?></button>
     </form>
+    <?php if ($is_invoice): ?></dialog><?php endif; ?>
 <?php };
 ?>
 <div class="area-content">
@@ -90,13 +107,31 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice): 
 
     <?php $send_cfg = $screen['enviar_cfg'] ?? null;
     if ($send_cfg) { require_once __DIR__ . '/../../connectors/contract.php'; require_once __DIR__ . '/../../connectors/send.php'; }
-    if ($send_cfg && connector_enabled() && perm($module['id'], 'grabar') && trim((string) ($row['T604CUFE'] ?? '')) === '' && trim((string) ($row['T604Cancelado'] ?? '')) !== 'S'): ?>
+    $missing_cufe = $is_invoice && trim((string) ($row['T604CUFE'] ?? '')) === '';
+    $imported = $is_invoice && trim((string) ($row['T604Digita'] ?? '')) === 'AGIL';
+    $connector_available = $send_cfg && connector_enabled();
+    $last_send_error = $send_cfg && $missing_cufe && !$imported && !$cancelled
+        ? connector_invoice_error(db_client(), $vals[0], $vals[1], $vals[2]) : null;
+    if ($missing_cufe):
+        $cufe_status = match (true) {
+            $imported => 'Importada de Ágil sin CUFE. SORI no la vuelve a enviar.',
+            $cancelled => 'La factura está anulada y no se puede enviar.',
+            !$connector_available => 'El envío electrónico no está habilitado.',
+            default => 'SORI aún no tiene un CUFE para esta factura.',
+        };
+    ?>
+        <p class="notice"><?= e('Sin CUFE. ' . $cufe_status) ?></p>
+        <?php if ($last_send_error !== null): ?>
+            <p class="error"><?= e('Último error de envío: ' . $last_send_error) ?></p>
+        <?php endif; ?>
+    <?php endif; ?>
+    <?php if ($connector_available && perm($module['id'], 'grabar') && $missing_cufe && !$imported && !$cancelled): ?>
         <form method="post" action="<?= e($send_cfg['ruta']) ?>" data-confirmar="<?= e('¿Enviar esta factura al proveedor de factura electrónica? Una vez enviada no se puede anular.') ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
             <?php foreach ($pk as $i => $_): ?>
                 <input type="hidden" name="k<?= $i ?>" value="<?= e($vals[$i]) ?>">
             <?php endforeach; ?>
-            <button type="submit" class="btn-small"><i class="fas fa-paper-plane"></i> <?= e($send_cfg['texto']) ?></button>
+            <button type="submit" class="btn-small"><i class="fas fa-paper-plane"></i> <?= e($last_send_error === null ? $send_cfg['texto'] : 'Reintentar envío electrónico') ?></button>
         </form>
     <?php endif; ?>
 
@@ -183,11 +218,11 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice): 
         </form>
     <?php endif; ?>
 
-    <?php $return_link = $screen['devolucion_cfg'] ?? null; if ($return_link && perm($module['id'], 'grabar')): ?>
-        <p><a class="btn-small" href="<?= e($return_link['ruta'] . '?' . http_build_query(['t' => $vals[2] ?? '', 'n' => $vals[3] ?? ''])) ?>"><i class="fas fa-rotate-left"></i> <?= e($return_link['texto']) ?></a></p>
+    <?php $return_link = $screen['devolucion_cfg'] ?? null; if ($purchase_actions && $return_link && perm($module['id'], 'grabar')): ?>
+        <p><a class="btn-small" href="<?= e($return_link['ruta'] . '?' . http_build_query(['anio' => $vals[1] ?? '', 't' => $vals[2] ?? '', 'n' => $vals[3] ?? ''])) ?>"><i class="fas fa-rotate-left"></i> <?= e($return_link['texto']) ?></a></p>
     <?php endif; ?>
 
-    <?php $payment_cfg = $screen['pago'] ?? null; if ($payment_cfg && perm($module['id'], 'grabar')): ?>
+    <?php $payment_cfg = $screen['pago'] ?? null; if ($purchase_actions && $payment_cfg && perm($module['id'], 'grabar')): ?>
         <p><a class="btn-small" href="<?= e($payment_cfg['ruta'] . '?' . http_build_query(['y' => $vals[1] ?? '', 't' => $vals[2] ?? '', 'n' => $vals[3] ?? ''])) ?>"><i class="fas fa-hand-holding-dollar"></i> <?= e($payment_cfg['texto']) ?></a></p>
     <?php endif; ?>
 

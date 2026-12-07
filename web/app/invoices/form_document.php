@@ -14,10 +14,16 @@ $registry_row = static function (string $item_code, string $quantity, string $va
     }
     ?>
             <tr class="registry"<?= $link !== '' ? ' data-remission-base="' . e($base) . '" data-remission-discount="' . e($unit_discount) . '" data-iva="' . e($rate) . '"' : '' ?>>
-                <td><input type="text" name="articulo[]" aria-label="<?= e('Código') ?>" list="lista-articulo" value="<?= e($item_code) ?>" maxlength="20" autocomplete="off" class="f-code"<?= $link !== '' ? ' readonly' : '' ?>>
+                <td><input type="text" name="articulo[]" aria-label="<?= e('Código, nombre o código de barras del artículo') ?>" value="<?= e($item_code) ?>" maxlength="20" autocomplete="off" class="f-code"<?= $link !== '' ? ' readonly' : '' ?>>
+                    <?php if ($link === ''): ?>
+                        <div class="f-suggestions" hidden>
+                            <select class="f-matches" aria-label="<?= e('Artículos encontrados') ?>"></select>
+                            <button type="button" class="btn-small f-pick"><?= e('Usar artículo') ?></button>
+                        </div>
+                    <?php endif; ?>
                     <?php if ($link !== ''): ?><input type="hidden" name="remision_linea[]" value="<?= e($link) ?>"><small><?= e('Remisión ' . explode(':', $link, 2)[0]) ?></small><?php endif; ?>
                 </td>
-                <td class="f-name"><?= e($name) ?></td>
+                <td><span class="f-name"><?= e($name) ?></span><small class="f-stock field-hint" role="status"></small></td>
                 <td><select name="bodega[]" aria-label="<?= e('Bodega') ?>" class="f-warehouse"<?= $can_change_warehouse ? '' : ' disabled' ?>><?php foreach ($options['bodegas'] as $b): ?><option value="<?= e(trim($b['codigo'])) ?>"<?= trim($b['codigo']) === $warehouse ? ' selected' : '' ?>><?= e(trim($b['codigo']) . ' ' . trim($b['nombre'])) ?></option><?php endforeach; ?></select></td>
                 <td><select name="lista[]" aria-label="<?= e('Lista') ?>" class="f-list"<?= $can_change_list ? '' : ' disabled' ?>><?php foreach ($options['listas'] as $li): ?><option value="<?= e(trim($li['codigo'])) ?>"<?= trim($li['codigo']) === $list ? ' selected' : '' ?>><?= e(trim($li['codigo'])) ?></option><?php endforeach; ?></select></td>
                 <td><input type="number" name="cantidad[]" aria-label="<?= e('Cantidad') ?>" value="<?= e($quantity) ?>" min="0" step="any" class="f-qty"></td>
@@ -25,14 +31,14 @@ $registry_row = static function (string $item_code, string $quantity, string $va
                 <td><input type="number" <?= $link === '' ? 'name="descuento[]"' : '' ?> aria-label="<?= e('Descuento') ?>" value="<?= e($desc) ?>" min="0" step="any" class="f-disc" readonly></td>
                 <td class="num f-vat">0</td>
                 <td class="num f-sub">0</td>
-                <td><button type="button" class="btn-small f-remove" title="<?= e('Quitar') ?>">×</button></td>
+                <td><button type="button" class="btn-small f-remove" aria-label="<?= e('Quitar artículo') ?>" title="<?= e('Quitar') ?>">×</button></td>
             </tr>
 <?php };
 ?>
 <div class="area-content">
     <a class="btn-small" href="/modulo/<?= e($module['id']) ?>"><?= e('← Volver a') ?> <?= e($module['nombre']) ?></a>
     <h2><i class="fas <?= e($module['icono']) ?>"></i> <?= e($document['titulo']) ?></h2>
-    <?php if ($error): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
+    <?php if ($error): ?><p class="error" role="alert"><?= e($error) ?></p><?php endif; ?>
 
     <?php if ($from_remission && count($o['remision_opciones'] ?? []) > 1): ?>
         <form method="get" action="/modulo/facturas/nuevo" class="search">
@@ -138,7 +144,6 @@ $registry_row = static function (string $item_code, string $quantity, string $va
             <?php endif; ?>
         </div>
         <datalist id="lista-tercero"></datalist>
-        <datalist id="lista-articulo"></datalist>
 
         <h3><?= e($document['articulos']) ?></h3>
         <div class="table-wrap">

@@ -665,6 +665,17 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
             }
             $pdo->beginTransaction();
             $purchases = ['documents' => 0, 'lines' => 0, 'no_header' => 0, 'total' => 0.0];
+            $payment_terms = [];
+            $payment_codes = [];
+            $next_payment_code = 1000;
+            foreach ($pdo->query('SELECT T616Codigo, T616DiasInc, T616Cartera FROM T616TIPOFORMAPAGO ORDER BY CAST(T616Codigo AS UNSIGNED), T616Codigo') as $payment) {
+                $code = trim((string) $payment['T616Codigo']);
+                $payment_codes[$code] = true;
+                $term = (int) $payment['T616DiasInc'];
+                if ($payment['T616Cartera'] === 'S' && $term > 0) {
+                    $payment_terms[$term] ??= $code;
+                }
+            }
             $pkeys = [];
             $pnit = [];
             $pdate = [];
@@ -687,26 +698,48 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                 $subtotal = money($r['comsubt']);
                 $vat = money($r['comiva']);
                 // The amount owed in the payables file is the real total of the purchase; what is missing from subtotal plus VAT was a discount
-                $withheld = money($r['comretfte']) + money($r['comretiva']) + money($r['comretica']);
+                $withholding_income = money($r['comretfte']);
+                $withholding_rate = $withholding_income > 0 ? money($r['comretpor']) : 0.0;
+                $withheld = $withholding_income + money($r['comretiva']) + money($r['comretica']);
                 $payable = isset($owed[$key]) ? money($owed[$key][2]) + $withheld : $subtotal + $vat;
                 $discount = max(0.0, $subtotal + $vat - $payable);
                 $texts = ['T611ValorBase' => fit($subtotal, $plimit['T611ValorBase'], 4), 'T611ValorIVA' => fit($vat, $plimit['T611ValorIVA'], 2),
-                    'T611ValorTtFactura' => fit($subtotal + $vat - $discount, $plimit['T611ValorTtFactura'], 4), 'T611ValorDescuento' => fit($discount, $plimit['T611ValorDescuento'], 2), 'T611ValorReteRenta' => fit(money($r['comretfte']), $plimit['T611ValorReteRenta'], 2),
+                    'T611ValorTtFactura' => fit($subtotal + $vat - $discount, $plimit['T611ValorTtFactura'], 4), 'T611ValorDescuento' => fit($discount, $plimit['T611ValorDescuento'], 2), 'T611ValorReteRenta' => fit($withholding_income, $plimit['T611ValorReteRenta'], 2),
+                    'T611PorcRenta' => fit($withholding_rate, $plimit['T611PorcRenta'], 2),
                     'T611ValorReteIVA' => fit(money($r['comretiva']), $plimit['T611ValorReteIVA'], 2), 'T611ValorReteICA' => fit(money($r['comretica']), $plimit['T611ValorReteICA'], 2)];
                 if (in_array(null, $texts, true)) {
                     $rejected[] = ['compra', $r['prfcod'] . '-' . $number, 'un valor no cabe en la columna'];
                     continue;
                 }
+                $days = (int) $r['complazo'];
+                if ($days > 999) {
+                    $rejected[] = ['compra', $r['prfcod'] . '-' . $number, 'el plazo supera los 999 días admitidos'];
+                    continue;
+                }
+                if ($days > 0 && !isset($payment_terms[$days])) {
+                    while (isset($payment_codes[$next_payment_code])) {
+                        $next_payment_code++;
+                    }
+                    $code = (string) $next_payment_code++;
+                    insert_row($pdo, 'T616TIPOFORMAPAGO', [
+                        'T616Codigo' => $code, 'T616Nombre' => $days === 1 ? '1 DIA' : $days . ' DIAS',
+                        'T616DiasInc' => (string) $days, 'T616Cartera' => 'S',
+                    ]);
+                    $payment_terms[$days] = $code;
+                    $payment_codes[$code] = true;
+                }
                 $pkeys[$key] = $year;
                 $pnit[$key] = $r['ternit'];
                 $pdate[$key] = $r['comfecha'];
-                $pdebt[$key] = $payable - $withheld;
+                $cancelled = $r['comestado'] === '1';
+                if (!$cancelled) {
+                    $pdebt[$key] = $payable - $withheld;
+                }
                 $taken[$year . '|' . $number] = true;
-                $days = (int) $r['complazo'];
                 $row = array_merge($doc_default, $texts, [
                     'T611CodEmpresa' => $company, 'T611Agno' => $year, 'T611TipoTransaccion' => $type, 'T611NumeroDoc' => $number, 'T611Fecha' => $r['comfecha'],
-                    'T611CodProveedor' => $r['ternit'], 'T611FormaPago' => $days > 0 ? ($days >= 60 ? '3' : '2') : '1', 'T611FechaVence' => $date->modify("+$days days")->format('d/m/Y'),
-                    'T611NumFactura' => fit((int) $r['comfacpro'], $plimit['T611NumFactura'], 0) ?? $number, 'T611Anular' => 'N', 'T611Digita' => 'AGIL', 'T611Moneda' => 'COP',
+                    'T611CodProveedor' => $r['ternit'], 'T611FormaPago' => $days > 0 ? $payment_terms[$days] : '1', 'T611FechaVence' => $date->modify("+$days days")->format('d/m/Y'),
+                    'T611NumFactura' => fit((int) $r['comfacpro'], $plimit['T611NumFactura'], 0) ?? $number, 'T611Anular' => $cancelled ? 'S' : 'N', 'T611Digita' => 'AGIL', 'T611Moneda' => 'COP',
                 ]);
                 $batch[] = array_values($row);
                 $purchases['documents']++;
@@ -727,9 +760,15 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                 }
                 $quantity = money($r['comcant']);
                 $cost = money($r['comvlr']);
+                $gross = $quantity * $cost;
+                $rate = money($r['comiva']);
+                $discount = money($r['comdesvlr']);
+                if ($discount === 0.0) {
+                    $discount = round($gross * money($r['comdes']) / 100, 2);
+                }
                 $texts = ['T612Cantidad' => fit($quantity, $plimit['T612Cantidad'], 4), 'T612ValorArticulo' => fit($cost, $plimit['T612ValorArticulo'], 4),
-                    'T612ValorVenta' => fit($cost, $plimit['T612ValorVenta'], 4), 'T612ValorDescuento' => fit(money($r['comdes']), $plimit['T612ValorDescuento'], 2),
-                    'T612ValorIVA' => fit(money($r['comiva']), $plimit['T612ValorIVA'], 2)];
+                    'T612ValorVenta' => fit($cost, $plimit['T612ValorVenta'], 4), 'T612ValorDescuento' => fit($discount, $plimit['T612ValorDescuento'], 2),
+                    'T612PorcIVA' => fit($rate, $plimit['T612PorcIVA'], 2), 'T612ValorIVA' => fit(round(($gross - $discount) * $rate / 100, 2), $plimit['T612ValorIVA'], 2)];
                 if (in_array(null, $texts, true)) {
                     $rejected[] = ['línea de compra', $key . '/' . (int) $r['comconse'], 'un valor no cabe en la columna'];
                     continue;
@@ -802,6 +841,11 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                     $total = money($r['devsubt']) - money($r['devdes']) + money($r['deviva']);
                     $texts = ['T611ValorBase' => fit(money($r['devsubt']), $plimit['T611ValorBase'], 4), 'T611ValorIVA' => fit(money($r['deviva']), $plimit['T611ValorIVA'], 2),
                         'T611ValorDescuento' => fit(money($r['devdes']), $plimit['T611ValorDescuento'], 2), 'T611ValorTtFactura' => fit($total, $plimit['T611ValorTtFactura'], 4)];
+                    if ($rtype === '3') {
+                        $texts['T611ValorReteRenta'] = fit(money($r['devrfte']), $plimit['T611ValorReteRenta'], 2);
+                        $texts['T611ValorReteIVA'] = fit(money($r['devriva']), $plimit['T611ValorReteIVA'], 2);
+                        $texts['T611ValorReteICA'] = fit(money($r['devrica']), $plimit['T611ValorReteICA'], 2);
+                    }
                     if (in_array(null, $texts, true)) {
                         $rejected[] = ['devolución', $r['prfcod'] . '-' . $number, 'un valor no cabe en la columna'];
                         continue;
@@ -810,7 +854,8 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                     $rkeys[$number] = $date->format('Y');
                     $row = array_merge($doc_default, $texts, [
                         'T611CodEmpresa' => $company, 'T611Agno' => $date->format('Y'), 'T611TipoTransaccion' => $rtype, 'T611NumeroDoc' => $number, 'T611Fecha' => $r['devfec'],
-                        'T611CodProveedor' => $r['tercod'], 'T611FormaPago' => '1', 'T611FechaVence' => $r['devfec'], 'T611Prefijo' => $rtype === '6' ? $r[$ref_prefix] : $type,
+                        'T611CodProveedor' => $r['tercod'], 'T611Concepto' => $rtype === '3' && $r['devobs'] !== '' ? $r['devobs'] : ' ',
+                        'T611FormaPago' => '1', 'T611FechaVence' => $r['devfec'], 'T611Prefijo' => $rtype === '6' ? $r[$ref_prefix] : $type,
                         'T611NumFactura' => (string) (int) $r[$ref_number], 'T611Anular' => $r['devestado'] === '' ? 'N' : 'S', 'T611Digita' => 'AGIL', 'T611Moneda' => 'COP',
                     ]);
                     $batch[] = array_values($row);
@@ -830,9 +875,18 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                     }
                     $quantity = money($r['devcant']);
                     $base = money($r['devvlrbas']);
+                    $gross = $quantity * $base;
+                    $discount = 0.0;
+                    if ($rtype === '3') {
+                        $discount = money($r['devdesvlr']);
+                        if ($discount === 0.0) {
+                            $discount = round($gross * money($r['devdespor']) / 100, 2);
+                        }
+                    }
+                    $rate = money($r['devivapor']);
                     $texts = ['T612Cantidad' => fit($quantity, $plimit['T612Cantidad'], 4), 'T612ValorArticulo' => fit($base, $plimit['T612ValorArticulo'], 4),
-                        'T612ValorVenta' => fit($base, $plimit['T612ValorVenta'], 4), 'T612PorcIVA' => fit(money($r['devivapor']), $plimit['T612PorcIVA'], 2),
-                        'T612ValorIVA' => fit(round($quantity * $base * money($r['devivapor']) / 100, 2), $plimit['T612ValorIVA'], 2)];
+                        'T612ValorVenta' => fit($base, $plimit['T612ValorVenta'], 4), 'T612ValorDescuento' => fit($discount, $plimit['T612ValorDescuento'], 2),
+                        'T612PorcIVA' => fit($rate, $plimit['T612PorcIVA'], 2), 'T612ValorIVA' => fit(round(($gross - $discount) * $rate / 100, 2), $plimit['T612ValorIVA'], 2)];
                     if (in_array(null, $texts, true)) {
                         continue;
                     }

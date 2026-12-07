@@ -42,7 +42,7 @@ $yq = '?a=' . urlencode($year);
             <tr><td><?= e($p['numero']) ?></td><td><?= e(trim($p['fecha'])) ?></td><td><?= e(trim($p['nit'])) ?></td><td><?= e(trim($p['banco'])) ?></td><td><?= e((string) ($p['causacion'] ?? e('Directo'))) ?></td>
                 <td class="num"><?= e($money((float) $p['valor'])) ?></td><td><?= $p['anulado'] === 'S' ? e('Anulado') : e('Vigente') ?></td>
                 <td><?php if ($writes && perm('gastos', 'anular') && $p['anulado'] !== 'S'): ?>
-                    <form method="post" action="/gastos/anular-pago" data-confirmar="<?= e('¿Anular este pago? La causación vuelve a quedar pendiente.') ?>"><?= $token ?>
+                    <form method="post" action="/gastos/anular-pago" data-confirmar="<?= e('Pago ' . $p['numero'] . '. ¿Anular este pago? La causación vuelve a quedar pendiente.') ?>"><?= $token ?>
                         <input type="hidden" name="anio" value="<?= e($year) ?>"><input type="hidden" name="numero" value="<?= e($p['numero']) ?>"><button class="btn-small"><?= e('Anular') ?></button></form>
                 <?php endif; ?></td></tr>
         <?php endforeach; ?>
@@ -90,7 +90,7 @@ $yq = '?a=' . urlencode($year);
     <?php if ($writes && $cause['pago'] === null): ?>
         <p><a class="btn-principal" href="/gastos/pagar?a=<?= e(urlencode($year)) ?>&n=<?= e(urlencode($cause['T125Numero'])) ?>"><?= e('Pagar esta causación') ?></a></p>
         <?php if (perm('gastos', 'anular')): ?>
-        <form method="post" action="/gastos/anular" data-confirmar="<?= e('¿Anular esta causación? Se borra su documento contable.') ?>"><?= $token ?>
+        <form method="post" action="/gastos/anular" data-confirmar="<?= e('Causación ' . $cause['T125Numero'] . '. ¿Anular esta causación? Se borra su documento contable.') ?>"><?= $token ?>
             <input type="hidden" name="anio" value="<?= e($year) ?>"><input type="hidden" name="numero" value="<?= e($cause['T125Numero']) ?>"><button class="btn-small"><i class="fas fa-ban"></i> <?= e('Anular causación') ?></button></form>
         <?php endif; ?>
     <?php endif; ?>

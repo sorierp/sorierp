@@ -71,7 +71,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
     <form class="search" method="get" action="/hotel/reservas">
         <input type="text" name="q" data-suggest="/api/sugerir-reservas" autocomplete="off" value="<?= e($q) ?>" placeholder="<?= e('Número, documento o nombre') ?>" maxlength="60">
         <script src="/resources/search_bar.js?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/search_bar.js') ?>"></script>
-        <button class="btn-small"><?= e('Buscar') ?></button>
+        <button class="btn-small"><?= e('Filtrar') ?></button>
     </form>
     <table class="content-table">
         <thead><tr><th><?= e('Número') ?></th><th><?= e('Estado') ?></th><th><?= e('Cliente') ?></th><th><?= e('Llegada') ?></th><th><?= e('Salida') ?></th><th><?= e('Habitaciones') ?></th><th></th></tr></thead>

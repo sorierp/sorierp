@@ -3,7 +3,7 @@
 // the purchase is a document of an entry type (T611 with lines in T612), the quantities enter the
 // stock totals and, when the company posts online, the accounting document debits the stock accounts by rate
 // and the tax, and credits the payment method minus the income tax withholding.
-// Discounts, freight and the other withholdings are not supported: the form does not offer them.
+// Freight and the other withholdings are not supported: the form does not offer them.
 // FILE: app/purchases/purchase.php
 declare(strict_types=1);
 
@@ -71,7 +71,7 @@ function purchase_post(PDO $bd, string $company_id, string $type, string $suppli
             throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
         }
         $acct = trim((string) $c["T620Cuenta$idx"]);
-        $debits[$acct] = ($debits[$acct] ?? 0.0) + $l['cantidad'] * $l['costo'];
+        $debits[$acct] = ($debits[$acct] ?? 0.0) + ($l['base_neta'] ?? $l['cantidad'] * $l['costo']);
         if ($l['iva'] > 0) {
             $tax_account = trim((string) $c["T620CuentaImp$idx"]);
             if ($tax_account === '') {
@@ -116,12 +116,16 @@ function purchase_post(PDO $bd, string $company_id, string $type, string $suppli
     post_document($bd, $company_id, $year, $document_type, $num, $date, 'FACTURACIO', ' ', ' ', $rows);
 }
 
-function purchase_lines(PDO $bd, string $company_id, array $input): array
+function purchase_lines(PDO $bd, string $company_id, array $input, bool $allow_discount = false): array
 {
     foreach (['articulo', 'cantidad', 'valor', 'iva'] as $clave) {
         if (!isset($input[$clave]) || !is_array($input[$clave])) {
             return ['error' => 'Agregue al menos un ítem.'];
         }
+    }
+    $discounts = $allow_discount ? ($input['descuento'] ?? []) : [];
+    if (!is_array($discounts)) {
+        return ['error' => 'Descuento de compra no válido.'];
     }
     // The whole purchase enters one warehouse: the one chosen, or the general warehouse 00
     $warehouse = field($input['bodega'] ?? '') ?: '00';
@@ -140,7 +144,9 @@ function purchase_lines(PDO $bd, string $company_id, array $input): array
     foreach ($item_codes as $i => $item_code) {
         $n = $i + 1;
         $item_code = field($item_code);
-        if ($item_code === '' && field($input['cantidad'][$i] ?? '') === '' && field($input['valor'][$i] ?? '') === '') {
+        $discount_input = $discounts[$i] ?? '';
+        if ($item_code === '' && field($input['cantidad'][$i] ?? '') === '' && field($input['valor'][$i] ?? '') === ''
+            && $discount_input === '') {
             continue;
         }
         $sel->execute([$company_id, $item_code]);
@@ -154,6 +160,12 @@ function purchase_lines(PDO $bd, string $company_id, array $input): array
         if ($quantity === null || $quantity > 99999 || $cost === null || $cost > 999999999 || $rate === null || $rate > 100) {
             return ['error' => str_replace('{n}', (string) $n, 'Cantidad, valor o IVA no válido en el ítem {n}.')];
         }
+        $gross = $quantity * $cost;
+        $discount = $discount_input === '' ? 0.0 : (is_scalar($discount_input) ? decimal_pos($discount_input, true) : null);
+        if ($discount === null || $discount !== round($discount, 2) || $discount > $gross) {
+            return ['error' => str_replace('{n}', (string) $n, 'Descuento no válido en el ítem {n}.')];
+        }
+        $net = $gross - $discount;
         // Optional sale price: updates the value of an item list (VAT included), without changing its tax
         $sale_list = field($input['lista_venta'][$i] ?? '');
         $sale_price = null;
@@ -168,7 +180,8 @@ function purchase_lines(PDO $bd, string $company_id, array $input): array
             }
         }
         $lines[] = [
-            'codigo_articulo' => $item_code, 'cantidad' => $quantity, 'costo' => $cost, 'tarifa' => $rate, 'iva' => round($quantity * $cost * $rate / 100, 2),
+            'codigo_articulo' => $item_code, 'cantidad' => $quantity, 'costo' => $cost, 'tarifa' => $rate, 'iva' => round($net * $rate / 100, 2),
+            'descuento' => $discount, 'base_neta' => $net,
             'bodega' => $warehouse, 'tipo' => (string) $t, 'lista_venta' => $sale_list, 'precio_venta' => $sale_price,
         ];
     }
@@ -232,18 +245,21 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
     $st->execute([$company_id]);
     $online = ($st->fetchColumn() ?: 'N') !== 'S';
 
-    $items = purchase_lines($bd, $company_id, $input);
+    $items = purchase_lines($bd, $company_id, $input, true);
     if (isset($items['error'])) {
         return $items;
     }
     $lines = $items['lineas'];
     $base_total = 0.0;
     $vat_total = 0.0;
+    $discount_total = 0.0;
     foreach ($lines as $l) {
         $base_total += $l['cantidad'] * $l['costo'];
         $vat_total += $l['iva'];
+        $discount_total += $l['descuento'];
     }
-    $withholding_amount = round($base_total * $withholding / 100, 2);
+    $net_total = $base_total - $discount_total;
+    $withholding_amount = round($net_total * $withholding / 100, 2);
 
     $lock = number_lock($bd, 'compra', $company_id, $type);
     if ($lock === null) {
@@ -281,7 +297,7 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
         $header = [
             'T611CodEmpresa' => $company_id, 'T611Agno' => $year, 'T611TipoTransaccion' => $type, 'T611NumeroDoc' => $num, 'T611Fecha' => $date,
             'T611CodProveedor' => $tax_id, 'T611ValorBase' => num_legacy($base_total, 4), 'T611ValorIVA' => num_legacy($vat_total, 2),
-            'T611ValorDescuento' => '0', 'T611ValorTtFactura' => num_legacy($base_total + $vat_total, 4), 'T611FormaPago' => $payment,
+            'T611ValorDescuento' => num_legacy($discount_total, 2), 'T611ValorTtFactura' => num_legacy($net_total + $vat_total, 4), 'T611FormaPago' => $payment,
             'T611FechaVence' => $due, 'T611Concepto' => ' ', 'T611Prefijo' => ' ', 'T611NumFactura' => $invoice, 'T611Anular' => 'N',
             'T611FechaPago' => ' ', 'T611ValorReteRenta' => num_legacy($withholding_amount, 2), 'T611ValorReteIVA' => '0', 'T611ValorReteICA' => '0',
             'T611PorcRenta' => num_legacy($withholding, 2), 'T611PorcIVA' => '0', 'T611PorcICA' => '0', 'T611Consecutivo' => ' ', 'T611Digita' => $typed_by,
@@ -296,7 +312,7 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
         foreach ($lines as $i => $l) {
             $mov = [
                 'T612CodEmpresa' => $company_id, 'T612Agno' => $year, 'T612TipoTransaccion' => $type, 'T612NumeroDoc' => $num, 'T612CodArticulo' => $l['codigo_articulo'],
-                'T612Cantidad' => num_legacy($l['cantidad'], 4), 'T612ValorArticulo' => num_legacy($l['costo'], 4), 'T612ValorDescuento' => '0',
+                'T612Cantidad' => num_legacy($l['cantidad'], 4), 'T612ValorArticulo' => num_legacy($l['costo'], 4), 'T612ValorDescuento' => num_legacy($l['descuento'], 2),
                 'T612ValorIVA' => num_legacy($l['iva'], 2), 'T612SubCodConcepto' => ' ', 'T612Consecutivo' => (string) ($i + 1),
                 'T612CodCentro' => $l['bodega'], 'T612PorcIVA' => num_legacy($l['tarifa'], 2), 'T612Digita' => $typed_by,
                 'T612ValorVenta' => num_legacy($l['costo'], 4), 'T612CodMetro2' => ' ', 'T612NumMetro2' => ' ', 'T612ValorFlete' => '0',
@@ -307,7 +323,7 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
             $bd->prepare('INSERT INTO T612MOVIMIENTO (' . implode(', ', array_keys($mov)) . ') VALUES (' . implode(', ', array_fill(0, count($mov), '?')) . ')')
                 ->execute(array_values($mov));
             if ($l['tipo'] === '1') {
-                $last_cost->execute([num_legacy($l['costo'], 4), $company_id, $l['codigo_articulo']]);
+                $last_cost->execute([num_legacy($l['base_neta'] / $l['cantidad'], 4), $company_id, $l['codigo_articulo']]);
             }
         }
         stock_in($bd, $company_id, $lines);
@@ -416,7 +432,8 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
 
         // Stock: what the purchase brought must still be there
         $st = $bd->prepare(
-            'SELECT m.T612CodArticulo AS codigo_articulo, m.T612Cantidad AS cantidad, m.T612ValorArticulo AS costo, TRIM(m.T612CodCentro) AS bodega, m.T612PorcIVA AS tarifa,
+            'SELECT m.T612CodArticulo AS codigo_articulo, m.T612Cantidad AS cantidad, m.T612ValorArticulo AS costo, m.T612ValorDescuento AS descuento,
+                    TRIM(m.T612CodCentro) AS bodega, m.T612PorcIVA AS tarifa,
                     (SELECT TRIM(c.T603Tipo) FROM T603CONCEPTO c WHERE c.T603CodEmpresa = m.T612CodEmpresa AND c.T603Codigo = m.T612CodArticulo LIMIT 1) AS articulo_tipo
              FROM T612MOVIMIENTO m WHERE m.T612CodEmpresa = ? AND m.T612Agno = ? AND m.T612TipoTransaccion = ? AND m.T612NumeroDoc = ?
              ORDER BY CAST(m.T612Consecutivo AS UNSIGNED)'
@@ -449,7 +466,7 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
             $r = $sel->fetch();
             $upd->execute([
                 num_legacy(max(0.0, (float) $r['T637CantEntrada'] - (float) $l['cantidad']), 4),
-                num_legacy(max(0.0, (float) $r['T637TotalEntrada'] - (float) $l['cantidad'] * (float) $l['costo']), 4),
+                num_legacy(max(0.0, (float) $r['T637TotalEntrada'] - ((float) $l['cantidad'] * (float) $l['costo'] - (float) $l['descuento'])), 4),
                 $company_id, $l['codigo_articulo'], $center,
             ]);
         }

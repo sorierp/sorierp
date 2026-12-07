@@ -42,6 +42,9 @@ function connector_payload(PDO $bd, string $company_id, string $doc_prefix, stri
     if (payload_text($invoice['T604CUFE']) !== '') {
         throw new RuntimeException('The invoice was already sent');
     }
+    if (payload_text($invoice['T604Digita'] ?? '') === 'AGIL') {
+        throw new RuntimeException('The invoice was imported from Agil');
+    }
     $st = $bd->prepare('SELECT * FROM T10EMPRESA WHERE T10CodEmpresa = ? LIMIT 1');
     $st->execute([$company_id]);
     $company = $st->fetch() ?: [];

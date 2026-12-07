@@ -379,7 +379,7 @@ if ($route === '/api/buscar') {
     if ($q !== '' && text_len($q) <= 60) {
         $res = match ($type) {
             'tercero' => find_contacts(db_client(), $q),
-            'articulo' => find_items(db_client(), $q, field($_GET['lista'] ?? '') ?: '1'),
+            'articulo' => find_items(db_client(), $q, field($_GET['lista'] ?? '') ?: '1', field($_GET['bodega'] ?? '')),
             default => [],
         };
     }
@@ -1261,7 +1261,9 @@ if ($route === '/modulo/compras/devolucion') {
     $module = current(array_filter($modules, static fn($x) => $x['id'] === 'compras'));
     $prior = null;
     $error = null;
-    $q = ['t' => field($_GET['t'] ?? $_POST['tipo'] ?? ''), 'n' => field($_GET['n'] ?? $_POST['numero'] ?? '')];
+    $q = ['t' => field($_GET['t'] ?? $_GET['k2'] ?? $_POST['tipo'] ?? ''),
+        'n' => field($_GET['n'] ?? $_GET['k3'] ?? $_POST['numero'] ?? ''),
+        'anio' => field($_GET['anio'] ?? $_GET['k1'] ?? $_POST['anio'] ?? '')];
     if ($method === 'POST') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
@@ -1276,7 +1278,7 @@ if ($route === '/modulo/compras/devolucion') {
             $prior = $_POST;
         }
     }
-    $purchase = $q['t'] !== '' && $q['n'] !== '' ? purchase_doc(db_client(), company_code(db_client()), $q['t'], $q['n']) : null;
+    $purchase = $q['t'] !== '' && $q['n'] !== '' ? purchase_doc(db_client(), company_code(db_client()), $q['t'], $q['n'], $q['anio']) : null;
     $lines = $purchase ? debitnote_lines(db_client(), company_code(db_client()), $purchase) : [];
     view('purchases/form_debitnote', ['u' => $u, 'module' => $module, 'options' => purchase_options(db_client()), 'purchase' => $purchase, 'lines' => $lines, 'q' => $q, 'prior' => $prior, 'error' => $error]);
     exit;

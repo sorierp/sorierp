@@ -279,7 +279,7 @@ function stock_move(PDO $bd, string $company_id, array $items, string $side, int
             continue;
         }
         $quantity = (float) $it['cantidad'];
-        $value = $quantity * (float) $it['costo'];
+        $value = $it['base_neta'] ?? $quantity * (float) $it['costo'];
         $sel->execute([$company_id, $it['codigo_articulo'], $it['bodega']]);
         $r = $sel->fetch();
         if ($r) {

@@ -63,3 +63,14 @@ CREATE TABLE IF NOT EXISTS SORI_BONOREINTEGRO (
     PRIMARY KEY (Empresa, Agno, Numero),
     KEY (Empresa, Bono)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Source purchase line of each supplier return line.
+CREATE TABLE IF NOT EXISTS SORI_DEVCOMPRADET (
+    Empresa         varchar(5)  NOT NULL,
+    AgnoDevolucion  varchar(4)  NOT NULL,
+    Devolucion      varchar(20) NOT NULL,
+    LineaDevolucion varchar(5)  NOT NULL,
+    AgnoCompra      varchar(4)  NOT NULL,
+    LineaCompra     varchar(5)  NOT NULL,
+    PRIMARY KEY (Empresa, AgnoDevolucion, Devolucion, LineaDevolucion)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

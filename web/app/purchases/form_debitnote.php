@@ -3,6 +3,7 @@
 // FILE: app/purchases/form_debitnote.php
 $o = $prior ?? [];
 $message = null;
+$format_qty = static fn(float $quantity): string => rtrim(rtrim(num_format($quantity, 4), '0'), ',');
 if ($purchase) {
     if ($purchase['anulado'] === 'S') {
         $message = 'La compra está anulada.';
@@ -23,6 +24,7 @@ if ($purchase) {
         <?php endforeach; ?>
         </select>
         <input type="text" name="n" value="<?= e($q['n']) ?>" placeholder="<?= e('Número de compra') ?>" maxlength="10">
+        <?php if ($q['anio'] !== ''): ?><input type="hidden" name="anio" value="<?= e($q['anio']) ?>"><?php endif; ?>
         <button type="submit" class="btn-small"><?= e('Buscar compra') ?></button>
     </form>
 
@@ -35,7 +37,7 @@ if ($purchase) {
             <tr><th><?= e('Proveedor') ?></th><td><?= e($purchase['nombre']) ?></td></tr>
             <tr><th><?= e('Factura del proveedor') ?></th><td><?= e($purchase['factura']) ?></td></tr>
             <tr><th><?= e('Fecha') ?></th><td><?= e($purchase['fecha']) ?></td></tr>
-            <tr><th><?= e('Total') ?></th><td><?= e(num_format((float) $purchase['total'])) ?></td></tr>
+            <tr><th><?= e('Total') ?></th><td><?= e(value_format((string) $purchase['total'], 'dinero')) ?></td></tr>
         </table>
         </div>
 
@@ -46,6 +48,7 @@ if ($purchase) {
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
             <input type="hidden" name="tipo" value="<?= e($purchase['tipo']) ?>">
             <input type="hidden" name="numero" value="<?= e($purchase['numero']) ?>">
+            <input type="hidden" name="anio" value="<?= e($purchase['documento_anio']) ?>">
             <div class="form-grid">
                 <label><?= e('Fecha') ?>
                     <input type="text" name="fecha" value="<?= e((string) ($o['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa">
@@ -57,18 +60,22 @@ if ($purchase) {
                     <?php endforeach; ?>
                     </select>
                 </label>
+                <label><?= e('Motivo de la devolución') ?>
+                    <input type="text" name="concepto" value="<?= e(field($o['concepto'] ?? '')) ?>" maxlength="255">
+                </label>
             </div>
             <div class="table-wrap">
             <table class="content-table">
                 <thead><tr>
-                    <th><?= e('Ítem') ?></th><th><?= e('Comprado') ?></th><th><?= e('Devuelto') ?></th><th><?= e('Cantidad a devolver') ?></th>
+                    <th><?= e('Ítem') ?></th><th><?= e('Comprado') ?></th><th><?= e('Descuento de la línea') ?></th><th><?= e('Devuelto') ?></th><th><?= e('Cantidad a devolver') ?></th>
                 </tr></thead>
                 <tbody>
                 <?php foreach ($lines as $l): ?>
                     <tr>
                         <td><?= e(trim((string) $l['codigo_articulo']) . ' ' . trim((string) $l['nombre'])) ?></td>
-                        <td><?= e(num_format((float) $l['cantidad'])) ?></td>
-                        <td><?= e(num_format((float) $l['devuelto'])) ?></td>
+                        <td><?= e($format_qty((float) $l['cantidad'])) ?></td>
+                        <td><?= e(value_format((string) $l['descuento'], 'dinero')) ?></td>
+                        <td><?= e($l['sin_vinculo'] ? $format_qty($l['devuelto_producto']) . ' ' . e('del artículo') : $format_qty($l['devuelto'])) ?></td>
                         <td><input type="number" name="cantidad[<?= e(trim((string) $l['linea_no'])) ?>]" value="<?= e((string) ($o['cantidad'][trim((string) $l['linea_no'])] ?? '')) ?>" min="0" step="any"></td>
                     </tr>
                 <?php endforeach; ?>

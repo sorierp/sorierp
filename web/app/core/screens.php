@@ -127,7 +127,10 @@ return [
             ['Forma de pago', 'p.T616Nombre'],
             ['Total', 'f.T604Total', 'dinero'],
             ['IVA', 'f.T604TotalIVA', 'dinero'],
-            ['CUFE', "IF(TRIM(f.T604CUFE) <> '', 'Sí', 'No')"],
+            ['CUFE', "CASE WHEN TRIM(f.T604CUFE) <> '' THEN 'Sí'
+                WHEN TRIM(f.T604Digita) = 'AGIL' THEN 'Importada sin CUFE'
+                WHEN TRIM(f.T604Cancelado) = 'S' THEN 'Anulada sin CUFE'
+                ELSE 'Sin CUFE registrado' END"],
         ],
         'busqueda' => ['f.T604NumFactura', 'f.T604Prefijo', 'f.T604CodTercero', 't.T12RazonSocial', 't.T12Nombre', 't.T12Apellido'],
         'orden' => date_sql('f.T604Fecha') . ' DESC, CAST(f.T604NumFactura AS UNSIGNED) DESC',

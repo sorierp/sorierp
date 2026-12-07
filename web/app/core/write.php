@@ -54,19 +54,21 @@ function vat_rate(?string $type, ?string $value): float
 }
 
 // Items found by code or name, with the price of list 1 (VAT included)
-function find_items(PDO $bd, string $q, string $list = '1'): array
+function find_items(PDO $bd, string $q, string $list = '1', string $warehouse = ''): array
 {
     $like = '%' . addcslashes($q, '%_\\') . '%';
     $st = $bd->prepare(
-        "SELECT c.T603Codigo AS codigo, c.T603Nombre AS nombre, c.T603ActivaValor AS precio_libre,
-                c.T603ActivaDescuento AS descuento_libre, l.T630Valor AS valor, l.T630ValorIVA AS iva, l.T630CodTipoIVA AS iva_tipo
+        "SELECT c.T603Codigo AS codigo, c.T603Nombre AS nombre, c.T603Detalle AS detalle, c.T603ActivaValor AS precio_libre,
+                c.T603ActivaDescuento AS descuento_libre, l.T630Valor AS valor, l.T630ValorIVA AS iva, l.T630CodTipoIVA AS iva_tipo,
+                (SELECT SUM(" . num_sql('s.T637CantEntrada') . ' - ' . num_sql('s.T637CantSalida') . ") FROM T637TOTALES s
+                  WHERE s.T637CodEmpresa = c.T603CodEmpresa AND s.T637CodConcepto = c.T603Codigo AND s.T637CodCentro = ?) AS existencia
          FROM T603CONCEPTO c
          LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada
               AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
          WHERE c.T603CodEmpresa = ? AND c.T603Imprimir <> 'N' AND (c.T603Codigo LIKE ? OR c.T603Nombre LIKE ? OR c.T603Detalle LIKE ?)
          ORDER BY (c.T603Codigo = ?) DESC, c.T603Nombre LIMIT 20"
     );
-    $st->execute([$list, company_code($bd), $like, $like, $like, $q]);
+    $st->execute([$warehouse, $list, company_code($bd), $like, $like, $like, $q]);
     $output = [];
     foreach ($st->fetchAll() as $r) {
         $output[] = [
@@ -76,6 +78,8 @@ function find_items(PDO $bd, string $q, string $list = '1'): array
             'iva' => vat_rate($r['iva_tipo'], $r['iva']),
             'precio_libre' => $r['precio_libre'] === 'S',
             'descuento_libre' => $r['descuento_libre'] === 'S',
+            'coincide_barra' => in_array($q, array_map('trim', explode(',', (string) $r['detalle'])), true),
+            'existencia' => $r['existencia'] === null ? null : (float) $r['existencia'],
         ];
     }
     return $output;
@@ -196,6 +200,13 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
     $warehouses = array_column($line_options['bodegas'], 'codigo');
     $lists = array_column($line_options['listas'], 'codigo');
     $codes = $input['articulo'];
+    if (!$from_remission && count($codes) > 1) {
+        $last = count($codes) - 1;
+        if ($codes[$last] === '' && ($input['cantidad'][$last] ?? null) === '1'
+            && ($input['valor'][$last] ?? null) === '' && ($input['descuento'][$last] ?? null) === '0') {
+            array_pop($codes);
+        }
+    }
     if (!$codes) {
         return ['error' => 'Agregue al menos un ítem.'];
     }

@@ -31,14 +31,14 @@ $who = user();
     </div>
 
     <?php if (!empty($_SESSION['aviso'])): ?>
-        <p class="notice"><i class="fas fa-circle-info"></i> <?= e($_SESSION['aviso']) ?></p>
+        <p class="notice" role="status"><i class="fas fa-circle-info"></i> <?= e($_SESSION['aviso']) ?></p>
         <?php unset($_SESSION['aviso']); ?>
     <?php endif; ?>
 
     <?php if ($who && $who['codigo_cliente'] !== null && empty($home_page)): ?>
     <form class="search-bar" method="get" action="/buscar">
-        <input type="search" name="q" data-suggest="/api/sugerir" autocomplete="off" value="<?= e(is_string($q ?? null) ? $q : '') ?>" maxlength="60" placeholder="<?= e('Buscar cliente, proveedor, producto o número de factura') ?>" aria-label="<?= e('Buscar') ?>">
-        <button type="submit" class="btn-small"><?= e('Buscar') ?></button>
+        <input type="search" name="q" data-suggest="/api/sugerir" autocomplete="off" value="<?= e(is_string($q ?? null) ? $q : '') ?>" maxlength="60" placeholder="<?= e('Buscar cliente, proveedor, producto o número de factura') ?>" aria-label="<?= e('Buscar en todo el sistema') ?>">
+        <button type="submit" class="btn-small"><?= e('Buscar en todo el sistema') ?></button>
     </form>
     <script src="/resources/search_bar.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/search_bar.js') ?>"></script>
     <?php endif; ?>
@@ -54,6 +54,6 @@ $who = user();
 
     <div class="sori-footer">Sori ERP by <a href="https://www.maravento.com" target="_blank" rel="noopener">maravento.com</a></div>
 </div>
-<script src="/resources/sori.js"></script>
+<script src="/resources/sori.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/sori.js') ?>"></script>
 </body>
 </html>
