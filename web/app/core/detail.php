@@ -218,11 +218,11 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $
         </form>
     <?php endif; ?>
 
-    <?php $return_link = $screen['devolucion_cfg'] ?? null; if ($purchase_actions && $return_link && perm($module['id'], 'grabar')): ?>
+    <?php $return_link = $screen['devolucion_cfg'] ?? null; if ($purchase_actions && !$cancelled && $return_link && perm($module['id'], 'grabar')): ?>
         <p><a class="btn-small" href="<?= e($return_link['ruta'] . '?' . http_build_query(['anio' => $vals[1] ?? '', 't' => $vals[2] ?? '', 'n' => $vals[3] ?? ''])) ?>"><i class="fas fa-rotate-left"></i> <?= e($return_link['texto']) ?></a></p>
     <?php endif; ?>
 
-    <?php $payment_cfg = $screen['pago'] ?? null; if ($purchase_actions && $payment_cfg && perm($module['id'], 'grabar')): ?>
+    <?php $payment_cfg = $screen['pago'] ?? null; if ($purchase_actions && !$cancelled && $payment_cfg && perm($module['id'], 'grabar')): ?>
         <p><a class="btn-small" href="<?= e($payment_cfg['ruta'] . '?' . http_build_query(['y' => $vals[1] ?? '', 't' => $vals[2] ?? '', 'n' => $vals[3] ?? ''])) ?>"><i class="fas fa-hand-holding-dollar"></i> <?= e($payment_cfg['texto']) ?></a></p>
     <?php endif; ?>
 

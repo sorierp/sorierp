@@ -244,7 +244,7 @@ $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $
                             $keys['p'] = $page;
                         }
                     } ?>
-                    <td><a class="btn-small" href="/modulo/<?= e($module['id']) ?>/ver?<?= e(http_build_query($keys)) ?>"><?= e('Ver') ?></a></td>
+                    <td><a class="btn-small" href="/modulo/<?= e($module['id']) ?>/ver?<?= e(http_build_query($keys)) ?>" aria-label="<?= e('Ver ' . implode(' ', array_slice($keys, count($pk) > 1 ? 1 : 0, max(1, count($pk) - 1)))) ?>"><?= e('Ver') ?></a></td>
                 <?php endif; ?>
             </tr>
         <?php endforeach; ?>

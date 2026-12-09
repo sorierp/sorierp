@@ -327,20 +327,14 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
             }
         }
         stock_in($bd, $company_id, $lines);
-        $net_qty = num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida');
-        $net_value = num_sql('T637TotalEntrada') . ' - ' . num_sql('T637TotalSalida');
-        $read_cost = $bd->prepare("SELECT ROUND(($net_value) / NULLIF(($net_qty), 0), 2)
-            FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?
-              AND ($net_qty) > 0 FOR UPDATE");
         $save_cost = $bd->prepare('UPDATE T603CONCEPTO SET T603CostoPromedio = ? WHERE T603CodEmpresa = ? AND T603Codigo = ?');
         foreach ($lines as $l) {
             if ($l['tipo'] !== '1') {
                 continue;
             }
-            $read_cost->execute([$company_id, $l['codigo_articulo'], $l['bodega']]);
-            $cost = $read_cost->fetchColumn();
-            if ($cost !== false && $cost !== null) {
-                $save_cost->execute([num_legacy((float) $cost, 2), $company_id, $l['codigo_articulo']]);
+            $cost = entry_average($bd, $company_id, $lines, $l);
+            if ($cost !== null) {
+                $save_cost->execute([num_legacy($cost, 2), $company_id, $l['codigo_articulo']]);
             }
         }
         $update_price = $bd->prepare('UPDATE T630LISTAVALORES l JOIN T603CONCEPTO c ON c.T603CodEmpresa = l.T630CodEmpresa AND c.T603CodTemporada = l.T630CodTemporada AND c.T603Codigo = l.T630CodConcepto

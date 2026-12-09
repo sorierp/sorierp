@@ -196,17 +196,12 @@ function movement_save(PDO $bd, string $typed_by, array $input, string $kind, in
         movement_doc($bd, $company_id, $type, $num, $d->format('d/m/Y'), $tax_id, $lines, $concept, '0', $typed_by);
         if ($kind === 'entrada') {
             stock_in($bd, $company_id, $lines);
-            // As in the purchase: the average cost comes from the warehouse 00 totals and the last cost is the line cost
-            $net_qty = num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida');
-            $net_value = num_sql('T637TotalEntrada') . ' - ' . num_sql('T637TotalSalida');
-            $read_cost = $bd->prepare("SELECT ROUND(($net_value) / NULLIF(($net_qty), 0), 2) FROM T637TOTALES
-                WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? AND ($net_qty) > 0 FOR UPDATE");
+            // As in the purchase: the average cost comes from the warehouse totals and the last cost is the line cost
             $save_cost = $bd->prepare('UPDATE T603CONCEPTO SET T603UltValorCompra = ?, T603CostoPromedio = COALESCE(?, T603CostoPromedio) WHERE T603CodEmpresa = ? AND T603Codigo = ?');
             foreach ($lines as $l) {
-                $read_cost->execute([$company_id, $l['codigo_articulo'], $l['bodega']]);
-                $cost = $read_cost->fetchColumn();
+                $cost = entry_average($bd, $company_id, $lines, $l);
                 $save_cost->execute([
-                    num_legacy($l['costo'], 4), $cost === false || $cost === null ? null : num_legacy((float) $cost, 2), $company_id, $l['codigo_articulo'],
+                    num_legacy($l['costo'], 4), $cost === null ? null : num_legacy($cost, 2), $company_id, $l['codigo_articulo'],
                 ]);
             }
         } else {

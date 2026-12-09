@@ -5,7 +5,8 @@
 <div class="area-content">
     <a class="btn-small" href="/"><?= e('← Volver') ?></a>
     <h2><?= e('Informes') ?></h2>
-    <nav class="search report-controls" aria-label="<?= e('Informes') ?>">
+    <label class="search"><?= e('Buscar informe') ?> <input type="search" data-filter-links="report-list"></label>
+    <nav id="report-list" class="search report-controls" aria-label="<?= e('Informes') ?>">
         <?php foreach ($options as $id => $label): ?>
             <a class="btn-small" href="/informes?<?= e(http_build_query(['informe' => $id])) ?>"<?= $id === $kind ? ' aria-current="pagina"' : '' ?>><?= e($label) ?></a>
         <?php endforeach; ?>

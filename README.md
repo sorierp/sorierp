@@ -76,6 +76,11 @@ sori/
     │   ├── contacts/                   # clientes, proveedores y empleados
     │   ├── accounting/                 # comprobantes, bloqueos de período, informes y su exportación
     │   ├── orders/                     # pedido a un proveedor
+    │   ├── remission/                  # remisiones y sus devoluciones
+    │   ├── expenses/                   # gastos
+    │   ├── recaudos/                   # recaudos de tesorería
+    │   ├── bonos/                      # bonos prepagados
+    │   ├── company/                    # datos de la empresa
     │   └── extras/                     # complementos opcionales; cada uno se activa en sori.env con EXTRAS
     │       ├── service/                # taller: órdenes de trabajo y su paso a factura
     │       ├── registry/               # registro: mesas, horarios y órdenes de mantenimiento
@@ -236,7 +241,7 @@ Factus debe tener un rango activo que coincida con la resolución, el prefijo y 
 
 ### Empresa de demostración
 
-<ul><li><code>bd/demo.mdb</code> es una base Access con una empresa ficticia, «EMPRESA DEMO S.A.S.»: 12 productos de papelería con dos listas de precios y 2 recetas, 10 terceros (clientes, proveedores y un empleado), 2 vendedores, 5 compras (2 a crédito, con un pago y una devolución a proveedor), 33 facturas de 2026 (3 a crédito, con abonos y una devolución de cliente), 2 cotizaciones, un pedido a proveedor, movimientos de inventario (baja, ajuste y traslado), nómina de 2 funcionarios con novedades y liquidación de octubre y noviembre, hotel con 5 habitaciones, planes con tarifa, una reserva y un huésped alojado, una orden de taller, bonos, recaudos, una conciliación, un crédito y marcas de horario, con su contabilidad y el plan de cuentas completo.</li><li>Sirve de guía para quien instala por primera vez: <code>sudo bash sori.sh --demo</code> la carga como el cliente <code>demo</code>, tras instalar SORI. Ingresa con el usuario <code>demo</code> y la contraseña que se muestra una sola vez.</li><li>Los datos son ficticios. Las compras y facturas se registraron con el propio SORI, así que los informes y la contabilidad cuadran.</li><li><code>--demo</code> reemplaza el cliente <code>demo</code> cada vez que se ejecuta.</li></ul>
+<ul><li><code>bd/demo.mdb</code> es una base Access con una empresa ficticia, «EMPRESA DEMO S.A.S.»: 12 productos de papelería con dos listas de precios y 2 recetas, 17 terceros (clientes, proveedores, empleados y 5 entidades de nómina), 2 vendedores, 5 compras (2 a crédito, con un pago y una devolución a proveedor), 33 facturas de 2026 (3 a crédito, con abonos y una devolución de cliente), 2 cotizaciones, un pedido a proveedor, movimientos de inventario (baja, ajuste y traslado), nómina de 2 funcionarios con novedades y liquidación de octubre y noviembre, hotel con 5 habitaciones, planes con tarifa, una reserva y un huésped alojado, una orden de taller, bonos, recaudos, una conciliación, un crédito y marcas de horario, con su contabilidad y el plan de cuentas completo.</li><li>Sirve de guía para quien instala por primera vez: <code>sudo bash sori.sh --demo</code> la carga como el cliente <code>demo</code>, tras instalar SORI. Ingresa con el usuario <code>demo</code> y la contraseña que se muestra una sola vez.</li><li>Los datos son ficticios. Las compras y facturas se registraron con el propio SORI, así que los informes y la contabilidad cuadran.</li><li><code>--demo</code> reemplaza el cliente <code>demo</code> cada vez que se ejecuta.</li></ul>
 
 ### Configuración
 
@@ -258,7 +263,7 @@ El instalador escribe `/etc/sori/sori.env` con estas claves:
 
 ### Instalación
 
-<ul><li>No pregunta nada. Instala los paquetes que falten: <code>apache2</code>, <code>libapache2-mod-php</code>, <code>php-cli</code>, <code>php-mysql</code>, <code>mariadb-server</code>, <code>mariadb-client</code>, <code>mdbtools</code>, <code>curl</code>, <code>zip</code> y <code>cron</code>.</li><li>Crea <code>/var/www/sori</code> para el código y <code>/etc/sori</code> para la configuración.</li><li>Agrega el sitio de Apache <code>sori.conf</code> con la dirección local <code>127.0.0.1:10600</code>. Se conservan los ajustes existentes de Apache y MariaDB, y se recarga Apache.</li><li>Crea la base <code>sori</code> y el usuario de base de datos <code>sori</code>, que puede leer y escribir datos pero no cambiar la estructura.</li><li>Crea el usuario de plataforma <code>admin</code>.</li><li>Se detiene si el puerto está ocupado o si SORI ya está instalado.</li></ul>
+<ul><li>No pregunta nada. Instala los paquetes que falten: <code>apache2</code>, <code>apache2-bin</code>, <code>apache2-data</code>, <code>apache2-doc</code>, <code>apache2-utils</code>, <code>libapache2-mod-php</code>, <code>php-cli</code>, <code>php-mysql</code>, <code>mariadb-server</code>, <code>mariadb-client</code>, <code>mdbtools</code>, <code>curl</code>, <code>zip</code> y <code>cron</code>. Si instala <code>apache2</code>, reinstala <code>apache2-doc</code> después.</li><li>Crea <code>/var/www/sori</code> para el código y <code>/etc/sori</code> para la configuración.</li><li>Agrega el sitio de Apache <code>sori.conf</code> con la dirección local <code>127.0.0.1:10600</code>. Se conservan los ajustes existentes de Apache y MariaDB, y se recarga Apache.</li><li>Crea la base <code>sori</code> y el usuario de base de datos <code>sori</code>, que puede leer y escribir datos pero no cambiar la estructura.</li><li>Crea el usuario de plataforma <code>admin</code>.</li><li>Se detiene si el puerto está ocupado o si SORI ya está instalado.</li></ul>
 
 ### Actualización y desinstalación
 

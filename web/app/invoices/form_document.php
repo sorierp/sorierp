@@ -123,6 +123,9 @@ $registry_row = static function (string $item_code, string $quantity, string $va
                 <input type="text" name="detalle" value="<?= e((string) ($o['detalle'] ?? '')) ?>" maxlength="100">
             </label>
             <?php if (!empty($document['desbloqueo'])): ?>
+            <details class="wide"<?= array_filter(array_map(static fn($k) => (string) ($o[$k] ?? ''), ['retencion_porcentaje', 'retencion_iva_porcentaje', 'retencion_ica_porcentaje', 'bono', 'valor_bono'])) ? ' open' : '' ?>>
+            <summary><?= e(perm('bonos') ? 'Retenciones y bono' : 'Retenciones') ?></summary>
+            <div class="form-grid">
             <label><?= e('Retención en la fuente % (opcional)') ?>
                 <input type="number" name="retencion_porcentaje" value="<?= e((string) ($o['retencion_porcentaje'] ?? '')) ?>" min="0" max="100" step="any">
             </label>
@@ -132,12 +135,12 @@ $registry_row = static function (string $item_code, string $quantity, string $va
             <label><?= e('Retención de ICA % (opcional)') ?>
                 <input type="number" name="retencion_ica_porcentaje" value="<?= e((string) ($o['retencion_ica_porcentaje'] ?? '')) ?>" min="0" max="100" step="any">
             </label>
-            <?php endif; ?>
-            <?php if (!empty($document['desbloqueo'])): ?>
             <?php if (perm('bonos')): ?>
             <label>Número de bono prepagado <input name="bono" maxlength="5" value="<?= e(field($o['bono'] ?? '')) ?>"></label>
             <label>Valor a aplicar del bono <input type="number" name="valor_bono" min="0.01" step="0.01" value="<?= e(field($o['valor_bono'] ?? '')) ?>"></label>
             <?php endif; ?>
+            </div>
+            </details>
             <label><?= e('Clave para facturar con facturas vencidas (opcional)') ?>
                 <input type="password" name="clave_desbloqueo" maxlength="200" autocomplete="new-password">
             </label>

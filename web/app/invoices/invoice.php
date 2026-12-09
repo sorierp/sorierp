@@ -513,6 +513,15 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => 'La factura tiene devoluciones y no se puede anular.'];
         }
+        // A closed hotel folio is not reopened: its room may already have another guest
+        if (extra_enabled('hotel')) {
+            $st = $bd->prepare('SELECT COUNT(*) FROM T824FOLIO WHERE T824NumFactura = ?');
+            $st->execute([$doc_prefix . '-' . $num]);
+            if ((int) $st->fetchColumn()) {
+                $bd->rollBack();
+                return ['error' => 'La factura cerró un folio de hotel y no se puede anular: registre una devolución.'];
+            }
+        }
         $d = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $f['T604Fecha']));
         if ($d === false) {
             $bd->rollBack();

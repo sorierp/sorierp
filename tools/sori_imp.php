@@ -830,6 +830,7 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                     continue;
                 }
                 $rkeys = [];
+                $head_year = [];
                 $batch = [];
                 foreach (dbf_rows(find_ci($datos, $head_file)) as $r) {
                     $number = (string) (int) $r['devnum'];
@@ -851,7 +852,7 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                         continue;
                     }
                     $rkeys[$number . '|' . $date->format('Y')] = true;
-                    $rkeys[$number] = $date->format('Y');
+                    $head_year[$r['prfcod'] . '|' . $number] = $date->format('Y');
                     $row = array_merge($doc_default, $texts, [
                         'T611CodEmpresa' => $company, 'T611Agno' => $date->format('Y'), 'T611TipoTransaccion' => $rtype, 'T611NumeroDoc' => $number, 'T611Fecha' => $r['devfec'],
                         'T611CodProveedor' => $r['tercod'], 'T611Concepto' => $rtype === '3' && $r['devobs'] !== '' ? $r['devobs'] : ' ',
@@ -870,7 +871,8 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                 $line_no = [];
                 foreach (dbf_rows(find_ci($datos, $line_file)) as $r) {
                     $number = (string) (int) $r['devnum'];
-                    if (!isset($rkeys[$number]) || !is_string($rkeys[$number])) {
+                    $key = $r['prfcod'] . '|' . $number;
+                    if (!isset($head_year[$key])) {
                         continue;
                     }
                     $quantity = money($r['devcant']);
@@ -890,10 +892,10 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                     if (in_array(null, $texts, true)) {
                         continue;
                     }
-                    $line_no[$number] = ($line_no[$number] ?? 0) + 1;
+                    $line_no[$key] = ($line_no[$key] ?? 0) + 1;
                     $row = array_merge($mov_default, $texts, [
-                        'T612CodEmpresa' => $company, 'T612Agno' => $rkeys[$number], 'T612TipoTransaccion' => $rtype, 'T612NumeroDoc' => $number, 'T612CodArticulo' => $r['procod'],
-                        'T612Consecutivo' => (string) $line_no[$number], 'T612CodCentro' => $r['bodcod'] ?: '00', 'T612Digita' => 'AGIL',
+                        'T612CodEmpresa' => $company, 'T612Agno' => $head_year[$key], 'T612TipoTransaccion' => $rtype, 'T612NumeroDoc' => $number, 'T612CodArticulo' => $r['procod'],
+                        'T612Consecutivo' => (string) $line_no[$key], 'T612CodCentro' => $r['bodcod'] ?: '00', 'T612Digita' => 'AGIL',
                     ]);
                     $batch[] = array_values($row);
                     if (count($batch) >= 500) {

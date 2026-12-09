@@ -138,7 +138,7 @@ backup_dir="/etc/bak/sori"
 env_settings=(EXTRAS=hotel,nomina,taller,registro SESSION_MAX=7200 LOGIN_ATTEMPTS=5 LOGIN_WINDOW=10
               LOGIN_DAYS=1 DETAIL_ROWS=500)
 # Packages the project needs: web server, PHP, database, Access reader, backup tools
-project_pkgs=(apache2 libapache2-mod-php php-cli php-mysql mariadb-server mariadb-client
+project_pkgs=(apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php php-cli php-mysql mariadb-server mariadb-client
               mdbtools curl zip cron)
 
 # ------------------------------------------------------------------------------
@@ -417,6 +417,11 @@ install_packages() {
             apt-get install -y -qq "${missing_pkgs[@]}" \
             || abort "package installation failed -abort"
         info "${#missing_pkgs[@]} packages installed"
+        if [[ " ${missing_pkgs[*]} " == *" apache2 "* ]]; then
+            retry_cmd "reinstall apache2-doc" env DEBIAN_FRONTEND=noninteractive \
+                apt-get install --reinstall -y -qq apache2-doc \
+                || abort "apache2-doc reinstall failed -abort"
+        fi
     fi
 }
 

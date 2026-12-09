@@ -29,21 +29,6 @@ function remission_read(PDO $bd, string $company_id, string $number, bool $lock 
     return $head;
 }
 
-// 'N' cancelled, 'P' pending, 'F' partly invoiced, 'C' closed (nothing left to invoice)
-function remission_status(array $r): string
-{
-    if ($r['Anulada'] === 'S') {
-        return 'N';
-    }
-    $open = 0.0;
-    $taken = false;
-    foreach ($r['lineas'] as $l) {
-        $open += remission_open_qty($l);
-        $taken = $taken || (float) $l['Facturado'] > 0 || (float) $l['Devuelto'] > 0;
-    }
-    return $open <= 0 ? 'C' : ($taken ? 'F' : 'P');
-}
-
 // Save a delivery note: header, lines, stock out and audit, in one transaction.
 // Returns ['claves' => [...]] to open it, or ['error' => message].
 function remission_save(PDO $bd, string $typed_by, array $input): array

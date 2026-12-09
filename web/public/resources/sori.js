@@ -75,3 +75,22 @@ if (payrollAccountForm) {
 
     updateAddButton();
 }
+
+document.querySelectorAll('input[data-filter-links]').forEach(function (input) {
+    const plain = text => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+    const links = document.getElementById(input.dataset.filterLinks).querySelectorAll('a');
+    input.addEventListener('input', () => links.forEach(link => {
+        link.hidden = !plain(link.textContent).includes(plain(input.value));
+    }));
+});
+
+// "/" jumps to the global search unless the user is already typing somewhere
+document.addEventListener('keydown', function (event) {
+    const search = document.querySelector('input[data-suggest="/api/sugerir"]');
+    if (event.key !== '/' || !search || event.ctrlKey || event.metaKey || event.altKey
+        || event.target.closest('input, textarea, select, [contenteditable]')) {
+        return;
+    }
+    event.preventDefault();
+    search.focus();
+});

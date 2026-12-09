@@ -770,8 +770,10 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $credit = $kind === 'comision_credito';
             $invoice_vat = num_sql('f.T604TotalIVA');
             $invoice_discount = num_sql('f.T604TotalDescuento');
-            $return_base = '(SELECT COALESCE(SUM(' . num_sql('d.T611ValorBase') . "), 0) FROM T611DOCUMENTO d WHERE d.T611CodEmpresa = f.T604CodEmpresa AND d.T611TipoTransaccion = '6'
-                AND COALESCE(d.T611Anular, 'N') <> 'S' AND d.T611Prefijo = f.T604Prefijo AND d.T611NumFactura = f.T604NumFactura)";
+            $return_base = 'COALESCE(r.base, 0)';
+            $returns_by_invoice = '(SELECT d.T611CodEmpresa AS empresa, d.T611Prefijo AS prefijo, d.T611NumFactura AS factura, SUM(' . num_sql('d.T611ValorBase') . ") AS base
+                FROM T611DOCUMENTO d WHERE d.T611TipoTransaccion = '6' AND COALESCE(d.T611Anular, 'N') <> 'S'
+                GROUP BY d.T611CodEmpresa, d.T611Prefijo, d.T611NumFactura)";
             $percent = '(SELECT ' . num_sql($credit ? 'e.T10ComisionCredito' : 'e.T10ComisionContado') . ' FROM T10EMPRESA e WHERE e.T10CodEmpresa = c.empresa)';
             $columns = [['Vendedor'], ['Factura'], ['Fecha', 'fecha'], ['Total', 'numero'], ['IVA', 'numero'], ['Descuento', 'numero'], ['Devoluciones sin IVA', 'numero'], ['Base', 'numero'], ['% comisión', 'numero'], ['Comisión', 'numero']];
             $note = 'Base: total de la factura menos IVA y menos devoluciones sin IVA; el total ya descuenta el descuento. El porcentaje sale de la empresa.';
@@ -780,6 +782,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                     ROUND(($invoice_total - $invoice_vat - $return_base) * $percent / 100, 2)
                 FROM T604FACTURA f CROSS JOIN c JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago AND p.T616Cartera = '" . ($credit ? 'S' : 'N') . "'
                 LEFT JOIN T625VENDEDOR v ON v.T625Codigo = f.T604Vendedor
+                LEFT JOIN $returns_by_invoice r ON r.empresa = f.T604CodEmpresa AND r.prefijo = f.T604Prefijo AND r.factura = f.T604NumFactura
                 WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params) . "
                 ORDER BY 1, $invoice_date, CAST(f.T604NumFactura AS UNSIGNED)";
             break;

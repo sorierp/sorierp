@@ -349,3 +349,36 @@ function stock_in(PDO $bd, string $company_id, array $lines): void
 {
     stock_move($bd, $company_id, $lines, 'in');
 }
+
+// Average cost of an item after its entry is in the totals; null keeps the current one.
+// With no stock before the entry, the entry sets the cost and also the value of what is left.
+function entry_average(PDO $bd, string $company_id, array $lines, array $line): ?float
+{
+    $entered = 0.0;
+    $entered_value = 0.0;
+    foreach ($lines as $l) {
+        if (trim((string) $l['tipo']) === '1' && $l['codigo_articulo'] === $line['codigo_articulo'] && $l['bodega'] === $line['bodega']) {
+            $entered += (float) $l['cantidad'];
+            $entered_value += (float) ($l['base_neta'] ?? (float) $l['cantidad'] * (float) $l['costo']);
+        }
+    }
+    $key = [$company_id, $line['codigo_articulo'], $line['bodega']];
+    $st = $bd->prepare('SELECT ' . num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida') . ' AS quantity, '
+        . num_sql('T637TotalEntrada') . ' - ' . num_sql('T637TotalSalida') . ' AS amount, ' . num_sql('T637TotalSalida') . ' AS out_amount
+        FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE');
+    $st->execute($key);
+    $totals = $st->fetch();
+    if (!$totals || $entered <= 0) {
+        return null;
+    }
+    $quantity = (float) $totals['quantity'];
+    if (round($quantity - $entered, 4) > 0) {
+        return round((float) $totals['amount'] / $quantity, 2);
+    }
+    $cost = $entered_value / $entered;
+    if (round($quantity, 4) > 0) {
+        $bd->prepare('UPDATE T637TOTALES SET T637TotalEntrada = ? WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?')
+            ->execute([num_legacy((float) $totals['out_amount'] + $quantity * $cost, 4), ...$key]);
+    }
+    return round($cost, 2);
+}
