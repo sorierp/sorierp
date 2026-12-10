@@ -14,7 +14,7 @@
     <table class="content-table">
         <thead><tr><th><?= e('Usuario') ?></th><th><?= e('Nombre') ?></th><th><?= e('Rol') ?></th><th><?= e('Activo') ?></th><th><?= e('Grupos') ?></th><th><?= e('Clave nueva') ?></th><th></th></tr></thead>
         <tbody>
-        <?php foreach ($users as $x): $group_ids = array_map('trim', explode(', ', (string) $x['grupos'])); ?>
+        <?php foreach ($users as $x): $group_ids = array_map('intval', explode(',', (string) $x['grupos'])); ?>
             <tr>
                 <td><?= e($x['usuario']) ?></td>
                 <td><input form="u<?= (int) $x['id'] ?>" type="text" name="nombre" value="<?= e($x['nombre']) ?>" maxlength="100"></td>
@@ -22,7 +22,7 @@
                 <td><input form="u<?= (int) $x['id'] ?>" type="checkbox" name="activo" value="1"<?= (int) $x['activo'] ? ' checked' : '' ?>></td>
                 <td>
                     <?php foreach ($groups as $g): ?>
-                        <label class="chk-field"><input form="u<?= (int) $x['id'] ?>" type="checkbox" name="grupos[]" value="<?= (int) $g['id'] ?>"<?= in_array($g['nombre'], $group_ids, true) ? ' checked' : '' ?>> <?= e($g['nombre']) ?></label>
+                        <label class="chk-field"><input form="u<?= (int) $x['id'] ?>" type="checkbox" name="grupos[]" value="<?= (int) $g['id'] ?>"<?= in_array((int) $g['id'], $group_ids, true) ? ' checked' : '' ?>> <?= e($g['nombre']) ?></label>
                     <?php endforeach; ?>
                 </td>
                 <td><input form="u<?= (int) $x['id'] ?>" type="password" name="clave" maxlength="200" autocomplete="new-password"></td>

@@ -43,7 +43,7 @@ function remission_save(PDO $bd, string $typed_by, array $input): array
         return $v;
     }
     $v['credito'] = false;
-    $st = $bd->prepare('SELECT T10ValidarCosto, T10FacturaNegativo FROM T10EMPRESA WHERE T10CodEmpresa = ?');
+    $st = $bd->prepare('SELECT T10ValidarCosto FROM T10EMPRESA WHERE T10CodEmpresa = ?');
     $st->execute([$company_id]);
     $cfg = $st->fetch() ?: [];
 
@@ -147,7 +147,7 @@ function remission_return(PDO $bd, string $typed_by, string $num, array $input):
     $asked = [];
     foreach ((array) ($input['devolver'] ?? []) as $consec => $q) {
         $q = decimal_pos(field($q) === '' ? '0' : field($q), true);
-        if ($q === null || $q !== round($q, 2)) {
+        if ($q === null) {
             return ['error' => 'Cantidad no válida.'];
         }
         if ($q > 0) {
@@ -305,9 +305,15 @@ function remission_apply(PDO $bd, array &$v, array $input): ?string
         if ($r['Tercero'] !== $v['nit']) {
             return 'La factura debe ser del mismo tercero de las remisiones.';
         }
+        // Both dates are dd/mm/yyyy
+        $day = static fn(string $date): string => implode('', array_reverse(explode('/', trim($date))));
+        if ($day((string) $v['fecha']) < $day((string) $r['Fecha'])) {
+            return 'La fecha de la factura es anterior a la de la remisión ' . $number . '.';
+        }
         $by_line[$number] = array_column($r['lineas'], null, 'Consecutivo');
     }
     $taken = [];
+    $prices = [];
     $total = 0.0;
     $total_vat = 0.0;
     $total_discount = 0.0;
@@ -322,6 +328,10 @@ function remission_apply(PDO $bd, array &$v, array $input): ?string
             return str_replace('{n}', (string) ($i + 1), 'La cantidad del ítem {n} supera lo que falta por facturar de la remisión.');
         }
         $base = (float) $l['Valor'];
+        $price = number_format($base, 2, '.', '');
+        if (($prices[$it['codigo_articulo']] ??= $price) !== $price) {
+            return 'El producto ' . $it['codigo_articulo'] . ' tiene precios distintos en las remisiones. Factúrelas por separado.';
+        }
         $vat = round($it['cantidad'] * $base * (float) $l['PorcIVA'] / 100, 2);
         $desc = round((float) $l['Descuento'] * $it['cantidad'] / (float) $l['Cantidad'], 2);
         $v['articulos'][$i] = [...$it, 'base' => $base, 'iva' => $vat, 'desc' => $desc, 'tarifa' => (float) $l['PorcIVA'],
@@ -329,6 +339,9 @@ function remission_apply(PDO $bd, array &$v, array $input): ?string
         $total += $it['cantidad'] * $base + $vat - $desc;
         $total_vat += $vat;
         $total_discount += $desc;
+    }
+    if (round($total, 2) > MONEY_MAX || round($total + $total_discount, 2) > MONEY_MAX) {
+        return 'El total del documento supera ' . MONEY_LIMIT . '.';
     }
     $v['total'] = round($total, 2);
     $v['total_iva'] = $total_vat;

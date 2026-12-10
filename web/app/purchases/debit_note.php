@@ -15,7 +15,7 @@ function purchase_doc(PDO $bd, string $company_id, string $type, string $num, st
         "SELECT h.T611Agno AS documento_anio, h.T611TipoTransaccion AS tipo, h.T611NumeroDoc AS numero, h.T611Fecha AS fecha, h.T611CodProveedor AS proveedor,
                 h.T611NumFactura AS factura, h.T611Anular AS anulado, h.T611PorcRenta AS retencion_porcentaje, h.T611ValorTtFactura AS total,
                 h.T611ValorReteRenta AS retencion_renta, h.T611ValorReteIVA AS retencion_iva, h.T611ValorReteICA AS retencion_ica, h.T611FechaVence AS vencimiento,
-                p.T616Cartera AS credito, p.T616Nombre AS pago_nombre, " . contact_name('t') . " AS nombre
+                p.T616Cartera AS credito, h.T611FormaPago AS pago, p.T616DiasInc AS dias, p.T616Nombre AS pago_nombre, " . contact_name('t') . " AS nombre
          FROM T611DOCUMENTO h
          LEFT JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = h.T611FormaPago
          JOIN T617TIPOTRANSACCION x ON x.T617Codigo = h.T611TipoTransaccion AND x.T617Tipo = 'E' AND x.T617Nombre LIKE 'COMPRA%'
@@ -232,17 +232,22 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
     }
     try {
         $bd->beginTransaction();
+        // Locked before the first plain read, so the reads below see what is committed now
+        $bd->prepare("SELECT 1 FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = ? AND T611NumeroDoc = ? AND (? = '' OR T611Agno = ?) FOR UPDATE")
+            ->execute([$company_id, $purchase_type, $purchase_number, $purchase_year, $purchase_year]);
         $purchase = purchase_doc($bd, $company_id, $purchase_type, $purchase_number, $purchase_year);
         if ($purchase === null) {
             $bd->rollBack();
             return ['error' => 'Compra no encontrada.'];
         }
-        // The purchase is locked while its lines are read, so two returns cannot take the same quantity
-        $st = $bd->prepare('SELECT 1 FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611Agno = ? AND T611TipoTransaccion = ? AND T611NumeroDoc = ? FOR UPDATE');
-        $st->execute([$company_id, $purchase['documento_anio'], $purchase['tipo'], $purchase['numero']]);
         if ($purchase['anulado'] === 'S') {
             $bd->rollBack();
             return ['error' => 'La compra está anulada.'];
+        }
+        // A return of a credit purchase lowers the debt, whatever the form sent
+        if ($purchase['credito'] === 'S') {
+            $payment = $purchase['pago'];
+            $payment_row = ['T616DiasInc' => $purchase['dias'], 'T616Cartera' => 'S'];
         }
         $document_date = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $purchase['fecha']));
         if ($document_date !== false && $d < $document_date) {
@@ -359,6 +364,7 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
             $link->execute([$company_id, $year, $num, $mov['T612Consecutivo'], $purchase['documento_anio'], $l['linea_compra']]);
         }
         stock_outreturn($bd, $company_id, $lines);
+        exit_average($bd, $company_id, array_filter($lines, fn(array $l): bool => $l['tipo'] === '1'));
         if ($online) {
             debitnote_post($bd, $company_id, $purchase, $lines, $num, $payment, $payment_row['T616Cartera'] === 'S', $withholding_amount, $d);
         }

@@ -127,6 +127,27 @@ function session_open(): void
     if (isset($_SESSION['ultimo']) && time() - $_SESSION['ultimo'] > setting('SESSION_MAX', 7200)) {
         $_SESSION = [];
     }
+    if (isset($_SESSION['usuario']['id'])) {
+        // The status and role come from the database on every request, so a change by the administrator applies to open sessions
+        $st = db()->prepare('SELECT u.nombre, u.rol FROM sori_usuarios u LEFT JOIN sori_clientes c ON c.id = u.cliente_id
+            WHERE u.id = ? AND u.activo = 1 AND (u.cliente_id IS NULL OR c.activo = 1)');
+        $st->execute([(int) $_SESSION['usuario']['id']]);
+        $row = $st->fetch();
+        if ($row) {
+            $_SESSION['usuario']['nombre'] = $row['nombre'];
+            $_SESSION['usuario']['rol'] = $row['rol'];
+            // Support drops the chosen client when it is deactivated
+            if (isset($_SESSION['soporte_cliente']['id'])) {
+                $st = db()->prepare('SELECT 1 FROM sori_clientes WHERE id = ? AND activo = 1');
+                $st->execute([(int) $_SESSION['soporte_cliente']['id']]);
+                if (!$st->fetchColumn()) {
+                    unset($_SESSION['soporte_cliente']);
+                }
+            }
+        } else {
+            $_SESSION = [];
+        }
+    }
     $_SESSION['ultimo'] = time();
 }
 
@@ -190,9 +211,13 @@ function login(string $user, string $clave): ?string
 {
     $ip = client_ip();
     $minutes = setting('LOGIN_WINDOW', 10);
+    // The attempt is recorded before it is counted, so parallel requests cannot all pass the limit
+    $forget_attempt = static fn() => db()->prepare('DELETE FROM sori_intentos WHERE ip = ? ORDER BY intentado_en DESC LIMIT 1')->execute([$ip]);
+    db()->prepare('INSERT INTO sori_intentos (ip) VALUES (?)')->execute([$ip]);
     $st = db()->prepare('SELECT COUNT(*) FROM sori_intentos WHERE ip = ? AND intentado_en > NOW() - INTERVAL ' . $minutes . ' MINUTE');
     $st->execute([$ip]);
-    if ((int) $st->fetchColumn() >= setting('LOGIN_ATTEMPTS', 5)) {
+    if ((int) $st->fetchColumn() > setting('LOGIN_ATTEMPTS', 5)) {
+        $forget_attempt();
         return str_replace('{n}', (string) $minutes, 'Demasiados intentos. Espere {n} minutos.');
     }
     $st = db()->prepare(
@@ -209,10 +234,10 @@ function login(string $user, string $clave): ?string
         $ok = false;
     }
     if (!$ok) {
-        db()->prepare('INSERT INTO sori_intentos (ip) VALUES (?)')->execute([$ip]);
         db()->exec('DELETE FROM sori_intentos WHERE intentado_en < NOW() - INTERVAL ' . setting('LOGIN_DAYS', 1) . ' DAY');
         return 'Usuario o contraseña incorrectos.';
     }
+    $forget_attempt();
     session_regenerate_id(true);
     unset($_SESSION['soporte_cliente']);
     $_SESSION['usuario'] = [

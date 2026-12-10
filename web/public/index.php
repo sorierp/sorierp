@@ -31,7 +31,7 @@ require __DIR__ . '/../app/core/query.php';
 require __DIR__ . '/../app/core/security.php';
 require __DIR__ . '/../app/core/search.php';
 // Optional modules: only the ones switched on in sori.env
-foreach (['registro' => ['registry/registry.php'], 'taller' => ['service/service_order.php'], 'hotel' => ['hotel/logic.php'], 'nomina' => ['payroll/logic.php']] as $extra => $files) {
+foreach (['registro' => ['registry/registry.php'], 'taller' => ['service/service_order.php'], 'hotel' => ['hotel/logic.php'], 'nomina' => ['payroll/logic.php'], 'pos' => ['pos/logic.php']] as $extra => $files) {
     if (extra_enabled($extra)) {
         foreach ($files as $file) {
             require __DIR__ . '/../app/extras/' . $file;
@@ -92,6 +92,12 @@ if ($route === '/' && user() === null) {
 
 $u = session_require();
 $is_super = $u['codigo_cliente'] === null;
+
+// POS: shift, sale by barcode, receipt and closing report
+if (extra_enabled('pos') && ($route === '/modulo/pos' || $route === '/pos' || str_starts_with($route, '/pos/'))) {
+    require __DIR__ . '/../app/extras/pos/routes.php';
+    exit;
+}
 
 // Hotel: panel, bookings, check-in, folio, check-out and rack
 if (extra_enabled('hotel') && ($route === '/modulo/hotel' || $route === '/hotel' || str_starts_with($route, '/hotel/'))) {
@@ -182,6 +188,11 @@ if ($route === '/api/sugerir-lista' && $method === 'GET') {
             . implode(' OR ', array_map(static fn($e) => "$e LIKE ?", $screen['busqueda'])) . ") ORDER BY {$screen['orden']} LIMIT " . SEARCH_LIMIT);
         $st->execute(array_fill(0, count($screen['busqueda']), $like));
         $items = [];
+        // The open list's filter and page travel with the link, as on its rows
+        $back = [];
+        if (in_array($module_id, ['facturas', 'productos'], true) && is_string($_GET['volver'] ?? null)) {
+            parse_str($_GET['volver'], $back);
+        }
         foreach ($st->fetchAll() as $r) {
             $keys = [];
             foreach ($screen['pk'] as $i => $_) {
@@ -194,7 +205,7 @@ if ($route === '/api/sugerir-lista' && $method === 'GET') {
                     $parts[] = $part;
                 }
             }
-            $items[] = [implode(' · ', $parts), '', "/modulo/$module_id/ver?" . http_build_query($keys)];
+            $items[] = [implode(' · ', $parts), '', "/modulo/$module_id/ver?" . http_build_query($keys + $back)];
         }
         $groups[] = ['En esta lista', $items];
     }
@@ -369,7 +380,7 @@ if ($route === '/modulo/contabilidad/nuevo' || $route === '/modulo/contabilidad/
 // Quote form queries. Only an editor writes, so only an editor searches.
 if ($route === '/api/buscar') {
     $can_search = false;
-    foreach (['facturas', 'cotizaciones', 'ordenes_trabajo', 'inventario', 'traslados', 'compras', 'gastos', 'contabilidad', 'recaudos', 'bonos', 'hotel', 'nomina'] as $search_module) {
+    foreach (['facturas', 'cotizaciones', 'ordenes_trabajo', 'inventario', 'traslados', 'compras', 'gastos', 'contabilidad', 'recaudos', 'bonos', 'hotel', 'nomina', 'remisiones', 'pedidos', 'solicitudes', 'conciliacion'] as $search_module) {
         $can_search = $can_search || perm($search_module, 'grabar');
     }
     $can_search || fail(403, 'Prohibido');
@@ -433,11 +444,13 @@ if (isset($new_routes[$route])) {
         $prior = $r['anterior'] ?? null;
         $error = $r['error'] ?? null;
     } elseif ($route === '/modulo/facturas/nuevo' && isset($_GET['cotizacion'])) {
+        perm('cotizaciones') || fail(403, 'Prohibido');
         [$quote_prefix, $quote_number] = array_pad(explode('-', field($_GET['cotizacion']), 2), 2, '');
         $r = quote_forinvoice(db_client(), $quote_prefix, $quote_number);
         $prior = $r['anterior'] ?? null;
         $error = $r['error'] ?? null;
     } elseif ($route === '/modulo/facturas/nuevo' && isset($_GET['orden']) && extra_enabled('taller')) {
+        perm('ordenes_trabajo') || fail(403, 'Prohibido');
         $r = svcorder_forinvoice(db_client(), field($_GET['orden']));
         $prior = $r['anterior'] ?? null;
         $error = $r['error'] ?? null;
@@ -549,7 +562,7 @@ if ($route === '/modulo/terceros/nuevo' || $route === '/modulo/terceros/editar')
             $prior = $_POST + ($edit ? ['digito_verificacion' => $current_row['digito_verificacion']] : []);
         }
     }
-    view('contacts/form_contact', ['u' => $u, 'module' => $module, 'options' => contact_options(db_client()), 'prior' => $prior, 'error' => $error, 'edit' => $edit]);
+    view('contacts/form_contact', ['u' => $u, 'module' => $module, 'options' => contact_options(db_client(), $edit ? $current_row['vendedor'] : ''), 'prior' => $prior, 'error' => $error, 'edit' => $edit]);
     exit;
 }
 
@@ -1053,7 +1066,7 @@ if ($route === '/modulo/facturas/imprimir') {
         } else {
             $format_name = field($input['formato'] ?? '');
             isset(INVOICE_FORMATS[$format_name]) || fail(404, 'No encontrado');
-            $received = $cashier ? decimal_pos($input['recibido'] ?? '', true) : null;
+            $received = $cashier ? money_pos($input['recibido'] ?? '', true) : null;
             {
                 $pdo = db_client();
                 $pdo->beginTransaction();
@@ -1220,6 +1233,7 @@ if ($route === '/modulo/compras/nuevo' || $route === '/modulo/pedidos/nuevo') {
         }
         $prior = price_request_purchase_values($bd, $request, $slot);
     } elseif (!$order_doc && $method === 'GET' && isset($_GET['pedido'], $_GET['anio'])) {
+        perm('pedidos') || fail(403, 'Prohibido');
         $prior = order_purchasevalues(db_client(), field($_GET['anio']), field($_GET['pedido']));
         if ($prior === null) {
             fail(404, 'No encontrado');
@@ -1244,6 +1258,7 @@ if ($route === '/modulo/compras/nuevo' || $route === '/modulo/pedidos/nuevo') {
     $order_filters = [];
     $order_results = null;
     if (!$order_doc && $method === 'GET' && isset($_GET['buscar_pedido'])) {
+        perm('pedidos') || fail(403, 'Prohibido');
         foreach (['numero', 'proveedor', 'fecha', 'concepto'] as $clave) {
             $order_filters[$clave] = field($_GET[$clave] ?? '');
         }
@@ -1411,9 +1426,8 @@ if (preg_match('#^/modulo/([a-z_]+)(/ver)?$#', $route, $m)) {
             continue;
         }
         $screen = $screens[$module['id']] ?? null;
-        if ($screen === null) {
-            view('core/pending', ['u' => $u, 'module' => $module]);
-        } elseif (isset($m[2])) {
+        $screen !== null || fail(404, 'No encontrado');
+        if (isset($m[2])) {
             // Detail needs the record key, so a module without a key has no detail
             $screen['pk'] ?? fail(404, 'No encontrado');
             view('core/detail', ['u' => $u, 'module' => $module, 'screen' => $screen]);

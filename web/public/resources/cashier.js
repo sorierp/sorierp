@@ -13,9 +13,9 @@
         if (isNaN(valor)) {
             cambio.textContent = '—';
         } else if (valor + 0.00001 < total) {
-            cambio.textContent = 'Falta ' + (total - valor).toLocaleString('es-CO', { maximumFractionDigits: 0 });
+            cambio.textContent = 'Falta ' + (total - valor).toLocaleString('es-CO', { maximumFractionDigits: 2 });
         } else {
-            cambio.textContent = (valor - total).toLocaleString('es-CO', { maximumFractionDigits: 0 });
+            cambio.textContent = (valor - total).toLocaleString('es-CO', { maximumFractionDigits: 2 });
         }
     });
 })();

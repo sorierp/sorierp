@@ -124,7 +124,7 @@ $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $
     <?php if (!empty($screen['enlaces'])): ?>
         <p><?php foreach ($screen['enlaces'] as $link): ?><a class="btn-small" href="<?= e($link[0]) ?>"><?= e($link[1]) ?></a> <?php endforeach; ?></p>
     <?php endif; ?>
-    <?php if (!empty($screen['informe'])): ?>
+    <?php if (!empty($screen['informe']) && perm('informes')): ?>
         <p><a class="btn-small" href="<?= e($screen['informe'][0]) ?>"><?= e($screen['informe'][1]) ?></a></p>
     <?php endif; ?>
     <?php if ($module['id'] === 'conciliacion' && !perm('conciliacion', 'grabar')): ?>
@@ -153,7 +153,8 @@ $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $
             <?php endforeach; ?>
         </select>
         <?php endif; ?>
-        <input type="text" name="q" data-suggest="/api/sugerir-lista?modulo=<?= e($module['id']) ?>" autocomplete="off" value="<?= e($q) ?>" aria-label="<?= e($is_invoice ? 'Buscar en todas las facturas' : 'Filtrar esta lista') ?>" placeholder="<?= e($is_invoice ? 'Buscar en todas las facturas' : 'Filtrar esta lista') ?>" maxlength="60">
+        <?php $back = $filters + ($page > 1 ? ['p' => $page] : []); ?>
+        <input type="text" name="q" data-suggest="/api/sugerir-lista?modulo=<?= e($module['id']) ?><?= e($back ? '&volver=' . rawurlencode(http_build_query($back)) : '') ?>" autocomplete="off" value="<?= e($q) ?>" aria-label="<?= e($is_invoice ? 'Buscar en todas las facturas' : 'Filtrar esta lista') ?>" placeholder="<?= e($is_invoice ? 'Buscar en todas las facturas' : 'Filtrar esta lista') ?>" maxlength="60">
     <script src="/resources/search_bar.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/search_bar.js') ?>"></script>
         <?php if ($is_invoice): ?>
             <label><?= e('Desde') ?> <input type="date" name="desde" value="<?= e($dates['desde'] ?? '') ?>"></label>
@@ -238,7 +239,7 @@ $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $
                     foreach ($pk as $i => $_) {
                         $keys["k$i"] = $r["k$i"];
                     }
-                    if ($is_invoice) {
+                    if ($is_invoice || $module['id'] === 'productos') {
                         $keys += $filters;
                         if ($page > 1) {
                             $keys['p'] = $page;

@@ -115,6 +115,16 @@ function report_pdf(string $title, string $context, array $headers, array $rows)
         return iconv('UTF-8', 'Windows-1252//TRANSLIT//IGNORE', $s) ?: $s;
     };
     $ancho = intdiv(156 - (count($headers) - 1) * 2, count($headers));
+    // A figure is never split: the columns widen to the longest one and the font shrinks to keep the page width
+    foreach ($rows as $row) {
+        foreach ($row as $cell) {
+            if (preg_match('/^-?\d[\d.,\/]{0,19}$/D', (string) $cell)) {
+                $ancho = max($ancho, strlen((string) $cell));
+            }
+        }
+    }
+    $page_width = max(156, count($headers) * ($ancho + 2) - 2);
+    $font = round(8 * 156 / $page_width, 2);
     $format = static function (array $cells) use ($simple, $ancho): array {
         $fields = array_map(static fn($cell): array => explode("\n", wordwrap($simple((string) $cell), $ancho, "\n", true)), $cells);
         $lines = [];
@@ -123,13 +133,13 @@ function report_pdf(string $title, string $context, array $headers, array $rows)
         }
         return $lines;
     };
-    $title_lines = [$simple($title), $simple($context), '', ...$format($headers), str_repeat('-', 156)];
+    $title_lines = [$simple($title), $simple($context), '', ...$format($headers), str_repeat('-', $page_width)];
     $objects = [1 => '<< /Type /Catalog /Pages 2 0 R >>', 2 => '',
         3 => '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>'];
     $pages = [];
-    $save_page = static function (array $lines) use (&$objects, &$pages): void {
+    $save_page = static function (array $lines) use (&$objects, &$pages, $font): void {
         $id = count($objects) + 1;
-        $flow = "BT /F1 8 Tf 11 TL 28 559 Td\n";
+        $flow = "BT /F1 $font Tf 11 TL 28 559 Td\n";
         foreach ($lines as $line) {
             $escaped = preg_replace_callback('/[\x00-\x1f\x7f-\xff]/', static fn($m): string => sprintf('\\%03o', ord($m[0])),
                 strtr($line, ['\\' => '\\\\', '(' => '\\(', ')' => '\\)']));

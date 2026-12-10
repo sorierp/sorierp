@@ -11,7 +11,7 @@ foreach ($modules as $module) {
     } catch (PDOException) {
         $has_rows = false;
     }
-    if ($has_rows) {
+    if ($has_rows || !empty($module['siempre_activo'])) {
         $active[] = $module;
     } else {
         $inactive[] = $module;

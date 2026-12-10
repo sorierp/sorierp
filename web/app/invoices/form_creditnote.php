@@ -49,6 +49,9 @@ if ($invoice) {
                 <?php if (!empty($invoice['paga_bono'])): ?>
                     <input type="hidden" name="pago" value="<?= e($invoice['pago_codigo']) ?>">
                     <p>La devolución reparte el reintegro entre el bono y el otro medio de pago en la misma proporción de la factura.</p>
+                <?php elseif ($invoice['credito'] === 'S'): ?>
+                    <input type="hidden" name="pago" value="<?= e($invoice['pago_codigo']) ?>">
+                    <p><?= e('La devolución descuenta la deuda del cliente (' . trim($invoice['pago']) . ').') ?></p>
                 <?php else: ?>
                 <label><?= e('Forma de pago') ?>
                     <select name="pago">
@@ -68,8 +71,8 @@ if ($invoice) {
                 <?php foreach ($lines as $l): ?>
                     <tr>
                         <td><?= e(trim((string) $l['codigo_articulo']) . ' ' . trim((string) $l['nombre'])) ?></td>
-                        <td><?= e(num_format((float) $l['cantidad'])) ?></td>
-                        <td><?= e(num_format((float) $l['devuelto'])) ?></td>
+                        <td><?= e(value_format((string) (float) $l['cantidad'], 'dinero')) ?></td>
+                        <td><?= e(value_format((string) (float) $l['devuelto'], 'dinero')) ?></td>
                         <td><input type="number" name="cantidad[<?= e(trim((string) $l['linea_no'])) ?>]" value="<?= e((string) ($o['cantidad'][trim((string) $l['linea_no'])] ?? '')) ?>" min="0" step="any"></td>
                     </tr>
                 <?php endforeach; ?>

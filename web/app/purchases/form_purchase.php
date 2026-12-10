@@ -8,7 +8,7 @@ $o = $prior ?? [];
     <h2><i class="fas <?= e($module['icono']) ?>"></i> <?= e($order_doc ? 'Nuevo pedido' : 'Nueva compra') ?></h2>
     <?php if ($error): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
 
-    <?php if (!$order_doc && field($o['solicitud'] ?? '') === ''): ?>
+    <?php if (!$order_doc && perm('pedidos') && field($o['solicitud'] ?? '') === ''): ?>
     <form method="get" action="/modulo/compras/nuevo">
         <input type="hidden" name="buscar_pedido" value="1">
         <div class="form-grid">

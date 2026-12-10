@@ -87,7 +87,7 @@ function invoice_verify(PDO $bd, array $v, array $cfg, ?callable $unlock = null)
             return str_replace('{n}', $n, 'El valor del ítem {n} es menor al costo.');
         }
         // Lines taken from a delivery note already left the warehouse
-        if ($it['tipo'] === '1' && !isset($it['remision_linea']) && ($cfg['T10FacturaNegativo'] ?? 'N') !== 'S') {
+        if ($it['tipo'] === '1' && !isset($it['remision_linea'])) {
             $stock_key = $it['codigo_articulo'] . '|' . $it['bodega'];
             $requested[$stock_key] = ($requested[$stock_key] ?? 0.0) + $it['cantidad'];
             $st = $bd->prepare('SELECT ' . num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida')
@@ -205,6 +205,8 @@ function invoice_post(PDO $bd, array $v, string $num): void
             throw new DocError('La forma de pago no tiene una cuenta contable verificada.');
         }
         $debit_account = $acct;
+        $cash_account = trim((string) $c['T620Caja']);
+        $bank_account = trim((string) $c['T620Banco']);
     }
 
     // Lines. Credits are rounded to cents on the running sum, so they add up to the invoice total and the document balances.
@@ -253,6 +255,15 @@ function invoice_post(PDO $bd, array $v, string $num): void
         if ($bonus['restante'] > 0) {
             $lines[] = [$debit_account, $bonus['restante'], 0.0, ' ', $num];
         }
+    } elseif (isset($v['pos_split'])) {
+        // POS sale paid with several sources: one debit line per source, cash to the cash account and the rest to the bank account
+        foreach ($v['pos_split'] as [$kind, $label, $amount]) {
+            $split_account = $kind === 'cash' ? $cash_account : $bank_account;
+            if ($split_account === '') {
+                throw new DocError('La forma de pago no tiene una cuenta contable verificada.');
+            }
+            $lines[] = [$split_account, $amount, 0.0, mb_substr($label, 0, 20), $num];
+        }
     } else {
         $lines[] = [$debit_account, $total - $retention, 0.0, ' ', $num];
     }
@@ -264,6 +275,15 @@ function invoice_post(PDO $bd, array $v, string $num): void
             'ref' => $l[3], 'sub' => $l[4] ?? ' ', 'subnum' => isset($l[4]) ? 'SORI:SALE:' . $v['prefijo_documento'] : ' '];
     }
     post_document($bd, $company_id, $year, $document_type, $num, $v['fecha'], 'FACTURACIO', ' ', ' ', $rows);
+}
+
+// An item without units is worth zero, and its value is never negative
+function stock_settle(PDO $bd, string $company_id, string $item, string $center): void
+{
+    $bd->prepare('UPDATE T637TOTALES SET T637TotalSalida = T637TotalEntrada WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?
+        AND ((' . num_sql('T637CantEntrada') . ' <= ' . num_sql('T637CantSalida') . ' AND ' . num_sql('T637TotalEntrada') . ' <> ' . num_sql('T637TotalSalida') . ')
+          OR ' . num_sql('T637TotalEntrada') . ' < ' . num_sql('T637TotalSalida') . ')')
+        ->execute([$company_id, $item, $center]);
 }
 
 // Move the stock totals (T637) of each warehouse item. $side is 'out' or 'in'; $sign +1 adds, -1 takes back (never below zero, and a missing row is left alone).
@@ -290,6 +310,7 @@ function stock_move(PDO $bd, string $company_id, array $items, string $side, int
                 ? [$company_id, $it['codigo_articulo'], $it['bodega'], num_legacy($quantity, 4), num_legacy($value, 4), '0', '0']
                 : [$company_id, $it['codigo_articulo'], $it['bodega'], '0', '0', num_legacy($quantity, 4), num_legacy($value, 4)]);
         }
+        stock_settle($bd, $company_id, (string) $it['codigo_articulo'], (string) $it['bodega']);
     }
 }
 
@@ -300,7 +321,7 @@ function stock_out(PDO $bd, string $company_id, array $items): void
 
 // Save a sales invoice: header, items, stock totals, accounting document when the company posts online, and audit line.
 // One transaction: if anything fails, nothing is saved. Returns ['claves' => [...], 'aviso' => text]
-function invoice_save(PDO $bd, string $typed_by, array $input): array
+function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = null): array
 {
     $company_id = company_code($bd);
     $sori_user = $typed_by;
@@ -314,6 +335,12 @@ function invoice_save(PDO $bd, string $typed_by, array $input): array
     }
     if ($from_remission && !perm('remisiones')) {
         return ['error' => 'El usuario no puede consultar remisiones.'];
+    }
+    if (field($input['orden_trabajo'] ?? '') !== '' && !perm('ordenes_trabajo')) {
+        return ['error' => 'El usuario no puede consultar órdenes de trabajo.'];
+    }
+    if (field($input['folio_hotel'] ?? '') !== '' && !perm('hotel', 'grabar')) {
+        return ['error' => 'El usuario no puede facturar folios del hotel.'];
     }
     $v = doc_validate($bd, $input, $company_id, 'facturas', $from_remission);
     if (isset($v['error'])) {
@@ -333,7 +360,7 @@ function invoice_save(PDO $bd, string $typed_by, array $input): array
     }
     $unlock_pass = field($input['clave_desbloqueo'] ?? '');
     $v['clave_desbloqueo'] = $unlock_pass;
-    $st = $bd->prepare('SELECT T10ValidarCupo, T10FacturaNegativo, T10ValidarCosto, T10ValidarTiempo, T10ContabilidadBloque FROM T10EMPRESA WHERE T10CodEmpresa = ?');
+    $st = $bd->prepare('SELECT T10ValidarCupo, T10ValidarCosto, T10ValidarTiempo, T10ContabilidadBloque FROM T10EMPRESA WHERE T10CodEmpresa = ?');
     $st->execute([$company_id]);
     $cfg = $st->fetch() ?: [];
 
@@ -378,6 +405,7 @@ function invoice_save(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => $error];
         }
+        $v['pos_split'] = $pos['split'] ?? null;
         if ($use_bonus) {
             if (($cfg['T10ContabilidadBloque'] ?? 'N') === 'S') {
                 throw new DocError('El bono requiere contabilización al guardar la factura.');
@@ -444,11 +472,14 @@ function invoice_save(PDO $bd, string $typed_by, array $input): array
             invoice_post($bd, $v, $num);
         }
         audit($bd, $typed_by, 'FACTURA ' . $v['prefijo_documento'] . '-' . $num);
+        if (isset($pos['after'])) {
+            $pos['after']($bd, $num);
+        }
         if (extra_enabled('taller') && field($input['orden_trabajo'] ?? '') !== '') {
-            svcorder_invoice($bd, $company_id, field($input['orden_trabajo']), $v['prefijo_documento'] . '-' . $num);
+            svcorder_invoice($bd, $company_id, field($input['orden_trabajo']), $v['prefijo_documento'] . '-' . $num, $v['fecha']);
         }
         if (extra_enabled('hotel') && field($input['folio_hotel'] ?? '') !== '') {
-            hotel_invoice($bd, $company_id, field($input['folio_hotel']), $v['prefijo_documento'], $num, $v['pago']);
+            hotel_invoice($bd, $company_id, field($input['folio_hotel']), $v['prefijo_documento'], $num, $v['pago'], (float) $v['total']);
         }
         $bd->commit();
     } catch (DocError $ex) {

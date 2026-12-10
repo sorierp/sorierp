@@ -15,7 +15,7 @@ $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[
             <label><?= e('Solo códigos que empiezan por (opcional)') ?><input type="text" name="prefijo_codigo" value="<?= e($v('prefijo_codigo')) ?>" maxlength="20"></label>
         </div>
         <button class="btn-small" name="accion" value="ver"><?= e('Ver qué cambia') ?></button>
-        <?php if ($result): ?><button class="btn-principal" name="accion" value="aplicar" data-confirmar="<?= e('¿Aplicar el cambio a ' . $result['count'] . ' precios?') ?>"><?= e('Aplicar a ' . $result['count'] . ' precios') ?></button><?php endif; ?>
+        <?php if ($result): ?><input type="hidden" name="visto" value="<?= e($result['seen']) ?>"><button class="btn-principal" name="accion" value="aplicar" data-confirmar="<?= e('¿Aplicar el cambio a ' . $result['count'] . ' precios?') ?>"><?= e('Aplicar a ' . $result['count'] . ' precios') ?></button><?php endif; ?>
     </form>
     <?php if ($result): ?>
     <p class="dim"><?= e('Se muestran los primeros ' . count($result['preview']) . ' de ' . $result['count'] . '. Los precios incluyen IVA.') ?></p>

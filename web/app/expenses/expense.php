@@ -244,7 +244,7 @@ function expense_checkbase(PDO $bd, string $company, array $e, bool $needs_third
 function expense_value(array $e): ?float
 {
     $raw = field($e['valor'] ?? '');
-    $v = preg_match('/^\d{1,9}(\.\d+)?$/D', $raw) ? round((float) $raw, 2) : 0.0;
+    $v = preg_match('/^\d{1,12}(\.\d+)?$/D', $raw) ? round((float) $raw, 2) : 0.0;
     return $v < 0.01 ? null : $v;
 }
 
@@ -294,6 +294,9 @@ function expense_cause(PDO $bd, string $user, array $e): array
             throw new DocError('El IVA debe ser un porcentaje entero entre 0 y 100.');
         }
         $iva = round($value * (int) $iva_pct / 100, 2);
+        if (round($value + $iva, 2) > MONEY_MAX) {
+            throw new DocError('El total del documento supera ' . MONEY_LIMIT . '.');
+        }
         if ($iva > 0 && $taxes['iva'] === '') {
             throw new DocError('Falta la cuenta del IVA descontable. Configúrela en Conceptos.');
         }
@@ -443,6 +446,10 @@ function expense_pay(PDO $bd, string $user, array $e): array
             if ($cause['pago'] !== null) {
                 throw new DocError('La causación ya está pagada.');
             }
+            $cause_date = expense_date(trim((string) $cause['T125Fecha']));
+            if ($cause_date !== null && $d < $cause_date) {
+                throw new DocError('La fecha del pago es anterior a la de la causación.');
+            }
             $concept = trim((string) $cause['lineas'][0]['T126CodCpto']);
             $accounts = expense_accounts($bd, $cause_year, $concept);
             if ($accounts === null || !$accounts['cause']) {
@@ -547,10 +554,9 @@ function expense_list(PDO $bd, string $year, string $filter = ''): array
             (SELECT p.T130Numero FROM T130PAGOCAUSACION p JOIN T129PAGO g ON g.T129CodEmpresa = p.T130CodEmpresa AND g.T129Agno = p.T130Agno AND g.T129Numero = p.T130Numero
               WHERE p.T130CodEmpresa = c.T125CodEmpresa AND p.T130AgnoCausacion = c.T125Agno AND p.T130NumCausacion = c.T125Numero AND g.T129Anulado <> 'S' LIMIT 1) AS pago
         FROM T125CAUSACION c LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = c.T125CodEmpresa AND t.T12Nit = c.T125Nit
-        WHERE c.T125CodEmpresa = ? AND c.T125Agno = ? ORDER BY CAST(c.T125Numero AS UNSIGNED) DESC LIMIT 300");
+        WHERE c.T125CodEmpresa = ? AND c.T125Agno = ?" . ($filter === 'pendientes' ? ' HAVING pago IS NULL' : '') . ' ORDER BY CAST(c.T125Numero AS UNSIGNED) DESC LIMIT 300');
     $st->execute([$company, $year]);
-    $rows = $st->fetchAll();
-    return $filter === 'pendientes' ? array_values(array_filter($rows, static fn($r) => $r['pago'] === null)) : $rows;
+    return $st->fetchAll();
 }
 
 function expense_payments(PDO $bd, string $year): array

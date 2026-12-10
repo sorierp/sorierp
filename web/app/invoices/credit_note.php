@@ -9,7 +9,7 @@ declare(strict_types=1);
 // SQL: what has been returned of an invoice, as an amount. $alias is the alias of the invoice table.
 function returned_sql(string $alias): string
 {
-    return '(SELECT COALESCE(SUM(' . num_sql('h.T611ValorTtFactura') . "), 0) FROM T611DOCUMENTO h
+    return '(SELECT ROUND(COALESCE(SUM(' . num_sql('h.T611ValorTtFactura') . "), 0), 2) FROM T611DOCUMENTO h
              WHERE h.T611CodEmpresa = $alias.T604CodEmpresa AND h.T611TipoTransaccion = '6' AND h.T611Anular <> 'S'
                AND h.T611Prefijo = $alias.T604Prefijo AND h.T611NumFactura = $alias.T604NumFactura)";
 }
@@ -95,14 +95,16 @@ function creditnote_post(PDO $bd, string $company_id, array $f, array $lines, st
     $entry_lines = [];
     $total = 0.0;
     foreach ($debits as $acct => $value) {
-        $r = round($value, $bonus_refund === null ? 0 : 2);
+        $r = round($value, 2);
         if ($r != 0) {
             $entry_lines[] = [$acct, $r, 0.0, ' ', ' '];
             $total += $r;
         }
     }
-    if ($bonus_refund !== null) {
-        $adjustment = round($bonus_refund['total'] - $total, 2);
+    $expected = $bonus_refund['total']
+        ?? round(array_sum(array_map(static fn(array $l): float => $l['cantidad'] * $l['base'] + $l['iva'], $lines)), 2);
+    if ($entry_lines) {
+        $adjustment = round($expected - $total, 2);
         if ($adjustment !== 0.0) {
             // Settle rounding on a return base account, preserving the VAT lines.
             $adjusted = false;
@@ -117,7 +119,10 @@ function creditnote_post(PDO $bd, string $company_id, array $f, array $lines, st
             if (!$adjusted) {
                 throw new DocError('El asiento de devolución difiere del valor pagado en la factura.');
             }
+            $total = round($total + $adjustment, 2);
         }
+    }
+    if ($bonus_refund !== null) {
         if ($bonus_refund['importe'] > 0) {
             $entry_lines[] = [$bonus_refund['cuentas']['bono'], 0.0, $bonus_refund['importe'], $bonus_refund['numero'], $num];
         }
@@ -131,9 +136,8 @@ function creditnote_post(PDO $bd, string $company_id, array $f, array $lines, st
     }
 
     $rows = [];
-    $precision = $bonus_refund === null ? 0 : 2;
     foreach ($entry_lines as $l) {
-        $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], $precision), 'credit' => num_legacy((float) $l[2], $precision), 'nit' => $f['tercero'], 'ref' => $l[3], 'sub' => $l[4]];
+        $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], 2), 'credit' => num_legacy((float) $l[2], 2), 'nit' => $f['tercero'], 'ref' => $l[3], 'sub' => $l[4]];
     }
     post_document($bd, $company_id, $year, $document_type, $num, $date, 'FACTURACIO', ' ', ' ', $rows);
 }
@@ -193,6 +197,13 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => 'La factura está anulada.'];
         }
+        // A return of a credit invoice lowers the debt, whatever the form sent
+        if ($f['credito'] === 'S') {
+            $payment = $f['pago_codigo'];
+            $st = $bd->prepare('SELECT T616DiasInc, T616Cartera FROM T616TIPOFORMAPAGO WHERE T616Codigo = ?');
+            $st->execute([$payment]);
+            $payment_row = $st->fetch();
+        }
         if ((float) trim((string) $header_row['T604Retencion']) + (float) trim((string) $header_row['T604ReteIVA']) + (float) trim((string) $header_row['T604ReteICA']) > 0) {
             $bd->rollBack();
             return ['error' => 'La factura tiene retenciones: su devolución se registra con un comprobante contable.'];
@@ -225,6 +236,25 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
             $remaining[$l['codigo_articulo'] . '#dev'] = (float) $l['devuelto'];
             $remaining[$l['codigo_articulo']] -= (float) $l['devuelto'];
         }
+        // Older invoices can carry one item at two prices: what is left is also counted at each price and warehouse
+        $price_key = static fn($code, $price, $warehouse): string => trim((string) $code) . '|' . number_format((float) $price, 4, '.', '')
+            . '|' . (trim((string) $warehouse) === '' ? '00' : trim((string) $warehouse));
+        $at_price = [];
+        foreach ($invoice_lines as $l) {
+            $k = $price_key($l['codigo_articulo'], $l['valor'], $l['bodega']);
+            $at_price[$k] = ($at_price[$k] ?? 0.0) + (float) $l['cantidad'];
+        }
+        $st = $bd->prepare("SELECT m.T612CodArticulo AS codigo_articulo, m.T612ValorVenta AS valor, m.T612Cantidad AS cantidad, m.T612CodCentro AS bodega FROM T612MOVIMIENTO m
+            JOIN T611DOCUMENTO h ON h.T611CodEmpresa = m.T612CodEmpresa AND h.T611Agno = m.T612Agno
+                 AND h.T611TipoTransaccion = m.T612TipoTransaccion AND h.T611NumeroDoc = m.T612NumeroDoc
+            WHERE h.T611TipoTransaccion = '6' AND h.T611Anular <> 'S' AND h.T611CodEmpresa = ? AND h.T611Prefijo = ? AND h.T611NumFactura = ?");
+        $st->execute([$company_id, $doc_prefix, $invoice_num]);
+        foreach ($st->fetchAll() as $r) {
+            $k = $price_key($r['codigo_articulo'], $r['valor'], $r['bodega']);
+            if (isset($at_price[$k])) {
+                $at_price[$k] -= (float) $r['cantidad'];
+            }
+        }
         $lines = [];
         foreach ($invoice_lines as $n => $l) {
             $c = field($quantities[trim((string) $l['linea_no'])] ?? '');
@@ -241,7 +271,9 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
                 return ['error' => str_replace('{n}', (string) ($n + 1), 'El ítem {n} tiene descuento: su devolución aún no está verificada.')];
             }
             $remaining[$l['codigo_articulo']] -= $quantity;
-            if ($remaining[$l['codigo_articulo']] < -0.0001) {
+            $k = $price_key($l['codigo_articulo'], $l['valor'], $l['bodega']);
+            $at_price[$k] -= $quantity;
+            if ($remaining[$l['codigo_articulo']] < -0.0001 || $at_price[$k] < -0.0001) {
                 $bd->rollBack();
                 return ['error' => str_replace('{n}', (string) ($n + 1), 'La cantidad del ítem {n} supera lo que se vendió y no se ha devuelto.')];
             }
@@ -348,6 +380,23 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
 function stock_in(PDO $bd, string $company_id, array $lines): void
 {
     stock_move($bd, $company_id, $lines, 'in');
+}
+
+// After goods leave by undoing a purchase: the average is what the remaining stock is worth, per unit.
+// With no stock or no value left, the previous average stays.
+function exit_average(PDO $bd, string $company_id, array $lines): void
+{
+    $totals = $bd->prepare('SELECT ' . num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida') . ' AS quantity, '
+        . num_sql('T637TotalEntrada') . ' - ' . num_sql('T637TotalSalida') . ' AS amount
+        FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE');
+    $save = $bd->prepare('UPDATE T603CONCEPTO SET T603CostoPromedio = ? WHERE T603CodEmpresa = ? AND T603Codigo = ?');
+    foreach ($lines as $l) {
+        $totals->execute([$company_id, $l['codigo_articulo'], $l['bodega'] === '' ? '00' : $l['bodega']]);
+        $r = $totals->fetch();
+        if ($r && round((float) $r['quantity'], 4) > 0 && (float) $r['amount'] > 0) {
+            $save->execute([num_legacy(round((float) $r['amount'] / (float) $r['quantity'], 2), 2), $company_id, $l['codigo_articulo']]);
+        }
+    }
 }
 
 // Average cost of an item after its entry is in the totals; null keeps the current one.

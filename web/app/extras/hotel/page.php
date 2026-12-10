@@ -2,7 +2,7 @@
 // Hotel screens: panel, bookings, check-in, folio, check-out and rack. The server checks everything again on save.
 // FILE: app/extras/hotel/page.php
 $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[$k] ?? $def);
-$money = static fn(float $n): string => number_format($n, 0, ',', '.');
+$money = static fn(float $n): string => value_format((string) round($n, 2), 'dinero');
 $options_sel = static function (array $list, string $current, string $col = 'codigo'): string {
     $h = '';
     foreach ($list as $x) {
@@ -105,7 +105,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
             <label><?= e('Forma de pago') ?><select name="pago"><option value=""></option><?= $options_sel($options['pagos'], $v('pago')) ?></select></label>
             <label class="wide"><?= e('Observaciones') ?><input type="text" name="observacion" value="<?= e($v('observacion')) ?>" maxlength="255"></label>
         </div>
-        <p><?= e('El cliente debe existir en') ?> <a href="/modulo/terceros/nuevo"><?= e('Terceros') ?></a>.</p>
+        <p><?= e('El cliente debe existir en') ?> <?php if (perm('terceros', 'grabar')): ?><a href="/modulo/terceros/nuevo"><?= e('Terceros') ?></a><?php else: ?>Terceros<?php endif; ?>.</p>
         <h3><?= e('Habitaciones') ?></h3>
         <table class="content-table">
             <thead><tr><th><?= e('Habitación') ?></th><th><?= e('Clase') ?></th><th><?= e('Adultos') ?></th><th><?= e('Niños') ?></th><th><?= e('Valor por noche (vacío = tarifa del plan)') ?></th></tr></thead>
@@ -154,7 +154,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
             <label><?= e('Huésped') ?> <?= $i + 1 ?><input type="text" name="huesped[]" value="<?= e((string) ($hs[$i] ?? '')) ?>" maxlength="15"></label>
         <?php endfor; ?>
         </div>
-        <p><?= e('Cada huésped debe existir en') ?> <a href="/modulo/terceros/nuevo"><?= e('Terceros') ?></a>.</p>
+        <p><?= e('Cada huésped debe existir en') ?> <?php if (perm('terceros', 'grabar')): ?><a href="/modulo/terceros/nuevo"><?= e('Terceros') ?></a><?php else: ?>Terceros<?php endif; ?>.</p>
         <button class="btn-small"><i class="fas fa-save"></i> <?= e('Registrar ingreso') ?></button>
     </form>
     <?php endif; ?>

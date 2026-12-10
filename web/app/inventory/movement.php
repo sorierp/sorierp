@@ -66,8 +66,8 @@ function movement_lines(PDO $bd, string $company_id, array $input, string $kind,
             return ['error' => str_replace('{n}', (string) $n, 'Bodega no válida en el ítem {n}.')];
         }
         if ($kind === 'entrada') {
-            $cost = decimal_pos($input['valor'][$i] ?? '', true);
-            if ($cost === null || $cost > 999999999) {
+            $cost = money_pos($input['valor'][$i] ?? '', true);
+            if ($cost === null) {
                 return ['error' => str_replace('{n}', (string) $n, 'Valor no válido en el ítem {n}.')];
             }
         } else {
@@ -82,6 +82,9 @@ function movement_lines(PDO $bd, string $company_id, array $input, string $kind,
     }
     if (!$lines) {
         return ['error' => 'Agregue al menos un ítem.'];
+    }
+    if (round(array_sum(array_map(static fn(array $l): float => $l['cantidad'] * $l['costo'] + $l['iva'], $lines)), 2) > MONEY_MAX) {
+        return ['error' => 'El total del documento supera ' . MONEY_LIMIT . '.'];
     }
     return ['lineas' => $lines];
 }
@@ -150,7 +153,7 @@ function movement_date(string $date): DateTimeImmutable|string
 
 // Save an inventory entry or exit. One transaction: if anything fails, nothing is saved.
 // Returns ['claves' => ['tipo' => ..., 'numero' => ...], 'aviso' => text] or ['error' => message].
-function movement_save(PDO $bd, string $typed_by, array $input, string $kind, int $max_lines = 200): array
+function movement_save(PDO $bd, string $typed_by, array $input, string $kind, int $max_lines = 200, bool $purchase = true): array
 {
     $company_id = company_code($bd);
     $typed_by = substr($typed_by, 0, 20);
@@ -196,12 +199,13 @@ function movement_save(PDO $bd, string $typed_by, array $input, string $kind, in
         movement_doc($bd, $company_id, $type, $num, $d->format('d/m/Y'), $tax_id, $lines, $concept, '0', $typed_by);
         if ($kind === 'entrada') {
             stock_in($bd, $company_id, $lines);
-            // As in the purchase: the average cost comes from the warehouse totals and the last cost is the line cost
-            $save_cost = $bd->prepare('UPDATE T603CONCEPTO SET T603UltValorCompra = ?, T603CostoPromedio = COALESCE(?, T603CostoPromedio) WHERE T603CodEmpresa = ? AND T603Codigo = ?');
+            // As in the purchase: the average cost comes from the warehouse totals and the last cost is the line cost.
+            // A count adjustment is not a purchase and keeps the last cost.
+            $save_cost = $bd->prepare('UPDATE T603CONCEPTO SET T603UltValorCompra = COALESCE(?, T603UltValorCompra), T603CostoPromedio = COALESCE(?, T603CostoPromedio) WHERE T603CodEmpresa = ? AND T603Codigo = ?');
             foreach ($lines as $l) {
                 $cost = entry_average($bd, $company_id, $lines, $l);
                 $save_cost->execute([
-                    num_legacy($l['costo'], 4), $cost === null ? null : num_legacy($cost, 2), $company_id, $l['codigo_articulo'],
+                    $purchase ? num_legacy($l['costo'], 4) : null, $cost === null ? null : num_legacy($cost, 2), $company_id, $l['codigo_articulo'],
                 ]);
             }
         } else {
@@ -381,7 +385,7 @@ function count_apply(PDO $bd, string $typed_by, array $input): array
     $base = ['tercero' => $input['tercero'] ?? '', 'fecha' => $input['fecha'] ?? '', 'concepto' => 'Ajuste por conteo físico'];
     $done = [];
     if ($in['articulo']) {
-        $r = movement_save($bd, $typed_by, $base + ['tipo' => $entry_type] + $in, 'entrada', 300);
+        $r = movement_save($bd, $typed_by, $base + ['tipo' => $entry_type] + $in, 'entrada', 300, false);
         if (isset($r['error'])) {
             return $r;
         }

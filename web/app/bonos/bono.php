@@ -88,8 +88,8 @@ function bonus_applied_sql(): string
 // The invoice transaction is open and has locked the company's posting period.
 function bonus_for_invoice(PDO $bd, array $invoice, string $number, string $input_value): array
 {
-    if (!preg_match('/^\d{1,9}(?:\.\d{1,2})?$/D', $input_value) || (float) $input_value <= 0
-        || (float) $input_value > $invoice['total']) {
+    if (!preg_match('/^\d{1,12}(?:\.\d+)?$/D', $input_value) || round((float) $input_value, 2) < 0.01
+        || round((float) $input_value, 2) > $invoice['total']) {
         throw new DocError('El valor del bono debe ser mayor que cero y menor o igual al total de la factura.');
     }
     if (!preg_match('/^\d{1,5}$/D', $number) || !in_array($invoice['pago'], [PAY_CASH, PAY_BANK], true) || $invoice['credito']) {
@@ -114,7 +114,7 @@ function bonus_for_invoice(PDO $bd, array $invoice, string $number, string $inpu
     }
     $st = $bd->prepare('SELECT ' . bonus_applied_sql() . ' FROM T709BONO b WHERE b.T709CodEmpresa = ? AND b.T709Numero = ?');
     $st->execute([$invoice['empresa_id'], $number]);
-    $value = (float) $input_value;
+    $value = round((float) $input_value, 2);
     if (round((float) $bonus['T709Valor'] - (float) $st->fetchColumn(), 2) < $value) {
         throw new DocError('El saldo disponible del bono es insuficiente.');
     }

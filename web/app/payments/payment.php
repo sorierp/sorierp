@@ -28,7 +28,7 @@ function payment_invoice(PDO $bd, string $company_id, string $doc_prefix, string
     $st = $bd->prepare("SELECT COALESCE(SUM(" . num_sql('T611ValorTtFactura') . "), 0) FROM T611DOCUMENTO
         WHERE T611CodEmpresa = ? AND T611TipoTransaccion = '6' AND T611Anular <> 'S' AND T611Prefijo = ? AND T611NumFactura = ?");
     $st->execute([$company_id, $doc_prefix, $num]);
-    $f['devuelto'] = (float) $st->fetchColumn();
+    $f['devuelto'] = round((float) $st->fetchColumn(), 2);
     $f['balance'] = (float) $f['total'] - (float) trim((string) $f['pagado']) - $f['devuelto'];
     return $f;
 }
@@ -110,7 +110,7 @@ function payment_save(PDO $bd, string $typed_by, array $input): array
         return ['error' => 'La fecha no puede ser futura.'];
     }
     $raw_value = field($input['valor'] ?? '');
-    $value = preg_match('/^\d{1,9}(\.\d+)?$/D', $raw_value) ? round((float) $raw_value, 2) : 0.0;
+    $value = preg_match('/^\d{1,12}(\.\d+)?$/D', $raw_value) ? round((float) $raw_value, 2) : 0.0;
     if ($value < 0.01) {
         return ['error' => 'Valor no válido.'];
     }

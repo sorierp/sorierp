@@ -2,6 +2,11 @@
 /* FILE: public/resources/search_bar.js */
 
 document.querySelectorAll('input[data-suggest]').forEach(function (input) {
+    // The page can load this script twice: each field is set up once
+    if (input.dataset.ready) {
+        return;
+    }
+    input.dataset.ready = '1';
     var form = input.form;
     var url = input.dataset.suggest;
     form.style.position = 'relative';
@@ -10,9 +15,11 @@ document.querySelectorAll('input[data-suggest]').forEach(function (input) {
     box.hidden = true;
     form.appendChild(box);
     var timer = null;
-    var last = '';
+    var asked = 0;
 
+    // Closing also discards the answer that is still on its way
     function close() {
+        asked++;
         box.hidden = true;
         box.textContent = '';
     }
@@ -52,20 +59,23 @@ document.querySelectorAll('input[data-suggest]').forEach(function (input) {
     input.addEventListener('input', function () {
         var q = input.value.trim();
         clearTimeout(timer);
+        var mine = ++asked;
         if (q.length < 2) {
             close();
             return;
         }
         timer = setTimeout(function () {
-            last = q;
+            if (mine !== asked) {
+                return;
+            }
             fetch(url + (url.indexOf('?') === -1 ? '?' : '&') + 'q=' + encodeURIComponent(q), { credentials: 'same-origin' })
                 .then(function (r) { return r.ok ? r.json() : []; })
                 .then(function (groups) {
-                    if (input.value.trim() === last) {
+                    if (mine === asked) {
                         show(groups);
                     }
                 })
-                .catch(close);
+                .catch(function () { if (mine === asked) { close(); } });
         }, 200);
     });
 

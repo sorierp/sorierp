@@ -40,6 +40,7 @@
         if (ev.target.name === 'concepto[]' && q.length >= 2) {
             buscar('articulo', q).then(function (r) {
                 r.forEach(function (x) { precios[x.codigo] = x.precio; });
+                if (ev.target.value.trim() !== q || document.activeElement !== ev.target) { return; }
                 sugerir(conceptos, r, 'codigo');
             });
         }
@@ -64,7 +65,7 @@
     cliente.addEventListener('input', function () {
         var q = cliente.value.trim();
         if (q.length >= 2) {
-            buscar('tercero', q).then(function (r) { sugerir(terceros, r, 'nit'); });
+            buscar('tercero', q).then(function (r) { if (cliente.value.trim() === q) { sugerir(terceros, r, 'nit'); } });
         }
     });
 })();

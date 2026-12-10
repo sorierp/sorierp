@@ -59,7 +59,8 @@ function product_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
     };
 
     $code = $c('codigo');
-    if (!preg_match('/^[A-Za-z0-9._-]{1,20}$/', $code)) {
+    // The rule is for new codes only: an existing item, maybe imported with other characters, is looked up below
+    if ($fresh_item && !preg_match('/^[A-Za-z0-9._-]{1,20}$/', $code)) {
         return ['error' => 'Código no válido: use hasta 20 letras, números, punto, guion o guion bajo.'];
     }
     if ($c('nombre') === '') {
@@ -95,8 +96,8 @@ function product_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
         if ($v === '') {
             continue;
         }
-        $n = decimal_pos($v, true);
-        if ($n === null || $n > 999999999999) {
+        $n = money_pos($v, true);
+        if ($n === null) {
             return ['error' => str_replace('{n}', $price_list, 'Precio no válido en la lista {n}.')];
         }
         $prices[$price_list] = num_legacy($n, 2);
@@ -196,20 +197,29 @@ function price_change(PDO $bd, string $typed_by, array $input, bool $apply): arr
     foreach ($st->fetchAll() as $r) {
         $old = (float) $r['price'];
         $new = round($old * (1 + $percent / 100) / $step) * $step;
+        if ($new > MONEY_MAX && $new != $old) {
+            return ['error' => 'El precio del producto ' . trim((string) $r['code']) . ' pasaría de ' . MONEY_LIMIT . '. No cambió ningún precio.'];
+        }
         if ($old > 0 && $new > 0 && $new != $old) {
-            $changes[] = ['season' => $r['season'], 'code' => $r['code'], 'name' => (string) $r['name'], 'old' => $old, 'new' => (float) $new];
+            $changes[] = ['raw' => $r['price'], 'season' => $r['season'], 'code' => $r['code'], 'name' => (string) $r['name'], 'old' => $old, 'new' => (float) $new];
         }
     }
     if (!$changes) {
         return ['error' => 'Ningún precio cambia con esos datos.'];
     }
-    if (!$apply) {
-        return ['count' => count($changes), 'preview' => array_slice($changes, 0, 30)];
+    // Apply only what the preview showed: if a field changed after it, show the new preview instead
+    $seen = md5(json_encode([$list, $percent, $step, $prefix, $changes], JSON_INVALID_UTF8_SUBSTITUTE));
+    if (!$apply || field($input['visto'] ?? '') !== $seen) {
+        return ['count' => count($changes), 'preview' => array_slice($changes, 0, 30), 'seen' => $seen]
+            + ($apply ? ['error' => 'Los datos cambiaron. Revise la vista y aplique de nuevo.'] : []);
     }
     return in_transaction($bd, function () use ($bd, $company_id, $list, $changes, $percent, $typed_by) {
-        $upd = $bd->prepare('UPDATE T630LISTAVALORES SET T630Valor = ? WHERE T630CodEmpresa = ? AND T630CodTemporada = ? AND T630CodConcepto = ? AND T630Codigo = ?');
+        $upd = $bd->prepare('UPDATE T630LISTAVALORES SET T630Valor = ? WHERE T630CodEmpresa = ? AND T630CodTemporada = ? AND T630CodConcepto = ? AND T630Codigo = ? AND T630Valor = ?');
         foreach ($changes as $c) {
-            $upd->execute([num_legacy($c['new'], 2), $company_id, $c['season'], $c['code'], $list]);
+            $upd->execute([num_legacy($c['new'], 2), $company_id, $c['season'], $c['code'], $list, $c['raw']]);
+            if ($upd->rowCount() === 0) {
+                throw new DocError('Un precio cambió mientras se aplicaba. No cambió ningún precio. Revise la vista de nuevo.');
+            }
         }
         audit($bd, substr($typed_by, 0, 20), 'PRECIOS LISTA ' . $list . ' ' . ($percent > 0 ? '+' : '') . $percent . '%');
         return ['ok' => 'Cambiaron ' . count($changes) . ' precios de la lista ' . $list . '.'];

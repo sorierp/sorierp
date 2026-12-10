@@ -13,7 +13,8 @@ foreach ($data['lineas'] as $l) {
     $subtotal += $n($l['cantidad']) * $n($l['valor']);
 }
 $cancelled = ($f['T604Cancelado'] ?? 'N') === 'S';
-$change = invoice_change($total, $received);
+$due = invoice_due($f);
+$change = invoice_change($due, $received);
 ?>
 <!DOCTYPE html>
 <html lang="es-CO">
@@ -73,6 +74,7 @@ $change = invoice_change($total, $received);
             <dt><?= e($withholding_label) ?></dt><dd><?= e($money($n($f[$withholding_field]))) ?></dd>
         <?php endif; endforeach; ?>
         <dt class="total"><?= e('Total') ?></dt><dd class="total"><?= e($money($total)) ?></dd>
+        <?php if ($due < $total): ?><dt><?= e('A pagar') ?></dt><dd><?= e($money($due)) ?></dd><?php endif; ?>
         <?php if ($received !== null): ?>
             <dt><?= e('Recibido') ?></dt><dd><?= e($money($received)) ?></dd>
             <?php if ($change !== null): ?><dt><?= e('Cambio') ?></dt><dd><?= e($money($change)) ?></dd><?php endif; ?>

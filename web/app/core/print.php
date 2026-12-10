@@ -11,7 +11,10 @@ const INVOICE_FORMATS = ['post' => 'POST (tirilla de 80 mm)', 'media' => 'Media 
 // The invoice with its company, customer, lines and resolution, ready to print. Null if it does not exist.
 function invoice_forprint(PDO $bd, string $company_id, string $prefix, string $number): ?array
 {
-    $st = $bd->prepare('SELECT f.*, TRIM(p.T616Nombre) AS forma_pago_nombre, TRIM(v.T625Nombre) AS vendedor_nombre
+    $codes = bonus_payment_codes_sql();
+    $st = $bd->prepare('SELECT f.*, TRIM(p.T616Nombre) AS forma_pago_nombre, TRIM(v.T625Nombre) AS vendedor_nombre,
+            IF(f.T604CodFormaPago IN ' . $codes . ', ' . num_sql('f.T604TotalFormaPago1') . ', 0)
+            + IF(f.T604CodFormaPago2 IN ' . $codes . ', ' . num_sql('f.T604TotalFormaPago2') . ', 0) AS bono_pagado
         FROM T604FACTURA f LEFT JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago LEFT JOIN T625VENDEDOR v ON v.T625Codigo = f.T604Vendedor
         WHERE f.T604CodEmpresa = ? AND f.T604Prefijo = ? AND f.T604NumFactura = ?');
     $st->execute([$company_id, $prefix, $number]);
@@ -79,20 +82,28 @@ function invoice_integer_words(int $value): string
 // The print template displays the total rounded to whole units.
 function invoice_total_words(float $total, string $currency): string
 {
-    $rounded = (int) round($total);
-    $value = abs($rounded);
-    $words = ($rounded < 0 ? 'menos ' : '') . invoice_integer_words($value);
+    $in_cents = (int) round($total * 100);
+    $value = intdiv(abs($in_cents), 100);
+    $cents = abs($in_cents) % 100;
+    $words = ($in_cents < 0 ? 'menos ' : '') . invoice_integer_words($value);
+    $tail = $cents === 0 ? '' : ' con ' . invoice_integer_words($cents) . ($cents === 1 ? ' centavo' : ' centavos');
     $currency = strtoupper(trim($currency));
     if ($currency !== '' && $currency !== 'COP') {
-        return $words . ' (' . $currency . ')';
+        return $words . $tail . ' (' . $currency . ')';
     }
     if ($value === 1) {
-        return $words . ' peso';
+        return $words . ' peso' . $tail;
     }
-    return $words . ($value >= 1000000 && $value % 1000000 === 0 ? ' de pesos' : ' pesos');
+    return $words . ($value >= 1000000 && $value % 1000000 === 0 ? ' de pesos' : ' pesos') . $tail;
 }
 
-// Change of a sale: amount received minus the total, or null if the amount is short or was not typed
+// What the customer hands over: the total less the amounts withheld and the part paid with a bonus
+function invoice_due(array $invoice): float
+{
+    return round((float) $invoice['T604Total'] - (float) $invoice['T604Retencion'] - (float) $invoice['T604ReteIVA'] - (float) $invoice['T604ReteICA'] - (float) $invoice['bono_pagado'], 2);
+}
+
+// Change of a sale: amount received minus the amount due, or null if the amount is short or was not typed
 function invoice_change(float $total, ?float $received): ?float
 {
     return $received !== null && $received + 0.00001 >= $total ? round($received - $total, 2) : null;
@@ -104,7 +115,10 @@ function invoice_markprinted(PDO $bd, string $user, array $invoice): void
     if (($invoice['T604Cancelado'] ?? 'N') === 'S' || ($invoice['T604Impresa'] ?? 'N') === 'S') {
         return;
     }
-    $bd->prepare("UPDATE T604FACTURA SET T604Impresa = 'S' WHERE T604CodEmpresa = ? AND T604Prefijo = ? AND T604NumFactura = ?")
-        ->execute([$invoice['T604CodEmpresa'], $invoice['T604Prefijo'], $invoice['T604NumFactura']]);
+    $st = $bd->prepare("UPDATE T604FACTURA SET T604Impresa = 'S' WHERE T604CodEmpresa = ? AND T604Prefijo = ? AND T604NumFactura = ? AND COALESCE(T604Impresa, 'N') <> 'S'");
+    $st->execute([$invoice['T604CodEmpresa'], $invoice['T604Prefijo'], $invoice['T604NumFactura']]);
+    if ($st->rowCount() === 0) {
+        return;
+    }
     audit($bd, substr($user, 0, 20), 'FACTURA ' . $invoice['T604Prefijo'] . '-' . $invoice['T604NumFactura'], '5');
 }

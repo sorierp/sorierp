@@ -98,7 +98,7 @@ function group_valid(int $client_id, int $group_id): bool
 
 function user_list(int $client_id): array
 {
-    $st = db()->prepare("SELECT u.id, u.usuario, u.nombre, u.rol, u.activo, (SELECT GROUP_CONCAT(g.nombre ORDER BY g.nombre SEPARATOR ', ') FROM sori_usuario_grupos x JOIN sori_grupos g ON g.id = x.grupo_id WHERE x.usuario_id = u.id) AS grupos
+    $st = db()->prepare("SELECT u.id, u.usuario, u.nombre, u.rol, u.activo, (SELECT GROUP_CONCAT(x.grupo_id) FROM sori_usuario_grupos x WHERE x.usuario_id = u.id) AS grupos
         FROM sori_usuarios u WHERE u.cliente_id = ? ORDER BY u.usuario");
     $st->execute([$client_id]);
     return $st->fetchAll();
@@ -181,14 +181,23 @@ function user_create(int $client_id, string $user, string $name, string $clave, 
         }
     }
     db()->beginTransaction();
-    db()->prepare('INSERT INTO sori_usuarios (cliente_id, usuario, nombre, clave_hash, rol) VALUES (?, ?, ?, ?, ?)')
-        ->execute([$client_id, $user, $name, password_hash($clave, PASSWORD_DEFAULT), $role]);
-    $id = (int) db()->lastInsertId();
-    $ins = db()->prepare('INSERT INTO sori_usuario_grupos (usuario_id, grupo_id) VALUES (?, ?)');
-    foreach (array_unique(array_map('intval', $groups)) as $group_id) {
-        $ins->execute([$id, $group_id]);
+    try {
+        db()->prepare('INSERT INTO sori_usuarios (cliente_id, usuario, nombre, clave_hash, rol) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$client_id, $user, $name, password_hash($clave, PASSWORD_DEFAULT), $role]);
+        $id = (int) db()->lastInsertId();
+        $ins = db()->prepare('INSERT INTO sori_usuario_grupos (usuario_id, grupo_id) VALUES (?, ?)');
+        foreach (array_unique(array_map('intval', $groups)) as $group_id) {
+            $ins->execute([$id, $group_id]);
+        }
+        db()->commit();
+    } catch (PDOException $ex) {
+        db()->rollBack();
+        // Another request created the same user between the check and the insert
+        if (($ex->errorInfo[1] ?? 0) === 1062) {
+            return 'Ya existe un usuario con ese nombre.';
+        }
+        throw $ex;
     }
-    db()->commit();
     return null;
 }
 

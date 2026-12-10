@@ -94,7 +94,7 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
         return ['error' => 'La fecha no puede ser futura.'];
     }
     $raw_value = field($input['valor'] ?? '');
-    $value = preg_match('/^\d{1,9}(\.\d+)?$/D', $raw_value) ? round((float) $raw_value, 2) : 0.0;
+    $value = preg_match('/^\d{1,12}(\.\d+)?$/D', $raw_value) ? round((float) $raw_value, 2) : 0.0;
     if ($value < 0.01) {
         return ['error' => 'Valor no válido.'];
     }
@@ -108,14 +108,14 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
     }
     try {
         $bd->beginTransaction();
+        // Locked before the first plain read, so the reads below see what is committed now
+        $bd->prepare("SELECT 1 FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = ? AND T611NumeroDoc = ? AND (? = '' OR T611Agno = ?) FOR UPDATE")
+            ->execute([$company_id, $purchase_type, $purchase_number, $purchase_year, $purchase_year]);
         $purchase = purchase_doc($bd, $company_id, $purchase_type, $purchase_number, $purchase_year);
         if ($purchase === null) {
             $bd->rollBack();
             return ['error' => 'Compra no encontrada.'];
         }
-        // The purchase is locked, so two payments cannot both fit in the same balance
-        $st = $bd->prepare('SELECT 1 FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611Agno = ? AND T611TipoTransaccion = ? AND T611NumeroDoc = ? FOR UPDATE');
-        $st->execute([$company_id, $purchase['documento_anio'], $purchase['tipo'], $purchase['numero']]);
         if ($purchase['anulado'] === 'S') {
             $bd->rollBack();
             return ['error' => 'La compra está anulada.'];

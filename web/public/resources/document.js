@@ -265,6 +265,7 @@
         var q = ev.target.value.trim();
         if (q.length >= 2) {
             buscar('tercero', q).then(function (r) {
+                if (ev.target.value.trim() !== q) { return; }
                 sugerir(document.getElementById('lista-tercero'), r, 'nit', 'nombre');
             });
         }
@@ -287,6 +288,7 @@
                 return;
             }
             buscar('tercero', q).then(function (r) {
+                if (terceroCampo.value.trim() !== q) { return; }
                 var existe = r.some(function (t) { return String(t.nit).trim() === q; });
                 aviso.hidden = existe;
             });

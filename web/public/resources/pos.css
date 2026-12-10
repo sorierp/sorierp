@@ -1,0 +1,26 @@
+/* FILE: public/resources/pos.css */
+/* SORI: POS screen. Sale and ticket on the left, payment, change and numeric pad on the right. */
+.pos-screen { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.pos-sale input#barra { width: 100%; font-size: 20px; padding: 10px; box-sizing: border-box; }
+.pos-lines { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pos-lines th, .pos-lines td { padding: 3px 6px; vertical-align: middle; border-bottom: 1px solid #e3e8ef; }
+.pos-lines .num { text-align: right; white-space: nowrap; width: 1%; }
+.pos-lines td:last-child { width: 1%; }
+.pos-lines td button { min-width: 26px; min-height: 26px; padding: 0 4px; font-size: 14px; }
+.pos-suggest { list-style: none; margin: 0 0 8px; padding: 0; }
+.pos-suggest button { width: 100%; text-align: left; padding: 10px; font-size: 15px; }
+.pos-pay { display: grid; gap: 8px; padding: 12px; border: 1px solid #c9d3df; border-radius: 12px; }
+.pos-total, .pos-change { display: flex; justify-content: space-between; margin: 0; font-size: 18px; }
+.pos-total strong { font-size: 30px; }
+.pos-change strong { font-size: 24px; }
+.pos-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.pos-pad button { min-height: 52px; font-size: 22px; }
+.pos-charge { min-height: 56px; font-size: 18px; }
+@media (max-width: 800px) { .pos-screen { grid-template-columns: 1fr; } }
+.pos-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.pos-cats .on { background: #1e3a5f; color: #fff; }
+.pos-stock { margin-left: 8px; color: #4a5a6e; }
+.pos-lines .pos-stock { display: block; margin-left: 0; }
+.pos-stock.none { color: #b00020; font-weight: bold; }
+.pos-shift { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 17px; color: #1e3a5f; }
+.pos-shift strong { margin-right: 8px; }

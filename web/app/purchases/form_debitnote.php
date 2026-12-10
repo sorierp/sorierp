@@ -53,6 +53,10 @@ if ($purchase) {
                 <label><?= e('Fecha') ?>
                     <input type="text" name="fecha" value="<?= e((string) ($o['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa">
                 </label>
+                <?php if ($purchase['credito'] === 'S'): ?>
+                    <input type="hidden" name="pago" value="<?= e($purchase['pago']) ?>">
+                    <p><?= e('La devolución descuenta la deuda con el proveedor (' . trim($purchase['pago_nombre']) . ').') ?></p>
+                <?php else: ?>
                 <label><?= e('Forma de pago') ?>
                     <select name="pago">
                     <?php $payment_row = (string) ($o['pago'] ?? ''); foreach ($options['pagos'] as $f): ?>
@@ -60,6 +64,7 @@ if ($purchase) {
                     <?php endforeach; ?>
                     </select>
                 </label>
+                <?php endif; ?>
                 <label><?= e('Motivo de la devolución') ?>
                     <input type="text" name="concepto" value="<?= e(field($o['concepto'] ?? '')) ?>" maxlength="255">
                 </label>

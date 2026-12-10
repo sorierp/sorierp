@@ -5,6 +5,10 @@
 // FILE: app/core/write.php
 declare(strict_types=1);
 
+// Largest amount of money in a field or a document
+const MONEY_MAX = 999999999999.99;
+const MONEY_LIMIT = '999.999.999.999,99';
+
 // Length in characters of a UTF-8 text, without the mbstring extension. Invalid UTF-8 counts as too long.
 function text_len(string $s): int
 {
@@ -28,6 +32,15 @@ function field(mixed $v): string
 function num_legacy(float $n, int $decimals): string
 {
     $s = number_format($n, $decimals, '.', '');
+    // Money columns hold 15 characters: spare decimals give way to the whole digits, and a longer number is not saved.
+    // Documents are limited to MONEY_MAX by their own checks; running totals may pass it.
+    $whole = strlen(explode('.', ltrim($s, '-'))[0]) + (int) str_starts_with($s, '-');
+    if ($whole > 15) {
+        throw new DocError('Un importe acumulado no cabe en la base de datos.');
+    }
+    if (strlen($s) > 15) {
+        $s = number_format($n, max(0, 14 - $whole), '.', '');
+    }
     if (str_contains($s, '.')) {
         $s = rtrim(rtrim($s, '0'), '.');
     }
@@ -54,7 +67,7 @@ function vat_rate(?string $type, ?string $value): float
 }
 
 // Items found by code or name, with the price of list 1 (VAT included)
-function find_items(PDO $bd, string $q, string $list = '1', string $warehouse = ''): array
+function find_items(PDO $bd, string $q, string $list = '1', string $warehouse = '', string $category = ''): array
 {
     $like = '%' . addcslashes($q, '%_\\') . '%';
     $st = $bd->prepare(
@@ -65,10 +78,11 @@ function find_items(PDO $bd, string $q, string $list = '1', string $warehouse = 
          FROM T603CONCEPTO c
          LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada
               AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
-         WHERE c.T603CodEmpresa = ? AND c.T603Imprimir <> 'N' AND (c.T603Codigo LIKE ? OR c.T603Nombre LIKE ? OR c.T603Detalle LIKE ?)
-         ORDER BY (c.T603Codigo = ?) DESC, c.T603Nombre LIMIT 20"
+         WHERE c.T603CodEmpresa = ? AND c.T603Imprimir <> 'N' AND (c.T603Codigo LIKE ? OR c.T603Nombre LIKE ? OR c.T603Detalle LIKE ?)"
+        . ($category === '' ? '' : ' AND EXISTS (SELECT 1 FROM SORI_POS_PRODUCTO_CAT pc WHERE pc.Empresa = c.T603CodEmpresa AND pc.Concepto = c.T603Codigo AND pc.Categoria = ?)')
+        . ' ORDER BY (c.T603Codigo = ?) DESC, c.T603Nombre LIMIT 20'
     );
-    $st->execute([$warehouse, $list, company_code($bd), $like, $like, $like, $q]);
+    $st->execute(array_merge([$warehouse, $list, company_code($bd), $like, $like, $like], $category === '' ? [] : [$category], [$q]));
     $output = [];
     foreach ($st->fetchAll() as $r) {
         $output[] = [
@@ -124,14 +138,19 @@ function doc_options(PDO $bd, string $table, string $col): array
 }
 
 // Positive decimal typed in a form, or null
-function decimal_pos(mixed $v, bool $allow_zero = false): ?float
+function money_pos(mixed $v, bool $allow_zero = false): ?float
+{
+    return decimal_pos($v, $allow_zero, 12);
+}
+
+function decimal_pos(mixed $v, bool $allow_zero = false, int $digits = 9): ?float
 {
     $v = trim((string) $v);
-    if (!preg_match('/^\d{1,9}(\.\d{1,4})?$/', $v)) {
+    if (!preg_match('/^\d{1,' . $digits . '}(\.\d+)?$/D', $v)) {
         return null;
     }
-    $n = (float) $v;
-    return ($n > 0 || ($allow_zero && $n == 0)) ? $n : null;
+    $n = round((float) $v, 2);
+    return ($n >= 0.01 || ($allow_zero && $n == 0)) ? $n : null;
 }
 
 // Check the quote or invoice form and compute its items and totals.
@@ -230,8 +249,11 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         $n = $i + 1;
         $item_code = field($item_code);
         $quantity = decimal_pos(field($input['cantidad'][$i] ?? ''));
-        if ($quantity === null || $quantity !== round($quantity, 2) || strlen(num_legacy($quantity, 2)) > 5) {
+        if ($quantity === null) {
             return ['error' => str_replace('{n}', (string) $n, 'Cantidad no válida en el ítem {n}.')];
+        }
+        if (strlen(num_legacy($quantity, 2)) > 5) {
+            return ['error' => str_replace('{n}', (string) $n, 'La cantidad del ítem {n} admite hasta 5 caracteres, por ejemplo 99.99 o 12345.')];
         }
         if ($from_remission) {
             $items[] = ['codigo_articulo' => $item_code, 'cantidad' => $quantity];
@@ -256,12 +278,12 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         // The list price, VAT included. It changes only when the item allows it.
         $price = (float) $c['valor'];
         if ($c['precio_libre'] === 'S') {
-            $price = decimal_pos(field($input['valor'][$i] ?? ''), true) ?? -1.0;
+            $price = money_pos(field($input['valor'][$i] ?? ''), true) ?? -1.0;
         }
         if ($price < 0 || ($price == 0 && $c['precio_libre'] !== 'S')) {
             return ['error' => str_replace('{n}', (string) $n, 'Valor no válido en el ítem {n}.')];
         }
-        $desc = decimal_pos(field($input['descuento'][$i] ?? '') === '' ? '0' : field($input['descuento'][$i]), true);
+        $desc = money_pos(field($input['descuento'][$i] ?? '') === '' ? '0' : field($input['descuento'][$i]), true);
         if ($desc === null) {
             return ['error' => str_replace('{n}', (string) $n, 'Descuento no válido en el ítem {n}.')];
         }
@@ -275,13 +297,38 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         if ($desc > $gross) {
             return ['error' => str_replace('{n}', (string) $n, 'El descuento supera el valor del ítem {n}.')];
         }
+        // One product has one price in a document; repeated lines of the same warehouse become one
+        foreach ($items as $k => $other) {
+            if ($other['codigo_articulo'] !== $item_code) {
+                continue;
+            }
+            if (abs($other['base'] - $base) > 0.00001) {
+                return ['error' => str_replace('{c}', $item_code, 'El producto {c} está repetido con precios distintos.')];
+            }
+            if ($other['bodega'] === $warehouse) {
+                $quantity = round($other['cantidad'] + $quantity, 2);
+                if (strlen(num_legacy($quantity, 2)) > 5) {
+                    return ['error' => str_replace('{n}', (string) $n, 'La cantidad del ítem {n} admite hasta 5 caracteres, por ejemplo 99.99 o 12345.')];
+                }
+                $items[$k]['cantidad'] = $quantity;
+                $items[$k]['iva'] = round($quantity * $base * $rate / 100, 2);
+                $items[$k]['desc'] += $desc;
+                continue 2;
+            }
+        }
         $items[] = [
             'linea_no' => $i, 'codigo_articulo' => $item_code, 'cantidad' => $quantity, 'base' => $base, 'iva' => $vat, 'desc' => $desc, 'tarifa' => $rate,
             'tipo' => trim((string) $c['tipo']), 'costo' => max(0.0, (float) $c['costo']), 'bodega' => $warehouse, 'lista' => $list,
         ];
-        $total += $gross - $desc;
-        $total_vat += $vat;
-        $total_discount += $desc;
+    }
+    foreach ($from_remission ? [] : $items as $it) {
+        $total += $it['cantidad'] * $it['base'] + $it['iva'] - $it['desc'];
+        $total_vat += $it['iva'];
+        $total_discount += $it['desc'];
+    }
+    // Every line, tax and discount is part of these two sums
+    if (round($total, 2) > MONEY_MAX || round($total + $total_discount, 2) > MONEY_MAX) {
+        return ['error' => 'El total del documento supera ' . MONEY_LIMIT . '.'];
     }
     return [
         'empresa_id' => $company_id, 'prefijo_documento' => $doc_prefix, 'nit' => $tax_id, 'pago' => $payment, 'credito' => $f['T616Cartera'] === 'S', 'pago_es_bono' => strcasecmp($f['nombre'] ?? '', 'BONO') === 0,

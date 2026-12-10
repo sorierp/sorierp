@@ -1,6 +1,6 @@
 <?php
-// Global search: third parties, products, invoices and purchases, only in the modules the user can view.
-// Invoices and purchases match by the start of the number or prefix, or by part of the third party name.
+// Global search: third parties, products, invoices and warehouse documents, only in the modules the user can view.
+// Invoices and warehouse documents match by the start of the number or prefix, or by part of the third party name.
 // FILE: app/core/search.php
 
 const SEARCH_MIN = 2;
@@ -70,17 +70,18 @@ function search_global(string $q): array
 
     if (perm('compras')) {
         $st = $pdo->prepare('SELECT d.T611CodEmpresa AS k0, d.T611Agno AS k1, d.T611TipoTransaccion AS k2, d.T611NumeroDoc AS k3,
-                d.T611NumeroDoc AS num, d.T611Fecha AS dt, d.T611ValorTtFactura AS total, ' . contact_name('t') . ' AS name
+                d.T611NumeroDoc AS num, COALESCE(x.T617Nombre, \'\') AS kind, d.T611Fecha AS dt, d.T611ValorTtFactura AS total, ' . contact_name('t') . ' AS name
             FROM T611DOCUMENTO d LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = d.T611CodEmpresa AND t.T12Nit = d.T611CodProveedor
+            LEFT JOIN T617TIPOTRANSACCION x ON x.T617Codigo = d.T611TipoTransaccion
             WHERE d.T611CodEmpresa = ? AND (d.T611NumeroDoc LIKE ? OR d.T611NumFactura LIKE ? OR ' . contact_name('t') . ' LIKE ?)
             ORDER BY d.T611Agno DESC, CAST(d.T611NumeroDoc AS UNSIGNED) DESC LIMIT ' . SEARCH_LIMIT);
         $st->execute([$company, $starts, $starts, $has]);
         $items = [];
         foreach ($st->fetchAll() as $r) {
-            $items[] = ['Compra ' . $r['num'], trim($r['name'] . ' · ' . $r['dt'] . ' · ' . num_format((float) $r['total'], 2)),
+            $items[] = [ucfirst(mb_strtolower(trim($r['kind']) !== '' ? trim($r['kind']) : 'Documento')) . ' ' . $r['num'], trim($r['name'] . ' · ' . $r['dt'] . ' · ' . num_format((float) $r['total'], 2)),
                 '/modulo/compras/ver?' . http_build_query(['k0' => $r['k0'], 'k1' => $r['k1'], 'k2' => $r['k2'], 'k3' => $r['k3']])];
         }
-        $groups[] = ['Compras', $items];
+        $groups[] = ['Documentos de almacén', $items];
     }
 
     return $groups;

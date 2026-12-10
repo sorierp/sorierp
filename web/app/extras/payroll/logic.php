@@ -122,6 +122,9 @@ function payroll_saveperiod(PDO $bd, string $user, array $e): array
         if (trim((string) $current['T138Bloqueado']) === 'S' && $locked === 'S') {
             return ['error' => 'El período está bloqueado. Desbloquéelo para editarlo.'];
         }
+        if (($start !== trim((string) $current['T138FechaIni']) || $finish !== trim((string) $current['T138FechaFin'])) && payroll_posted($bd, $current)) {
+            return ['error' => 'El período está contabilizado; no se pueden cambiar sus fechas.'];
+        }
         $bd->prepare('UPDATE T138PERIODO SET T138Nombre = ?, T138FechaIni = ?, T138FechaFin = ?, T138LiquidaPeriodico = ?, T138LiquidaNavidad = ?,
                       T138LiquidaServicios = ?, T138LiquidaVacaciones = ?, T138LiquidaDefinitiva = ?, T138Bloqueado = ? WHERE T138CodEmpresa = ? AND T138Codigo = ?')
             ->execute([$full_name, $start, $finish, $periodic, $kinds['navidad'], $kinds['servicios'], $kinds['vacaciones'], $kinds['definitiva'], $locked, $company, $code]);
@@ -414,9 +417,10 @@ function payroll_saveitem(PDO $bd, string $user, array $e): array
         if ($value === '') {
             $value = '0';
         }
-        if (decimal_pos($value, true) === null || strlen($value) > 15) {
-            return ['error' => 'El valor debe ser un número mayor o igual a cero.'];
+        if (decimal_pos($value, true) === null || strlen($value) > 15 || (decimal_pos($value, true) == 0.0 && (float) $value != 0.0)) {
+            return ['error' => 'El valor debe ser cero o desde 0,01.'];
         }
+        $value = num_legacy(decimal_pos($value, true), 2);
         $formula = '';
     } else {
         $value = '0';
@@ -661,6 +665,12 @@ function payroll_settle(PDO $bd, string $user, string $code, string $tax_id): ar
         if (!$staff) {
             return ['error' => $tax_id === '' ? 'No hay funcionarios activos.' : 'El funcionario no existe o no está activo.'];
         }
+        // Someone hired after the period ends is not paid for it; what was settled for them before is removed
+        $hired = array_filter($staff, static function (array $f) use ($finish): bool {
+            $since = payroll_date(trim((string) $f['T136FechaIngreso']));
+            return $since === null || $since <= $finish;
+        });
+        $later = count($staff) - count($hired);
         $map = payroll_items($bd);
         $periodics = array_filter($map, static fn(array $c): bool => payroll_itemapplies($c, $p, $start, $finish));
         $novelty_list = [];
@@ -686,7 +696,7 @@ function payroll_settle(PDO $bd, string $user, string $code, string $tax_id): ar
         };
         $rows = [];
         $errors = [];
-        foreach ($staff as $f) {
+        foreach ($hired as $f) {
             try {
                 $included = array_keys($periodics);
                 $payees = [];
@@ -705,6 +715,9 @@ function payroll_settle(PDO $bd, string $user, string $code, string $tax_id): ar
                     if ($v == 0.0) {
                         continue;
                     }
+                    if ($v < 0) {
+                        throw new PayrollError('El concepto ' . $code_text . ' da un valor negativo.');
+                    }
                     $nat = payroll_nature($c);
                     $s = num_legacy($v, 2);
                     $payee = $payees[$code_text];
@@ -715,7 +728,7 @@ function payroll_settle(PDO $bd, string $user, string $code, string $tax_id): ar
                 $errors[] = trim((string) $f['nombre']) . ' (' . $f['T136Nit'] . '): ' . $ex->getMessage();
             }
         }
-        if (!$errors && !$rows) {
+        if (!$errors && !$rows && $later === 0) {
             return ['error' => 'No hay conceptos que liquidar en este período.'];
         }
         if ($errors) {
@@ -734,7 +747,8 @@ function payroll_settle(PDO $bd, string $user, string $code, string $tax_id): ar
         }
         audit($bd, substr($user, 0, 20), 'NOMINA LIQUIDACION ' . $p['T138Codigo']);
         $bd->commit();
-        return ['ok' => 'Se liquidó el período ' . $p['T138Codigo'] . ': ' . count($staff) . ' funcionario(s), ' . count($rows) . ' línea(s).'];
+        return ['ok' => 'Se liquidó el período ' . $p['T138Codigo'] . ': ' . count($hired) . ' funcionario(s), ' . count($rows) . ' línea(s).'
+            . ($later ? ' Fuera por ingresar después del período: ' . $later . '.' : '')];
     } catch (Throwable $ex) {
         if ($bd->inTransaction()) {
             $bd->rollBack();
@@ -903,6 +917,9 @@ function payroll_post(PDO $bd, string $user, string $code): array
     }
     $year = $finish->format('Y');
     $number = payroll_code($p['T138Codigo']);
+    if (!payroll_lock($bd)) {
+        return ['error' => 'El sistema está ocupado. Intente de nuevo.'];
+    }
     try {
         $bd->beginTransaction();
         $locked = period_locked($bd, $company, $finish);
@@ -1008,6 +1025,8 @@ function payroll_post(PDO $bd, string $user, string $code): array
         }
         error_log('sori: payroll not posted: ' . $ex->getMessage());
         return ['error' => 'No se pudo contabilizar.'];
+    } finally {
+        payroll_unlock($bd);
     }
 }
 
@@ -1092,9 +1111,10 @@ function payroll_savestaff(PDO $bd, string $user, array $e, bool $fresh_item): a
     if ($assigns === '') {
         $assigns = '0';
     }
-    if (decimal_pos($assigns, true) === null || strlen($assigns) > 15) {
-        return ['error' => 'La asignación básica debe ser un número mayor o igual a cero.'];
+    if (decimal_pos($assigns, true) === null || strlen($assigns) > 15 || (decimal_pos($assigns, true) == 0.0 && (float) $assigns != 0.0)) {
+        return ['error' => 'La asignación básica debe ser cero o desde 0,01.'];
     }
+    $assigns = num_legacy(decimal_pos($assigns, true), 2);
     if (payroll_date($ingreso) === null || ($retirement !== '' && payroll_date($retirement) === null)) {
         return ['error' => 'Las fechas de ingreso y retiro son dd/mm/aaaa; el retiro puede ir vacío.'];
     }
@@ -1164,9 +1184,10 @@ function payroll_savefixed(PDO $bd, string $user, string $tax_id, string $concep
     if ($c === null) {
         return ['error' => 'Elija un concepto que exista.'];
     }
-    if ($value !== null && (decimal_pos($value, true) === null || strlen($value) > 15)) {
-        return ['error' => 'El valor debe ser un número mayor o igual a cero.'];
+    if ($value !== null && (decimal_pos($value, true) === null || strlen($value) > 15 || (decimal_pos($value, true) == 0.0 && (float) $value != 0.0))) {
+        return ['error' => 'El valor debe ser cero o desde 0,01.'];
     }
+    $value = $value === null ? null : num_legacy(decimal_pos($value, true), 2);
     $bd->prepare('DELETE FROM T143CONFIGURAFUNCIONARIO WHERE T143CodEmpresa = ? AND T143Nit = ? AND T143CodConcepto = ?')->execute([$company, $tax_id, $c['T137Codigo']]);
     if ($value === null) {
         audit($bd, substr($user, 0, 20), 'NOMINA CONFIGURACION ' . $tax_id . '-' . $c['T137Codigo'], '3');
@@ -1211,9 +1232,10 @@ function payroll_savenovelty(PDO $bd, string $user, string $period_row, string $
     if (text_len($obs) > 255) {
         return ['error' => 'La observación admite hasta 255 caracteres.'];
     }
-    if ($value !== null && (decimal_pos($value, true) === null || strlen($value) > 15)) {
-        return ['error' => 'El valor debe ser un número mayor o igual a cero.'];
+    if ($value !== null && (decimal_pos($value, true) === null || strlen($value) > 15 || (decimal_pos($value, true) == 0.0 && (float) $value != 0.0))) {
+        return ['error' => 'El valor debe ser cero o desde 0,01.'];
     }
+    $value = $value === null ? null : num_legacy(decimal_pos($value, true), 2);
     $bd->prepare('DELETE FROM T139NOVEDAD WHERE T139CodEmpresa = ? AND T139Nit = ? AND T139CodPeriodo = ? AND T139CodConcepto = ?')
         ->execute([$company, $tax_id, $p['T138Codigo'], $c['T137Codigo']]);
     if ($value === null) {

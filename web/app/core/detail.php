@@ -49,13 +49,20 @@ if ($is_invoice) {
             $back_filters[$key] = $value;
         }
     }
-    $back_query = http_build_query($back_filters);
-    if ($back_query !== '') {
-        $back_url .= '?' . $back_query;
-    }
+} elseif ($module['id'] === 'productos') {
+    $page = $_GET['p'] ?? '';
+    $search = $_GET['q'] ?? '';
+    $back_filters = [
+        'p' => is_string($page) && ctype_digit($page) && (int) $page > 1 ? (int) $page : null,
+        'q' => is_string($search) && $search !== '' ? $search : null,
+    ];
 }
-$purchase_actions = $module['id'] !== 'compras'
-    || purchase_doc(db_client(), $vals[0], $vals[2], $vals[3], $vals[1]) !== null;
+$back_query = http_build_query($back_filters ?? []);
+if ($back_query !== '') {
+    $back_url .= '?' . $back_query;
+}
+$purchase = $module['id'] === 'compras' ? purchase_doc(db_client(), $vals[0], $vals[2], $vals[3], $vals[1]) : null;
+$purchase_actions = $module['id'] !== 'compras' || $purchase !== null;
 $cancel_cfg = $purchase_actions ? ($screen['anular_cfg'] ?? null) : null;
 $cancelled = $cancel_cfg !== null && trim((string) ($row[$cancel_cfg['campo']] ?? '')) === 'S';
 $can_cancel = $cancel_cfg !== null && !$cancelled && perm($module['id'], 'anular');
@@ -84,12 +91,13 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $
     <?php if ($cancel_cfg): ?>
         <?php if ($cancelled): ?>
             <p class="notice"><i class="fas fa-ban"></i> <?= e($cancel_cfg['anulado']) ?></p>
-        <?php elseif ($can_cancel): ?>
-            <?php if (!$is_invoice): $render_cancel(); endif; ?>
-            <?php if (!empty($cancel_cfg['recibir'])): ?>
+        <?php else: ?>
+            <?php if ($can_cancel && !$is_invoice): $render_cancel(); endif; ?>
+            <?php $due = !empty($cancel_cfg['recibir']) ? payment_invoice(db_client(), $vals[0], $vals[1], $vals[2]) : null;
+            if ($due && $due['credito'] === 'S' && round($due['balance'], 2) > 0 && perm('cobros', 'grabar')): ?>
                 <p><a class="btn-small" href="<?= e($cancel_cfg['recibir']['ruta'] . '?' . http_build_query(['p' => $vals[1] ?? '', 'n' => $vals[2] ?? ''])) ?>"><i class="fas fa-hand-holding-dollar"></i> <?= e($cancel_cfg['recibir']['texto']) ?></a></p>
             <?php endif; ?>
-            <?php if (!empty($cancel_cfg['devolucion_cfg'])): ?>
+            <?php if (!empty($cancel_cfg['devolucion_cfg']) && perm($module['id'], 'grabar')): ?>
                 <p><a class="btn-small" href="<?= e($cancel_cfg['devolucion_cfg']['ruta'] . '?' . http_build_query(['p' => $vals[1] ?? '', 'n' => $vals[2] ?? ''])) ?>"><i class="fas fa-rotate-left"></i> <?= e($cancel_cfg['devolucion_cfg']['texto']) ?></a></p>
             <?php endif; ?>
         <?php endif; ?>
@@ -195,7 +203,8 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $
         <p><a class="btn-small" href="/modulo/facturas/nuevo?orden=<?= e(rawurlencode((string) $vals[1])) ?>"><i class="fas fa-file-invoice"></i> <?= e('Facturar esta orden') ?></a></p>
     <?php endif; ?>
 
-    <?php if (($screen['remision_acciones'] ?? false) && ($row['Anulada'] ?? '') !== 'S'): ?>
+    <?php if (($screen['remision_acciones'] ?? false) && ($row['Anulada'] ?? '') !== 'S'
+        && array_filter(remission_read(db_client(), $vals[0], $vals[1])['lineas'] ?? [], static fn($l) => remission_open_qty($l) > 0)): ?>
         <?php if (perm('facturas', 'grabar')): ?>
             <p><a class="btn-small" href="/modulo/facturas/nuevo?remision=<?= e(rawurlencode((string) $vals[1])) ?>"><i class="fas fa-file-invoice"></i> <?= e('Facturar esta remisión') ?></a></p>
         <?php endif; ?>
@@ -222,7 +231,8 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $
         <p><a class="btn-small" href="<?= e($return_link['ruta'] . '?' . http_build_query(['anio' => $vals[1] ?? '', 't' => $vals[2] ?? '', 'n' => $vals[3] ?? ''])) ?>"><i class="fas fa-rotate-left"></i> <?= e($return_link['texto']) ?></a></p>
     <?php endif; ?>
 
-    <?php $payment_cfg = $screen['pago'] ?? null; if ($purchase_actions && !$cancelled && $payment_cfg && perm($module['id'], 'grabar')): ?>
+    <?php $payment_cfg = $screen['pago'] ?? null; if ($purchase_actions && !$cancelled && $payment_cfg && perm('pagos', 'grabar')
+        && $purchase['credito'] === 'S' && round(purchase_balance(db_client(), $vals[0], $purchase)['balance'], 2) > 0): ?>
         <p><a class="btn-small" href="<?= e($payment_cfg['ruta'] . '?' . http_build_query(['y' => $vals[1] ?? '', 't' => $vals[2] ?? '', 'n' => $vals[3] ?? ''])) ?>"><i class="fas fa-hand-holding-dollar"></i> <?= e($payment_cfg['texto']) ?></a></p>
     <?php endif; ?>
 

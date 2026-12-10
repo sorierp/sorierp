@@ -95,8 +95,13 @@ function query_build(array $schema, array $def): array
             return ['error' => 'Campo no válido: ' . $c['campo']];
         }
         $numeric = "CAST(COALESCE(NULLIF(TRIM($col), ''), '0') AS DECIMAL(24,4))";
+        // Legacy numbers are text: Minimum and Maximum compare as numbers when every filled value is a number, otherwise as text
+        $is_number = "TRIM($col) REGEXP '^-?[0-9]+([.][0-9]+)?$'";
+        $all_numbers = "SUM(TRIM($col) <> '' AND NOT ($is_number)) = 0 AND SUM($is_number) > 0";
+        $as_number = "CASE WHEN $is_number THEN CAST(TRIM($col) AS DECIMAL(24,4)) END";
         $expression = match ($c['funcion']) {
-            'suma' => "SUM($numeric)", 'promedio' => "AVG($numeric)", 'minimo' => "MIN($col)", 'maximo' => "MAX($col)", 'cuenta' => "COUNT($col)", default => $col,
+            'suma' => "SUM($numeric)", 'promedio' => "AVG($numeric)", 'cuenta' => "COUNT($col)", default => $col,
+            'minimo' => "IF($all_numbers, MIN($as_number), MIN($col))", 'maximo' => "IF($all_numbers, MAX($as_number), MAX($col))",
         };
         $select[] = $expression;
         $titles[] = $c['titulo'] !== '' ? text_cut($c['titulo'], 60) : $c['campo'];
@@ -104,7 +109,13 @@ function query_build(array $schema, array $def): array
             $group[] = (string) ($i + 1);
         }
         if ($c['orden'] !== '') {
-            $order[] = ($i + 1) . ($c['orden'] === 'desc' ? ' DESC' : ' ASC');
+            $direction = $c['orden'] === 'desc' ? ' DESC' : ' ASC';
+            if (in_array($c['funcion'], ['', 'agrupar'], true)) {
+                // Numbers first by value, then the rest by text: 2 before 10
+                $order[] = "CASE WHEN $is_number THEN 0 ELSE 1 END$direction, $as_number$direction, $col$direction";
+            } else {
+                $order[] = ($i + 1) . $direction;
+            }
         }
     }
     $where = [];
@@ -202,7 +213,7 @@ function query_csv(array $titles, array $rows): string
     $flow = fopen('php://temp', 'w+');
     fputcsv($flow, $titles, ',', '"', '\\');
     foreach ($rows as $row) {
-        fputcsv($flow, array_map(static fn($v) => $v === null ? '' : (is_string($v) && preg_match('/^([=+@]|-[^0-9.])/', $v) ? "'" . $v : $v), $row), ',', '"', '\\');
+        fputcsv($flow, array_map(static fn($v) => $v === null ? '' : (is_string($v) && (preg_match('/^[=+@\t\r]/', $v) || ($v !== '' && $v[0] === '-' && !is_numeric($v))) ? "'" . $v : $v), $row), ',', '"', '\\');
     }
     rewind($flow);
     return "\xEF\xBB\xBF" . stream_get_contents($flow);

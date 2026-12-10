@@ -12,9 +12,10 @@ function budget_account(PDO $bd, string $company, string $year, string $account,
 
 function budget_save(PDO $bd, string $user, string $year, string $account, string $amount): ?string
 {
-    if (!preg_match('/^\d{1,15}(?:\.\d{1,2})?$/D', $amount)) {
-        return 'Indique un importe igual o mayor que cero con hasta dos decimales.';
+    if (!preg_match('/^\d{1,15}(?:\.\d+)?$/D', $amount)) {
+        return 'Indique un importe igual o mayor que cero.';
     }
+    $amount = num_legacy(round((float) $amount, 2), 2);
     $company = company_code($bd);
     $result = in_transaction($bd, function () use ($bd, $company, $year, $account, $amount, $user): array {
         if (budget_account($bd, $company, $year, $account, true) === null) {

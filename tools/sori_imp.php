@@ -290,6 +290,65 @@ function fit(float $n, int $limit, int $decimals = 4): ?string
     return null;
 }
 
+// One product at one price is one line of an invoice: join the repeated lines of the source.
+// Lines at different prices are sales already made and stay. Returns [lines removed, groups left as they were].
+function join_invoice_lines(PDO $pdo): array
+{
+    $same = ['T605CodConcepto', 'T605CodCentro', 'T605PorcIVA', 'T605PorcIVA2', 'T605SubCodConcepto', 'T605Fecha', 'T605Tercero',
+        'T605FechaVence', 'T605Lote', 'T605ImpuestoAdic', 'T605PorcImpAdic', 'T605TerceroAdic'];
+    $sums = ['T605ValorIVA', 'T605Descuento', 'T605ValorPagado', 'T605ValorIVA2', 'T605BaseImpAdic', 'T605ValorImpAdic'];
+    $key = 'T605CodEmpresa, T605Prefijo, T605NumFactura';
+    $columns = implode(', ', $same);
+    $repeated = $pdo->query("SELECT $key, $columns, ROUND(T605Valor, 4) AS price FROM T605FACTURADETALLE
+        GROUP BY $key, $columns, price HAVING COUNT(*) > 1")->fetchAll();
+    $where = 'T605CodEmpresa = ? AND T605Prefijo = ? AND T605NumFactura = ?';
+    $read = $pdo->prepare("SELECT * FROM T605FACTURADETALLE WHERE $where ORDER BY CAST(T605Consecutivo AS UNSIGNED)");
+    $row_key = "$where AND T605Consecutivo = ? AND T605Digita = ?";
+    $delete = $pdo->prepare("DELETE FROM T605FACTURADETALLE WHERE $row_key");
+    $update = $pdo->prepare('UPDATE T605FACTURADETALLE SET T605Cantidad = ?, T605ValorCosto = ?, T605Observacion = ?, '
+        . implode(' = ?, ', $sums) . " = ? WHERE $row_key");
+    $removed = 0;
+    $left = 0;
+    $pdo->beginTransaction();
+    foreach ($repeated as $g) {
+        $read->execute([$g['T605CodEmpresa'], $g['T605Prefijo'], $g['T605NumFactura']]);
+        $rows = array_values(array_filter($read->fetchAll(), static function (array $r) use ($g, $same): bool {
+            foreach ($same as $column) {
+                if ((string) $r[$column] !== (string) $g[$column]) {
+                    return false;
+                }
+            }
+            return abs(round(money((string) $r['T605Valor']), 4) - (float) $g['price']) < 0.00001;
+        }));
+        if (count($rows) < 2) {
+            continue;
+        }
+        $total = static fn(string $column): float => array_sum(array_map(static fn(array $r): float => money((string) $r[$column]), $rows));
+        $quantity = round($total('T605Cantidad'), 2);
+        $text = fit($quantity, 5, 2);
+        // The quantity column holds 5 characters: a sum that does not fit exactly keeps its lines
+        if ($text === null || abs((float) $text - $quantity) > 0.00001) {
+            $left++;
+            continue;
+        }
+        $cost = $quantity == 0.0 ? money((string) $rows[0]['T605ValorCosto'])
+            : array_sum(array_map(static fn(array $r): float => money((string) $r['T605Cantidad']) * money((string) $r['T605ValorCosto']), $rows)) / $quantity;
+        $notes = implode('; ', array_unique(array_filter(array_map(static fn(array $r): string => trim((string) $r['T605Observacion']), $rows), 'strlen')));
+        $values = [$text, fit($cost, 15), $notes === '' ? ' ' : $notes];
+        foreach ($sums as $column) {
+            $values[] = trim((string) $rows[0][$column]) === '' && $total($column) == 0.0 ? $rows[0][$column] : fit($total($column), $column === 'T605ValorPagado' ? 20 : 15);
+        }
+        $id = static fn(array $r): array => [$r['T605CodEmpresa'], $r['T605Prefijo'], $r['T605NumFactura'], $r['T605Consecutivo'], $r['T605Digita']];
+        $update->execute([...$values, ...$id($rows[0])]);
+        foreach (array_slice($rows, 1) as $r) {
+            $delete->execute($id($r));
+            $removed++;
+        }
+    }
+    $pdo->commit();
+    return [$removed, $left];
+}
+
 function money(string $text): float
 {
     return is_numeric($text) ? (float) $text : 0.0;
@@ -377,7 +436,10 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
     // Items and their price lists. The price of Agil includes VAT, as the lists of SORI.
     $prices = [];
     foreach (dbf_rows(find_ci($dir, 'PRODPRECIOS.DBF')) as $r) {
-        $prices[$r['procod']][$r['tprcod']] = $r['tprvlr'];
+        // Agil writes list 01 and SORI reads list 1. A zero here does not replace the price of the item card.
+        if (money($r['tprvlr']) > 0) {
+            $prices[$r['procod']][ltrim($r['tprcod'], '0') ?: $r['tprcod']] = $r['tprvlr'];
+        }
     }
     $cost_of = [];
     foreach (dbf_rows(find_ci($dir, 'PRODEXIS.DBF')) as $r) {
@@ -463,7 +525,7 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
         $variants++;
     }
 
-    // Warehouse stock: what Agil has now enters as opening stock at its average cost (a negative stock leaves).
+    // Warehouse stock: what Agil has now enters as opening stock at its average cost (a negative one ends at zero, see tables.sql).
     // Agil can keep several rows for the same item and warehouse; they are added up, with the cost weighted by quantity.
     $stock = [];
     foreach (dbf_rows(find_ci($dir, 'PRODEXIS.DBF')) as $r) {
@@ -492,9 +554,7 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
     $value = 0.0;
     foreach ($stock as $code => $by_warehouse) {
         foreach ($by_warehouse as $warehouse => [$quantity, $amount]) {
-            if ($quantity == 0.0) {
-                continue;
-            }
+            // A zero is also a recorded stock: without its row the screens cannot tell it from an item with none
             $total = abs($amount);
             insert_row($pdo, 'T637TOTALES', ['T637CodEmpresa' => $company, 'T637CodConcepto' => $code, 'T637CodCentro' => $warehouse,
                 'T637CantEntrada' => $quantity > 0 ? (string) $quantity : '0', 'T637TotalEntrada' => $quantity > 0 ? (string) $total : '0',
@@ -1454,8 +1514,36 @@ if ($template) {
 }
 
 // ----------------------------------------------------------------------------
+// Statistics
+// ----------------------------------------------------------------------------
+
+[$joined, $kept] = join_invoice_lines($pdo);
+out("Repeated invoice lines joined: $joined" . ($kept ? " ($kept groups too large to join)" : ''));
+
+// Fresh statistics let the database use the indexes on the rows just loaded
+try {
+    foreach ($target as $table) {
+        $pdo->query('ANALYZE TABLE `' . str_replace('`', '``', $table) . '`')->fetchAll();
+    }
+} catch (PDOException $e) {
+    fwrite(STDERR, date('Y-m-d H:i:s') . " WARNING: statistics not updated -alert\n");
+}
+
+// ----------------------------------------------------------------------------
 // Client and first user
 // ----------------------------------------------------------------------------
+
+// The loaded data follows the stock rule of tables.sql
+foreach (preg_split('/;\s*\n/', (string) file_get_contents(__DIR__ . '/../bd/tables.sql')) as $stmt) {
+    $stmt = trim((string) preg_replace('/^--.*$/m', '', $stmt));
+    if ($stmt !== '') {
+        $pdo->exec($stmt);
+    }
+}
+$negative = (int) $pdo->query('SELECT COUNT(*) FROM SORI_EXISTENCIA_NEGATIVA')->fetchColumn();
+if ($negative > 0) {
+    out("Negative stocks set to zero: $negative (list in SORI_EXISTENCIA_NEGATIVA)");
+}
 
 $ctlpdo = admin_pdo($ctl);
 $ctlpdo->prepare('INSERT INTO sori_clientes (codigo_cliente, nombre) VALUES (?, ?) ON DUPLICATE KEY UPDATE nombre = VALUES(nombre), activo = 1')

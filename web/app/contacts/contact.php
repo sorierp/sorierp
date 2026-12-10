@@ -18,9 +18,13 @@ function contact_checkdigit(string $tax_id): string
 }
 
 // Lists the form needs
-function contact_options(PDO $bd): array
+function contact_options(PDO $bd, string $current_seller = ''): array
 {
     $q = static fn(string $sql): array => $bd->query($sql)->fetchAll();
+    // Active sellers, plus the one the third party already has so that saving does not remove it
+    $sellers = $bd->prepare("SELECT T625Codigo AS codigo, IF(T625Activo = 'S', T625Nombre, CONCAT(TRIM(T625Nombre), ' (inactivo)')) AS nombre
+        FROM T625VENDEDOR WHERE T625Activo = 'S' OR T625Codigo = ? ORDER BY T625Nombre");
+    $sellers->execute([$current_seller]);
     $company_id = $bd->query("SELECT T10CodDpto AS departamento, T10CodCiudad AS ciudad FROM T10EMPRESA LIMIT 1")->fetch() ?: ['departamento' => '', 'ciudad' => ''];
     return [
         'documento_tipos' => $q('SELECT T55Codigo AS codigo, T55Nombre AS nombre FROM T55TIPODOCUMENTO ORDER BY CAST(T55Codigo AS UNSIGNED)'),
@@ -30,7 +34,7 @@ function contact_options(PDO $bd): array
         'calificaciones' => $q('SELECT T15Codigo AS codigo, T15Nombre AS nombre FROM T15CALIFTERCERO ORDER BY CAST(T15Codigo AS UNSIGNED)'),
         'tipos' => $q('SELECT T14Codigo AS codigo, T14Nombre AS nombre FROM T14TIPOTERCERO ORDER BY CAST(T14Codigo AS UNSIGNED)'),
         'pagos' => $q('SELECT T616Codigo AS codigo, T616Nombre AS nombre FROM T616TIPOFORMAPAGO ORDER BY CAST(T616Codigo AS UNSIGNED)'),
-        'vendedores' => $q("SELECT T625Codigo AS codigo, T625Nombre AS nombre FROM T625VENDEDOR WHERE T625Activo = 'S' ORDER BY T625Nombre"),
+        'vendedores' => $sellers->fetchAll(),
         'empresa' => ['departamento' => trim((string) $company_id['departamento']), 'ciudad' => trim((string) $company_id['ciudad'])],
     ];
 }
@@ -142,10 +146,12 @@ function contact_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
     if ($c('pago') !== '' && !$row_exists('SELECT 1 FROM T616TIPOFORMAPAGO WHERE T616Codigo = ?', [$c('pago')])) {
         return ['error' => 'Forma de pago no válida.'];
     }
-    if ($c('vendedor') !== '' && !$row_exists("SELECT 1 FROM T625VENDEDOR WHERE T625Codigo = ? AND T625Activo = 'S'", [$c('vendedor')])) {
+    // An inactive seller is accepted only if the third party already has it
+    if ($c('vendedor') !== '' && !$row_exists("SELECT 1 FROM T625VENDEDOR WHERE T625Codigo = ? AND T625Activo = 'S'", [$c('vendedor')])
+        && ($fresh_item || !$row_exists('SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ? AND TRIM(T12Vendedor) = ?', [$company_id, $tax_id, $c('vendedor')]))) {
         return ['error' => 'Vendedor no válido.'];
     }
-    $credit_limit = $c('credito_limite') === '' ? 0.0 : decimal_pos($c('credito_limite'), true);
+    $credit_limit = $c('credito_limite') === '' ? 0.0 : (preg_match('/^\d{1,12}(\.\d+)?$/D', $c('credito_limite')) ? round((float) $c('credito_limite'), 2) : null);
     if ($credit_limit === null || $credit_limit > 999999999999) {
         return ['error' => 'Cupo no válido.'];
     }

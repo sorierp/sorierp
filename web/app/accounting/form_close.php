@@ -1,7 +1,7 @@
 <?php
 // Year-end close: cancels the result accounts (4 to 7) into 3605 (profit) or 3610 (loss) with one accounting document.
 // FILE: app/accounting/form_close.php
-$money = static fn(float $n): string => number_format($n, 0, ',', '.');
+$money = static fn(float $n): string => num_format($n, 2);
 ?>
 <div class="area-content">
     <a class="btn-small" href="/modulo/contabilidad"><?= e('← Volver a Contabilidad') ?></a>

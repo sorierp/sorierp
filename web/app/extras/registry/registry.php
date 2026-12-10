@@ -91,7 +91,7 @@ function registry_save(PDO $bd, string $user, string $module, array $input, bool
             return ['error' => "$label no válida: use dd/mm/aaaa."];
         }
         if ($kind === 'num') {
-            $number = decimal_pos($value === '' ? '0' : $value, true);
+            $number = money_pos($value === '' ? '0' : $value, true);
             if ($number === null) {
                 return ['error' => "$label no válido."];
             }
@@ -131,7 +131,9 @@ function registry_save(PDO $bd, string $user, string $module, array $input, bool
             $st = $bd->prepare("INSERT INTO {$def['tabla']} (" . implode(',', array_keys($row)) . ') VALUES (' . implode(',', array_fill(0, count($row), '?')) . ')');
             $st->execute(array_values($row));
         } else {
-            $changes = array_diff_key($row, array_flip($keys));
+            // The time of creation stays
+            $created = array_column(array_filter($def['campos'], static fn($c): bool => $c[3] === 'hora'), 0);
+            $changes = array_diff_key($row, array_flip([...$keys, ...$created]));
             $st = $bd->prepare("UPDATE {$def['tabla']} SET " . implode(',', array_map(static fn($c) => "$c = ?", array_keys($changes)))
                 . ' WHERE ' . implode(' AND ', array_map(static fn($c) => "$c = ?", $keys)));
             $st->execute([...array_values($changes), ...array_map(static fn($c) => $row[$c], $keys)]);

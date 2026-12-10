@@ -29,9 +29,6 @@ $legacy_queries = [
     'tablas' => ['T817MESA', ['T817CodAmbiente', 'T817CodZona', 'T817Codigo'], 'Mesa', [
         ['Código', 'T817Codigo'], ['Nombre', 'T817Nombre'], ['Zona', 'T817CodZona'],
     ]],
-    'hotel' => ['T823RESERVAHABITACION', ['T823Numero', 'T823Consecutivo'], 'Habitaciones reservadas', [
-        ['Número', 'T823Numero'], ['Habitación', 'T823CodHabitacion'], ['Clase', 'T823CodClaseHabitacion'], ['Valor', 'T823Valor', 'dinero'],
-    ]],
     'ordenes_trabajo' => ['T646ORDENTRABAJO', ['T646CodEmpresa', 'T646OrdenTrabajo'], 'Orden de trabajo', [
         ['Número', 'T646OrdenTrabajo'], ['Fecha', 'T646Fecha'], ['Tercero', 'T646CodTercero'],
         ['Proyecto', 'T646Proyecto'], ['Total', 'T646Total', 'dinero'], ['Saldo', 'T646Saldo', 'dinero'],
@@ -47,10 +44,13 @@ $legacy_queries = [
 $legacy_screens = [];
 foreach ($legacy_queries as $id => [$table, $keys, $title, $columns]) {
     $cols = array_map(static fn($c): array => [$c[0], 'd.' . $c[1], $c[2] ?? 'texto'], $columns);
+    // The first column sorts as a number when it holds one: 2 before 10
+    $order_columns = array_column($cols, 1);
+    $order_columns[0] = "LPAD(TRIM({$order_columns[0]}), 20, '0')";
     $legacy_screens[$id] = [
         'alias' => 'd', 'tablas' => $table . ' d', 'titulo' => "$title {" . $columns[0][1] . '}',
         'cols' => $cols, 'busqueda' => array_column($cols, 1),
-        'orden' => implode(', ', array_unique([...array_column($cols, 1), ...array_map(static fn($clave) => "d.$clave", $keys)])),
+        'orden' => implode(', ', array_unique([...$order_columns, ...array_map(static fn($clave) => "d.$clave", $keys)])),
     ];
     if ($keys) {
         $legacy_screens[$id]['pk'] = $keys;

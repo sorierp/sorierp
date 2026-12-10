@@ -7,12 +7,13 @@ function accounting_manualtypes(PDO $bd, string $company, string $year): array
 {
     $st = $bd->prepare(
         "SELECT d.T26Codigo AS codigo, d.T26Nombre AS nombre FROM T26TIPODOCUMENTOCIA d
-         WHERE d.T26CodEmpresa = ? AND d.T26Activo = 'S'
+         WHERE d.T26CodEmpresa = ? AND d.T26Activo = 'S' AND d.T26Codigo <> ?
            AND NOT EXISTS (SELECT 1 FROM T620CONCEPTOCONTAB c WHERE c.T620CodEmpresa = d.T26CodEmpresa
                            AND c.T620Agno = ? AND c.T620CodTipoDocContab = d.T26Codigo)
          ORDER BY d.T26Nombre, d.T26Codigo"
     );
-    $st->execute([$company, $year]);
+    // The year-end close type is reserved: a manual voucher with it would pass as the close
+    $st->execute([$company, CLOSE_DOCTYPE, $year]);
     return $st->fetchAll();
 }
 
@@ -21,11 +22,12 @@ function accounting_cents(string $value): ?int
     if ($value === '') {
         return 0;
     }
-    if (!preg_match('/^\d{1,9}(?:\.\d{1,2})?$/D', $value)) {
+    if (!preg_match('/^\d{1,12}(?:\.\d+)?$/D', $value)) {
         return null;
     }
     [$whole, $fraccion] = array_pad(explode('.', $value, 2), 2, '');
-    return (int) $whole * 100 + (int) str_pad($fraccion, 2, '0');
+    $fraccion = str_pad($fraccion, 3, '0');
+    return (int) $whole * 100 + (int) substr($fraccion, 0, 2) + ((int) $fraccion[2] >= 5 ? 1 : 0);
 }
 
 function accounting_savemanual(PDO $bd, string $user, array $input): array
@@ -98,6 +100,9 @@ function accounting_savemanual(PDO $bd, string $user, array $input): array
             $debit_sum += $debit;
             $credit_sum += $credit;
             $rows[] = [$code, $tax_id, $cost_center, $detail, $debit, $credit];
+        }
+        if ($debit_sum > MONEY_MAX * 100 || $credit_sum > MONEY_MAX * 100) {
+            throw new DocError('El total del comprobante supera ' . MONEY_LIMIT . '.');
         }
         if ($debit_sum === 0 || $debit_sum !== $credit_sum) {
             throw new DocError('Los débitos y créditos deben ser iguales y mayores que cero.');
@@ -388,15 +393,15 @@ function close_year(PDO $bd, string $typed_by, string $year, string $tax_id, str
         return ['error' => 'El cierre se hace desde el 31 de diciembre del año.'];
     }
     return in_transaction($bd, function () use ($bd, $company_id, $year, $tax_id, $center, $date, $typed_by) {
+        $locked = period_locked($bd, $company_id, $date);
+        if ($locked !== null) {
+            throw new DocError($locked);
+        }
         if (expense_one($bd, 'SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ?', [$company_id, $tax_id]) === null) {
             throw new DocError('El tercero del cierre (el NIT de la empresa) no existe: créelo en Terceros.');
         }
         if (expense_one($bd, 'SELECT 1 FROM T24CENTROCOSTO WHERE T24CodCentro = ?', [$center]) === null) {
             throw new DocError('Centro de costo no válido.');
-        }
-        $locked = period_locked($bd, $company_id, $date);
-        if ($locked !== null) {
-            throw new DocError($locked);
         }
         $preview = close_preview($bd, $year);
         if ($preview['done'] !== null) {
@@ -454,7 +459,7 @@ function treasury_transfer(PDO $bd, string $typed_by, array $input): array
 {
     $from = field($input['origen'] ?? '');
     $to = field($input['destino'] ?? '');
-    $value = decimal_pos(field($input['valor'] ?? ''));
+    $value = money_pos(field($input['valor'] ?? ''));
     $date = DateTimeImmutable::createFromFormat('!d/m/Y', field($input['fecha'] ?? ''));
     if ($date === false || $date->format('d/m/Y') !== field($input['fecha'])) {
         return ['error' => 'Fecha no válida: use dd/mm/aaaa.'];

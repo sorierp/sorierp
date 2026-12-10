@@ -54,13 +54,13 @@ function price_request_save(PDO $bd, string $user, array $input): array
         }
         $products->execute([$company, $code]);
         $units = decimal_pos($quantity);
-        $value = decimal_pos($estimate === '' ? '0' : $estimate, true);
+        $value = money_pos($estimate === '' ? '0' : $estimate, true);
         $tax_rate = decimal_pos($rate === '' ? '0' : $rate, true);
         if (!$products->fetchColumn() || $units === null || $units > 99999 || $value === null || $tax_rate === null || $tax_rate > 100) {
             return ['error' => 'Revise el artículo, la cantidad, el valor estimado y el IVA.'];
         }
         foreach ($quotes as $index => $quote) {
-            if ($quote !== '' && ($suppliers[$index + 1] === '' || decimal_pos($quote, true) === null)) {
+            if ($quote !== '' && ($suppliers[$index + 1] === '' || money_pos($quote, true) === null)) {
                 return ['error' => 'Indique un proveedor y un precio válido para cada alternativa.'];
             }
         }
@@ -69,17 +69,14 @@ function price_request_save(PDO $bd, string $user, array $input): array
         $base += $subtotal;
         $vat += $tax;
         $line = [$code, num_legacy($units, 4), num_legacy($value, 4), num_legacy($tax, 2), num_legacy($tax_rate, 4), ...$quotes];
-        if (strlen($line[3]) > 15) {
-            return ['error' => 'El IVA de un ítem supera el límite.'];
-        }
         $lines[] = $line;
     }
     if (!$lines) {
         return ['error' => 'Ingrese entre 1 y 50 ítems.'];
     }
     $totals = [num_legacy($base, 4), num_legacy($vat, 2), num_legacy($base + $vat, 4)];
-    if (max(array_map('strlen', $totals)) > 15) {
-        return ['error' => 'El valor total de la solicitud supera el límite.'];
+    if (round($base + $vat, 2) > MONEY_MAX) {
+        return ['error' => 'El total del documento supera ' . MONEY_LIMIT . '.'];
     }
 
     $year = $day->format('Y');

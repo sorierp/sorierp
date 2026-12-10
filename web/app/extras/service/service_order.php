@@ -3,9 +3,9 @@
 // FILE: app/extras/service/service_order.php
 
 // Order and lines, or null if it does not exist
-function svcorder_read(PDO $bd, string $company_id, string $number): ?array
+function svcorder_read(PDO $bd, string $company_id, string $number, bool $lock = false): ?array
 {
-    $st = $bd->prepare('SELECT * FROM T646ORDENTRABAJO WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ?');
+    $st = $bd->prepare('SELECT * FROM T646ORDENTRABAJO WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ?' . ($lock ? ' FOR UPDATE' : ''));
     $st->execute([$company_id, $number]);
     $order = $st->fetch();
     if (!$order) {
@@ -61,20 +61,35 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
             return ['error' => "El concepto $concept no existe."];
         }
         $quantity = decimal_pos($input['cantidad'][$i] ?? '');
-        $value = decimal_pos($input['valor'][$i] ?? '', true);
-        $discount = decimal_pos($input['descuento'][$i] ?? '0', true);
+        $value = money_pos($input['valor'][$i] ?? '', true);
+        $discount = money_pos($input['descuento'][$i] ?? '0', true);
         if ($quantity === null || $value === null || $discount === null) {
             return ['error' => "Revise cantidad, valor y descuento del concepto $concept."];
+        }
+        // The invoice takes the list price of an item that does not allow changing it
+        $st = $bd->prepare("SELECT c.T603ActivaValor AS libre, l.T630Valor AS valor FROM T603CONCEPTO c
+            LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
+            WHERE c.T603CodEmpresa = ? AND c.T603Codigo = ? LIMIT 1");
+        $st->execute([doc_line_options($bd)['lista_predeterminada'], $company_id, $concept]);
+        $item = $st->fetch();
+        if ($item['libre'] !== 'S' && abs($value - (float) $item['valor']) > 0.005) {
+            return ['error' => "El concepto $concept no permite cambiar el valor: su precio es " . num_format((float) $item['valor'], 2) . '.'];
+        }
+        if ($discount > round($quantity * $value, 2)) {
+            return ['error' => "El descuento del concepto $concept supera su valor."];
         }
         $remark = field($input['observacion'][$i] ?? '');
         if (text_len($remark) > 250) {
             return ['error' => 'Una observación supera los 250 caracteres.'];
         }
-        $total += $quantity * $value - $discount;
+        $total += round($quantity * $value - $discount, 2);
         $lines[] = [$concept, $quantity, $value, $discount, $remark];
     }
     if (!$lines) {
         return ['error' => 'Agregue al menos un concepto.'];
+    }
+    if (round($total, 2) > MONEY_MAX) {
+        return ['error' => 'El total del documento supera ' . MONEY_LIMIT . '.'];
     }
     $invoice_flag = ($input['facturar'] ?? '') === 'S' ? 'S' : 'N';
     $delivered = ($input['entregado'] ?? '') === 'S' ? 'S' : 'N';
@@ -91,7 +106,7 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
             $bd->prepare("INSERT INTO T646ORDENTRABAJO (T646CodEmpresa, T646OrdenTrabajo, T646Anular, T646Cancelado, T646NumFactura, T646Impresa) VALUES (?, ?, 'N', 'N', ' ', 'N')")
                 ->execute([$company_id, $number]);
         } else {
-            $current = svcorder_read($bd, $company_id, $number);
+            $current = svcorder_read($bd, $company_id, $number, true);
             if ($current === null) {
                 throw new RuntimeException('La orden no existe.');
             }
@@ -134,7 +149,11 @@ function svcorder_cancel(PDO $bd, string $user, array $input): array
     if (svcorder_closed($order)) {
         return ['error' => 'La orden ya está anulada o tiene factura.', 'claves' => $keys];
     }
-    $bd->prepare("UPDATE T646ORDENTRABAJO SET T646Anular = 'S' WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ?")->execute([$company_id, $number]);
+    $st = $bd->prepare("UPDATE T646ORDENTRABAJO SET T646Anular = 'S' WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ? AND T646Anular <> 'S' AND TRIM(COALESCE(T646NumFactura, '')) = ''");
+    $st->execute([$company_id, $number]);
+    if ($st->rowCount() !== 1) {
+        return ['error' => 'La orden ya está anulada o tiene factura.', 'claves' => $keys];
+    }
     audit($bd, $user, 'MODULO T646ORDENTRABAJO', '3');
     return ['claves' => $keys, 'aviso' => 'La orden quedó anulada.'];
 }
@@ -151,16 +170,23 @@ function svcorder_forinvoice(PDO $bd, string $number): array
         'detalle' => 'Orden de trabajo ' . $number,
         'articulo' => array_map('trim', array_column($order['lineas'], 'T647CodConcepto')),
         'cantidad' => array_column($order['lineas'], 'T647Cantidad'),
+        'valor' => array_column($order['lineas'], 'T647Valor'),
         'descuento' => array_column($order['lineas'], 'T647Descuento'),
     ]];
 }
 
 // Mark the order with its invoice number, inside the invoice transaction
-function svcorder_invoice(PDO $bd, string $company_id, string $number, string $invoice): void
+function svcorder_invoice(PDO $bd, string $company_id, string $number, string $invoice, string $date): void
 {
-    $st = $bd->prepare("UPDATE T646ORDENTRABAJO SET T646NumFactura = ? WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ? AND T646Anular <> 'S' AND TRIM(COALESCE(T646NumFactura, '')) = ''");
+    $order = svcorder_read($bd, $company_id, $number, true);
+    // Both dates are dd/mm/yyyy
+    $day = static fn(string $d): string => implode('', array_reverse(explode('/', trim($d))));
+    if ($order !== null && $day($date) < $day((string) $order['T646Fecha'])) {
+        throw new DocError('La fecha de la factura es anterior a la de la orden de trabajo ' . $number . '.');
+    }
+    $st = $bd->prepare("UPDATE T646ORDENTRABAJO SET T646NumFactura = ? WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ? AND T646Anular <> 'S' AND T646Facturar = 'S' AND T646InformeEntregado = 'S' AND TRIM(COALESCE(T646NumFactura, '')) = ''");
     $st->execute([$invoice, $company_id, $number]);
     if ($st->rowCount() !== 1) {
-        throw new DocError('La orden de trabajo no existe, está anulada o ya tiene factura.');
+        throw new DocError('La orden de trabajo no existe, está anulada, ya tiene factura, no está entregada o no se marcó para facturar.');
     }
 }

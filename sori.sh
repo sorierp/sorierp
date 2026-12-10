@@ -138,7 +138,7 @@ backup_dir="/etc/bak/sori"
 env_settings=(EXTRAS=hotel,nomina,taller,registro SESSION_MAX=7200 LOGIN_ATTEMPTS=5 LOGIN_WINDOW=10
               LOGIN_DAYS=1 DETAIL_ROWS=500)
 # Packages the project needs: web server, PHP, database, Access reader, backup tools
-project_pkgs=(apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php php-cli php-mysql mariadb-server mariadb-client
+project_pkgs=(apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php php-cli php-mysql php-mbstring mariadb-server mariadb-client
               mdbtools curl zip cron)
 
 # ------------------------------------------------------------------------------
@@ -195,7 +195,11 @@ check_sources() {
                        "${web_src}/app/accounting/reports_page.php" \
                        "${web_src}/app/contacts/contact.php" \
                        "${web_src}/app/contacts/form_contact.php" \
+                       "${web_src}/app/company/form_company.php" \
                        "${web_src}/app/core/admin.php" \
+                       "${web_src}/app/core/company.php" \
+                       "${web_src}/public/resources/search_bar.js" \
+                       "${web_src}/public/resources/suggest.js" \
                        "${web_src}/app/core/design.php" \
                        "${web_src}/app/core/detail.php" \
                        "${web_src}/app/core/home.php" \
@@ -204,7 +208,6 @@ check_sources() {
                        "${web_src}/app/core/login.php" \
                        "${web_src}/app/core/module_queries.php" \
                        "${web_src}/app/core/modules.php" \
-                       "${web_src}/app/core/pending.php" \
                        "${web_src}/app/core/print.php" \
                        "${web_src}/app/core/query.php" \
                        "${web_src}/app/core/query_page.php" \
@@ -215,6 +218,11 @@ check_sources() {
                        "${web_src}/app/expenses/expense.php" \
                        "${web_src}/app/expenses/page.php" \
                        "${web_src}/app/expenses/routes.php" \
+                       "${web_src}/app/extras/pos/categories.php" \
+                       "${web_src}/app/extras/pos/logic.php" \
+                       "${web_src}/app/extras/pos/page.php" \
+                       "${web_src}/app/extras/pos/receipt.php" \
+                       "${web_src}/app/extras/pos/routes.php" \
                        "${web_src}/app/extras/hotel/logic.php" \
                        "${web_src}/app/extras/hotel/page.php" \
                        "${web_src}/app/extras/hotel/routes.php" \
@@ -272,6 +280,9 @@ check_sources() {
                        "${web_src}/public/resources/document.js" \
                        "${web_src}/public/resources/print.css" \
                        "${web_src}/public/resources/print.js" \
+                       "${web_src}/public/resources/pos.css" \
+                       "${web_src}/public/resources/pos.js" \
+                       "${web_src}/public/resources/pos_receipt.js" \
                        "${web_src}/public/resources/order.js" \
                        "${web_src}/public/resources/sori.css" \
                        "${web_src}/public/resources/sori.js" \
@@ -397,6 +408,23 @@ reload_apache() {
     systemctl reload apache2 || abort "cannot reload apache2 -abort"
 }
 
+# conflicting packages
+check_conflicts() {
+    local role="$1"; shift
+    local found=()
+    for dep_pkg in "$@"; do
+        if dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null | grep -q "ok installed"; then
+            found+=("$dep_pkg")
+        fi
+    done
+    if [ "${#found[@]}" -gt 0 ]; then
+        for dep_pkg in "${found[@]}"; do
+            warn "conflicting $role: $dep_pkg -alert"
+        done
+        abort "remove them with apt purge -abort"
+    fi
+}
+
 # Install the packages the project needs that are still missing
 install_packages() {
     local missing_pkgs=() pkg_name net_cmd
@@ -434,6 +462,7 @@ do_install() {
     if ss -ltnH "sport = :${ui_port}" | grep -q .; then
         abort "port ${ui_port} is already in use -abort"
     fi
+    check_conflicts "web server" nginx lighttpd caddy
 
     # Packages
     install_packages
@@ -441,7 +470,15 @@ do_install() {
     # Database
     systemctl is-active --quiet mariadb || systemctl enable --now mariadb \
         || abort "cannot start mariadb -abort"
-    local db_pass admin_pass admin_hash
+    local db_pass admin_pass admin_hash user_found db_found
+    # A "sori" account without the SORI database belongs to someone else
+    user_found="$(mariadb -N -e "SELECT 1 FROM mysql.user WHERE User='${db_user}' AND Host='localhost'")" \
+        || abort "cannot check the database user -abort"
+    db_found="$(mariadb -N -e "SHOW DATABASES LIKE '${db_name}'")" \
+        || abort "cannot check the database -abort"
+    if [ -n "$user_found" ] && [ -z "$db_found" ]; then
+        abort "user ${db_user} already exists and is not from SORI -abort"
+    fi
     db_pass="$(openssl rand -hex 16)"
     admin_pass="$(openssl rand -hex 8)"
     mariadb <<EOF || abort "cannot create the database user -abort"
@@ -453,12 +490,18 @@ FLUSH PRIVILEGES;
 EOF
     mariadb "$db_name" < "${db_src}/control.sql" \
         || abort "cannot create the control tables -abort"
-    admin_hash="$(php -r 'echo password_hash(trim(fgets(STDIN)), PASSWORD_DEFAULT);' <<< "$admin_pass")"
-    [ -n "$admin_hash" ] || abort "cannot hash the admin password -abort"
-    mariadb "$db_name" <<EOF || abort "cannot create the admin user -abort"
+    # A reinstall over kept databases keeps the existing admin and its password
+    local admin_found
+    admin_found="$(mariadb -N "$db_name" -e "SELECT 1 FROM sori_usuarios WHERE usuario='admin'")" \
+        || abort "cannot check the admin user -abort"
+    if [ -z "$admin_found" ]; then
+        admin_hash="$(php -r 'echo password_hash(trim(fgets(STDIN)), PASSWORD_DEFAULT);' <<< "$admin_pass")"
+        [ -n "$admin_hash" ] || abort "cannot hash the admin password -abort"
+        mariadb "$db_name" <<EOF || abort "cannot create the admin user -abort"
 INSERT INTO sori_usuarios (cliente_id, usuario, nombre, clave_hash, rol)
 VALUES (NULL, 'admin', 'Administrador', '${admin_hash}', 'admin');
 EOF
+    fi
     info "database ${db_name} created"
 
     # Files and configuration
@@ -477,7 +520,11 @@ EOF
         abort "the interface does not answer on port ${ui_port} -abort"
     fi
     info "sori installed"
-    echo "admin password: ${admin_pass}"
+    if [ -z "$admin_found" ]; then
+        echo "admin password: ${admin_pass}"
+    else
+        echo "admin password: unchanged"
+    fi
 }
 
 do_update() {
@@ -492,6 +539,10 @@ do_update() {
 
     install_packages
     bash "${tools_src}/soribk.sh" || abort "backup failed -abort"
+    # The site stays off while code and tables change; a failed update leaves it off
+    a2dissite sori >/dev/null || abort "cannot disable the site -abort"
+    reload_apache
+    info "site paused"
     copy_code
     write_connectors_env
     bash "${install_dir}/tools/soribk.sh" --install \
@@ -505,6 +556,7 @@ do_update() {
         mariadb "$client_db" < "${db_src}/tables.sql" \
             || abort "cannot update the tables of $client_db -abort"
     done <<< "$client_dbs"
+    a2ensite sori >/dev/null || abort "cannot enable the site -abort"
     reload_apache
     info "sori updated"
 }

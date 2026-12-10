@@ -155,14 +155,14 @@ function purchase_lines(PDO $bd, string $company_id, array $input, bool $allow_d
             return ['error' => str_replace('{c}', $item_code, 'Concepto no encontrado: {c}')];
         }
         $quantity = decimal_pos($input['cantidad'][$i] ?? null);
-        $cost = decimal_pos($input['valor'][$i] ?? null);
+        $cost = money_pos($input['valor'][$i] ?? null);
         $rate = decimal_pos($input['iva'][$i] ?? '0', true);
-        if ($quantity === null || $quantity > 99999 || $cost === null || $cost > 999999999 || $rate === null || $rate > 100) {
+        if ($quantity === null || $quantity > 99999 || $cost === null || $rate === null || $rate > 100) {
             return ['error' => str_replace('{n}', (string) $n, 'Cantidad, valor o IVA no válido en el ítem {n}.')];
         }
         $gross = $quantity * $cost;
-        $discount = $discount_input === '' ? 0.0 : (is_scalar($discount_input) ? decimal_pos($discount_input, true) : null);
-        if ($discount === null || $discount !== round($discount, 2) || $discount > $gross) {
+        $discount = $discount_input === '' ? 0.0 : (is_scalar($discount_input) ? money_pos($discount_input, true) : null);
+        if ($discount === null || $discount > $gross) {
             return ['error' => str_replace('{n}', (string) $n, 'Descuento no válido en el ítem {n}.')];
         }
         $net = $gross - $discount;
@@ -170,7 +170,7 @@ function purchase_lines(PDO $bd, string $company_id, array $input, bool $allow_d
         $sale_list = field($input['lista_venta'][$i] ?? '');
         $sale_price = null;
         if ($sale_list !== '' || field($input['precio_venta'][$i] ?? '') !== '') {
-            $sale_price = decimal_pos($input['precio_venta'][$i] ?? null);
+            $sale_price = money_pos($input['precio_venta'][$i] ?? null);
             if ($sale_list === '' || $sale_price === null) {
                 return ['error' => str_replace('{n}', (string) $n, 'Indique la lista y un precio de venta válido en el ítem {n}.')];
             }
@@ -187,6 +187,9 @@ function purchase_lines(PDO $bd, string $company_id, array $input, bool $allow_d
     }
     if (!$lines) {
         return ['error' => 'Agregue al menos un ítem.'];
+    }
+    if (round(array_sum(array_map(static fn(array $l): float => $l['cantidad'] * $l['costo'] + $l['iva'], $lines)), 2) > MONEY_MAX) {
+        return ['error' => 'El total del documento supera ' . MONEY_LIMIT . '.'];
     }
     return ['lineas' => $lines];
 }
@@ -463,7 +466,9 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
                 num_legacy(max(0.0, (float) $r['T637TotalEntrada'] - ((float) $l['cantidad'] * (float) $l['costo'] - (float) $l['descuento'])), 4),
                 $company_id, $l['codigo_articulo'], $center,
             ]);
+            stock_settle($bd, $company_id, (string) $l['codigo_articulo'], (string) $center);
         }
+        exit_average($bd, $company_id, array_filter($lines, fn(array $l): bool => $l['articulo_tipo'] === '1'));
 
         $st = $bd->prepare(
             "SELECT DISTINCT m.T106CodTipoDoc, m.T106SubNumeroDoc,

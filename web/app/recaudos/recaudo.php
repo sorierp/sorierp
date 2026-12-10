@@ -76,6 +76,9 @@ function recaudo_save(PDO $bd, string $user, array $input): array
     if (!$lines) {
         return ['error' => 'Ingrese al menos un concepto con valor.'];
     }
+    if ($total > MONEY_MAX * 100) {
+        return ['error' => 'El total del recaudo supera ' . MONEY_LIMIT . '.'];
+    }
     $total_value = num_legacy($total / 100, 2);
     array_unshift($lines, ['cta' => $bank, 'debit' => $total_value, 'credit' => '0', 'nit' => $third, 'center' => $center]);
 

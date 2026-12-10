@@ -252,8 +252,11 @@ dump_dir="$(mktemp -d /var/tmp/soribk.XXXXXX)" || {
     exit 1
 }
 trap 'rm -rf -- "$dump_dir"' EXIT
-mapfile -t db_list < <(mariadb -N -e "SHOW DATABASES" 2>/dev/null \
-    | grep -E '^sori(_[a-z][a-z0-9]{1,29})?$')
+db_names="$(mariadb -N -e "SHOW DATABASES" 2>/dev/null)" || {
+    log "ERROR: cannot find the SORI databases -abort"
+    exit 1
+}
+mapfile -t db_list < <(grep -E '^sori(_[a-z][a-z0-9]{1,29})?$' <<< "$db_names")
 if (( ${#db_list[@]} == 0 )); then
     log "ERROR: cannot find the SORI databases -abort"
     exit 1
