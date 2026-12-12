@@ -6,7 +6,7 @@ declare(strict_types=1);
 
 const CONNECTORS_ENVFILE = '/etc/sori/connectors.env';
 
-// Read connectors.env (PROVIDER=factus|facture|comfiar plus the keys of that provider). Any malformed line aborts.
+// Read connectors.env (PROVIDER=factus plus the keys of that provider; facture and comfiar are pending). Any malformed line aborts.
 function connectors_env(): array
 {
     static $environment = null;

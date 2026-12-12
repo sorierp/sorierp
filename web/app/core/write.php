@@ -74,7 +74,13 @@ function find_items(PDO $bd, string $q, string $list = '1', string $warehouse = 
         "SELECT c.T603Codigo AS codigo, c.T603Nombre AS nombre, c.T603Detalle AS detalle, c.T603ActivaValor AS precio_libre,
                 c.T603ActivaDescuento AS descuento_libre, l.T630Valor AS valor, l.T630ValorIVA AS iva, l.T630CodTipoIVA AS iva_tipo,
                 (SELECT SUM(" . num_sql('s.T637CantEntrada') . ' - ' . num_sql('s.T637CantSalida') . ") FROM T637TOTALES s
-                  WHERE s.T637CodEmpresa = c.T603CodEmpresa AND s.T637CodConcepto = c.T603Codigo AND s.T637CodCentro = ?) AS existencia
+                  WHERE s.T637CodEmpresa = c.T603CodEmpresa AND s.T637CodConcepto = c.T603Codigo AND s.T637CodCentro = ?) AS existencia,
+                (SELECT " . contact_name('t') . " FROM T612MOVIMIENTO m
+                  JOIN T611DOCUMENTO h ON h.T611CodEmpresa = m.T612CodEmpresa AND h.T611Agno = m.T612Agno AND h.T611TipoTransaccion = m.T612TipoTransaccion AND h.T611NumeroDoc = m.T612NumeroDoc
+                  JOIN T617TIPOTRANSACCION x ON x.T617Codigo = h.T611TipoTransaccion AND x.T617Tipo = 'E' AND x.T617Nombre LIKE 'COMPRA%'
+                  LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = h.T611CodEmpresa AND t.T12Nit = h.T611CodProveedor
+                  WHERE m.T612CodEmpresa = c.T603CodEmpresa AND m.T612CodArticulo = c.T603Codigo AND COALESCE(h.T611Anular, 'N') <> 'S'
+                  ORDER BY " . date_sql('h.T611Fecha') . " DESC, h.T611NumeroDoc DESC LIMIT 1) AS proveedor
          FROM T603CONCEPTO c
          LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada
               AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
@@ -94,6 +100,7 @@ function find_items(PDO $bd, string $q, string $list = '1', string $warehouse = 
             'descuento_libre' => $r['descuento_libre'] === 'S',
             'coincide_barra' => in_array($q, array_map('trim', explode(',', (string) $r['detalle'])), true),
             'existencia' => $r['existencia'] === null ? null : (float) $r['existencia'],
+            'proveedor' => trim((string) $r['proveedor']),
         ];
     }
     return $output;

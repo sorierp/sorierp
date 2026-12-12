@@ -404,6 +404,8 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
             $types['P'] = $t['T14Codigo'];
         }
     }
+    // The Agil city code is the department (2 digits) followed by the city (3 digits)
+    $cities = array_flip($pdo->query('SELECT CONCAT(TRIM(T20CodDpto), TRIM(T20Codigo)) FROM T20CIUDAD')->fetchAll(PDO::FETCH_COLUMN));
     $seen = [];
     $n_thirds = 0;
     foreach (dbf_rows(find_ci($dir, 'TERCEROS.DBF')) as $r) {
@@ -422,7 +424,7 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                 'T12EMail' => $r['tercorele'], 'T12Cupo' => (string) (int) money($r['tercupo']), 'T12TipoRegimen' => '1', 'T12FechaIngreso' => $r['terfecing'] ?: date('d/m/Y'),
                 'T12Pais' => 'CO', 'T12Saldo' => '0', 'T12ReteCompras' => '0', 'T12ReteVentas' => '0', 'T12ReteIVAComp' => '0', 'T12ReteICAComp' => '0',
                 'T12ReteIVAVenta' => '0', 'T12ReteICAVenta' => '0', 'T12Vendedor' => $r['vencod'],
-            ]);
+            ] + (isset($cities[$r['ciucod']]) ? ['T12CodDpto' => substr($r['ciucod'], 0, 2), 'T12CodCiudad' => substr($r['ciucod'], 2)] : []));
             $seen[$nit] = [];
             $n_thirds++;
         }
@@ -1041,12 +1043,20 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
         $years[substr($folder, -4)] = $folder;
     }
     ksort($years);
+    $type_names = [];
+    $type_used = [];
     foreach ($years as $year => $folder) {
         $year = (string) $year;
         if (find_ci($folder, 'CNTDOCUS.DBF') === null || find_ci($folder, 'CNTDOCUDET.DBF') === null || find_ci($folder, 'PLANCTAS.DBF') === null) {
             continue;
         }
         $accounting['years']++;
+        $types_file = find_ci($folder, 'TIPCMPRBT.DBF');
+        foreach ($types_file !== null ? dbf_rows($types_file) : [] as $r) {
+            if ($r['tpcnom'] !== '') {
+                $type_names[$r['tpccod']] = $r['tpcnom'];
+            }
+        }
         $pdo->beginTransaction();
         // Keep accounts already loaded for this company and year.
         $known_accounts = array_flip(array_map('trim', $pdo->query("SELECT T100CodCta FROM T100CUENTA WHERE T100CodEmpresa = " . $pdo->quote($company) . " AND T100Agno = " . $pdo->quote($year))->fetchAll(PDO::FETCH_COLUMN)));
@@ -1081,6 +1091,7 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
         $mov_def['Anterior'] = '';
         $mov_def['Nuevo'] = '';
         $numbers = [];
+        $doc_types = [];
         $taken = [];
         $dates = [];
         $batch = [];
@@ -1091,20 +1102,24 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                 continue;
             }
             $number = (string) (int) $r['docnum'];
-            if (isset($taken[$r['tpccod'] . '|' . $number])) {
+            // The Agil year close becomes the SORI close type, which the result reports leave out
+            $type = $r['tpccod'] === 'ZZZ' && $r['docest'] !== '1' ? '99' : $r['tpccod'];
+            if (isset($taken[$type . '|' . $number])) {
                 $number = iconv_substr($r['prfcod'] . '-' . $number, 0, 15, 'UTF-8');
             }
-            if (isset($taken[$r['tpccod'] . '|' . $number])) {
+            if (isset($taken[$type . '|' . $number])) {
                 $rejected[] = ['documento contable', $year . ' ' . $key, 'número repetido en el año'];
                 continue;
             }
-            $taken[$r['tpccod'] . '|' . $number] = true;
+            $taken[$type . '|' . $number] = true;
+            $type_used[$type] = true;
             $numbers[$key] = $number;
+            $doc_types[$key] = $type;
             $dates[$key] = $r['docfec'];
             $total = fit(money($r['docdeb']), 20, 2);
             $row = array_merge($doc_def, [
-                'T104CodEmpresa' => $company, 'T104Agno' => $year, 'T104CodTipoDoc' => $r['tpccod'], 'T104NumeroDoc' => $number, 'T104Fecha' => $r['docfec'],
-                'T104Anulado' => $r['docest'] === '' ? 'N' : 'S', 'T104Aplicacion' => 'AGIL', 'T104ValorTotal' => $total ?? '0', 'T104Bloqueado' => 'N', 'NumeroAnterior' => '', 'NuevoNumero' => '',
+                'T104CodEmpresa' => $company, 'T104Agno' => $year, 'T104CodTipoDoc' => $type, 'T104NumeroDoc' => $number, 'T104Fecha' => $r['docfec'],
+                'T104Anulado' => $r['docest'] === '1' ? 'S' : 'N', 'T104Aplicacion' => 'AGIL', 'T104ValorTotal' => $total ?? '0', 'T104Bloqueado' => 'N', 'NumeroAnterior' => '', 'NuevoNumero' => '',
             ]);
             $batch[] = array_values($row);
             $accounting['documents']++;
@@ -1133,7 +1148,7 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
             }
             $line_no[$key] = ($line_no[$key] ?? 0) + 1;
             $row = array_merge($mov_def, [
-                'T106CodEmpresa' => $company, 'T106Agno' => $year, 'T106CodTipoDoc' => $r['tpccod'], 'T106NumeroDoc' => $numbers[$key], 'T106CodCta' => $r['plncod'],
+                'T106CodEmpresa' => $company, 'T106Agno' => $year, 'T106CodTipoDoc' => $doc_types[$key], 'T106NumeroDoc' => $numbers[$key], 'T106CodCta' => $r['plncod'],
                 'T106ConsecCta' => (string) $line_no[$key], 'T106Fecha' => $dates[$key], 'T106CodCentro' => $r['ctocod'] ?: '00', 'T106Nit' => iconv_substr($r['ternit'] ?: ' ', 0, 15, 'UTF-8'),
                 'T106Detalle' => iconv_substr($r['docdet'] ?: ' ', 0, 100, 'UTF-8'), 'T106ValorDebito' => $debit, 'T106ValorCredito' => $credit,
             ]);
@@ -1146,6 +1161,14 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
         }
         insert_batch($pdo, 'T106MOVIMIENTO', $mov_cols, $batch);
         $pdo->commit();
+    }
+
+    // Names of the imported voucher types; inactive, so they are not offered for new vouchers
+    $known_types = array_flip(array_map('trim', $pdo->query("SELECT T26Codigo FROM T26TIPODOCUMENTOCIA WHERE T26CodEmpresa = " . $pdo->quote($company))->fetchAll(PDO::FETCH_COLUMN)));
+    foreach (array_intersect_key($type_names, $type_used) as $code => $type_name) {
+        if (!isset($known_types[$code])) {
+            insert_row($pdo, 'T26TIPODOCUMENTOCIA', ['T26CodEmpresa' => $company, 'T26Codigo' => (string) $code, 'T26Nombre' => iconv_substr($type_name, 0, 30, 'UTF-8'), 'T26Activo' => 'N']);
+        }
     }
 
     // ----------------------------------------------------------------------------

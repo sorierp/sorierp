@@ -25,9 +25,9 @@ function invoice_forprint(PDO $bd, string $company_id, string $prefix, string $n
     $st = $bd->prepare('SELECT * FROM T10EMPRESA WHERE T10CodEmpresa = ?');
     $st->execute([$company_id]);
     $company = $st->fetch() ?: [];
-    $st = $bd->prepare('SELECT T12Nit, ' . contact_name('t') . ' AS nombre, TRIM(T12Direccion) AS direccion, TRIM(T12Telefono) AS telefono FROM T12TERCERO t WHERE T12CodEmpresa = ? AND T12Nit = ?');
+    $st = $bd->prepare('SELECT T12Nit, ' . contact_name('t') . ' AS nombre, TRIM(T12Direccion) AS direccion, TRIM(T12Telefono) AS telefono, TRIM(T12EMail) AS correo FROM T12TERCERO t WHERE T12CodEmpresa = ? AND T12Nit = ?');
     $st->execute([$company_id, $invoice['T604CodTercero']]);
-    $client = $st->fetch() ?: ['T12Nit' => $invoice['T604CodTercero'], 'nombre' => '', 'direccion' => '', 'telefono' => ''];
+    $client = $st->fetch() ?: ['T12Nit' => $invoice['T604CodTercero'], 'nombre' => '', 'direccion' => '', 'telefono' => '', 'correo' => ''];
     $st = $bd->prepare("SELECT l.T605CodConcepto AS codigo, l.T605Cantidad AS cantidad, l.T605Valor AS valor, l.T605ValorIVA AS iva, l.T605Descuento AS descuento, l.T605PorcIVA AS tarifa,
             (SELECT TRIM(c.T603Nombre) FROM T603CONCEPTO c WHERE c.T603CodEmpresa = l.T605CodEmpresa AND c.T603Codigo = l.T605CodConcepto ORDER BY c.T603CodTemporada LIMIT 1) AS nombre
         FROM T605FACTURADETALLE l WHERE l.T605CodEmpresa = ? AND l.T605Prefijo = ? AND l.T605NumFactura = ? ORDER BY CAST(l.T605Consecutivo AS UNSIGNED)");

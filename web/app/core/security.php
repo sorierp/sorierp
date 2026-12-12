@@ -64,10 +64,11 @@ function perm(string $module, string $action = 'consultar'): bool
     return !empty($del_modulo[$action]) && ($action === 'consultar' || !empty($del_modulo['consultar']));
 }
 
-// Only support administers security, on the client it is working on
+// The administrator of a client manages its security; support does it on the client it is working on
 function is_admin(): bool
 {
-    return is_support() && user()['codigo_cliente'] !== null;
+    $u = user();
+    return $u !== null && $u['codigo_cliente'] !== null && $u['rol'] === 'admin';
 }
 
 function group_list(int $client_id): array

@@ -1,10 +1,12 @@
 <?php
-// POS (point of sale): cashier shift, cash sale without customer, payment sources, closing count and receipt data.
+// POS (point of sale): cashier shift, cash or credit sale, payment sources, closing count and receipt data.
 // FILE: app/extras/pos/logic.php
 declare(strict_types=1);
 
 const POS_SOURCES = ['contado' => 'Contado', 'nequi' => 'Nequi', 'bancolombia' => 'Bancolombia', 'daviplata' => 'Daviplata', 'bbva' => 'BBVA',
     'cuenta_corriente' => 'Cuenta corriente', 'tarjeta_credito' => 'Tarjeta crédito', 'tarjeta_debito' => 'Tarjeta débito', 'bre_b' => 'Bre-B', 'otros' => 'Otros'];
+// Names printed on the receipt and the closing report: the payment sources plus the credit sale, which is not a source
+const POS_LABELS = POS_SOURCES + ['credito' => 'Crédito'];
 // Document of the final consumer, the default customer of the POS
 const POS_FINAL_CONSUMER = '222222222222';
 // Colombian peso bills and coins, for the closing count
@@ -90,18 +92,13 @@ function pos_shift_totals(PDO $bd, string $shift): array
     return ['fuentes' => $by_source, 'total' => round($total, 2), 'ventas' => (int) $st->fetchColumn()];
 }
 
-// Cash given back during the shift: cash returns of POS sales entered by its cashier. The return keeps the time to the minute.
+// Cash given back during the shift: the cash returns of POS sales saved with this shift number.
 function pos_shift_returned(PDO $bd, array $shift): float
 {
-    $moment = static fn(string $date, string $time): string => "STR_TO_DATE(CONCAT($date, ' ', $time), '%d/%m/%Y %H:%i')";
-    $open = [(string) $shift['Fecha'], substr((string) $shift['Hora'], 0, 5)];
-    $close = trim((string) ($shift['FechaCierre'] ?? '')) === '' ? [date('d/m/Y'), date('H:i')]
-        : [(string) $shift['FechaCierre'], substr((string) $shift['HoraCierre'], 0, 5)];
     $st = $bd->prepare('SELECT COALESCE(SUM(' . num_sql('h.T611ValorTtFactura') . "), 0) FROM T611DOCUMENTO h
-        WHERE h.T611CodEmpresa = ? AND h.T611TipoTransaccion = '6' AND h.T611Anular <> 'S' AND h.T611FormaPago = ? AND h.T611Digita = ?
-          AND " . $moment('h.T611Fecha', 'h.T611Hora') . ' BETWEEN ' . $moment('?', '?') . ' AND ' . $moment('?', '?') . '
-          AND EXISTS (SELECT 1 FROM SORI_POS_PAGO p WHERE p.Empresa = h.T611CodEmpresa AND p.Prefijo = h.T611Prefijo AND p.Factura = h.T611NumFactura)');
-    $st->execute([company_code($bd), PAY_CASH, $shift['Cajero'], ...$open, ...$close]);
+        JOIN SORI_POS_DEVOLUCION d ON d.Empresa = h.T611CodEmpresa AND d.Agno = h.T611Agno AND d.Numero = h.T611NumeroDoc
+        WHERE h.T611CodEmpresa = ? AND h.T611TipoTransaccion = '6' AND h.T611Anular <> 'S' AND h.T611FormaPago = ? AND d.Turno = ?");
+    $st->execute([company_code($bd), PAY_CASH, $shift['Numero']]);
     return round((float) $st->fetchColumn(), 2);
 }
 
@@ -133,6 +130,9 @@ function pos_shift_close(PDO $bd, string $user, array $counts): array
     }
     $bd->beginTransaction();
     try {
+        // Same row lock as an annulment: the totals below never miss a sale annulled meanwhile
+        $st = $bd->prepare('SELECT Numero FROM SORI_POS_TURNO WHERE Empresa = ? AND Numero = ? FOR UPDATE');
+        $st->execute([$shift['Empresa'], $shift['Numero']]);
         $expected = pos_shift_expected($bd, $shift);
         $st = $bd->prepare("UPDATE SORI_POS_TURNO SET Estado = 'C', FechaCierre = ?, HoraCierre = ?, Esperado = ?, Contado = ?, Diferencia = ?, Conteo = ?
             WHERE Empresa = ? AND Numero = ? AND Estado = 'A'");
@@ -154,8 +154,9 @@ function pos_shift_close(PDO $bd, string $user, array $counts): array
     return ['ok' => (string) $shift['Numero']];
 }
 
-// Cash sale to the final consumer. $items is a list of [code, quantity]; $payments is a list of [source, value]; $received is the cash given.
-function pos_sale(PDO $bd, string $user, array $items, array $payments, string $received_text): array
+// Cash or credit sale. $items is a list of [code, quantity, price]; $payments is a list of [source, value]; $received_text is the cash given.
+// An empty customer is the configured final consumer. A credit payment method in $term makes it a credit sale: it needs a customer and takes no payments.
+function pos_sale(PDO $bd, string $user, array $items, array $payments, string $received_text, string $customer = '', string $seller = '', string $term = ''): array
 {
     $config = pos_config($bd);
     if ($config === null) {
@@ -165,7 +166,7 @@ function pos_sale(PDO $bd, string $user, array $items, array $payments, string $
     if ($shift === null) {
         return ['error' => 'Abra un turno antes de vender.'];
     }
-    $input = ['prefijo' => $config['prefijo'], 'tercero' => $config['tercero'], 'vendedor' => '', 'fecha' => date('d/m/Y'), 'detalle' => 'POS',
+    $input = ['prefijo' => $config['prefijo'], 'tercero' => $customer === '' ? $config['tercero'] : $customer, 'vendedor' => $seller, 'fecha' => date('d/m/Y'), 'detalle' => 'POS',
         'articulo' => [], 'cantidad' => [], 'valor' => [], 'descuento' => []];
     foreach ($items as [$code, $quantity, $price]) {
         $input['articulo'][] = field($code);
@@ -174,6 +175,16 @@ function pos_sale(PDO $bd, string $user, array $items, array $payments, string $
         $input['descuento'][] = '0';
     }
     $input['pago'] = PAY_CASH;
+    if ($term !== '') {
+        if (!in_array($term, array_column(pos_terms($bd), 'codigo'), true)) {
+            return ['error' => 'El plazo no es válido.'];
+        }
+        if ($customer === '' || $customer === $config['tercero']) {
+            return ['error' => 'Para vender a crédito elija un cliente.'];
+        }
+        $input['pago'] = $term;
+        $payments = [];
+    }
     $v = doc_validate($bd, $input, company_code($bd), 'facturas');
     if (isset($v['error'])) {
         return $v;
@@ -193,19 +204,27 @@ function pos_sale(PDO $bd, string $user, array $items, array $payments, string $
             $by_source[$source] = round(($by_source[$source] ?? 0.0) + $value, 2);
         }
     }
+    if ($term !== '') {
+        $by_source = ['credito' => $total];
+    }
     if (!$by_source || abs(array_sum($by_source) - $total) > 0.005) {
         return ['error' => 'Los pagos deben sumar el total de la venta: ' . num_format($total, 2) . '.'];
     }
     $cash = $by_source['contado'] ?? 0.0;
     $received = $cash > 0 ? money_pos($received_text === '' ? (string) $cash : $received_text, true) : 0.0;
-    if ($received === null || $received + 0.005 < $cash) {
+    if ($received === null) {
+        return ['error' => 'El valor recibido no es válido.'];
+    }
+    if ($received + 0.005 < $cash) {
         return ['error' => 'El valor recibido en efectivo es menor que el pago en efectivo.'];
     }
     $split = [];
-    foreach ($by_source as $source => $amount) {
-        $split[] = [$source === 'contado' ? 'cash' : 'bank', POS_SOURCES[$source], $amount];
+    if ($term === '') {
+        foreach ($by_source as $source => $amount) {
+            $split[] = [$source === 'contado' ? 'cash' : 'bank', POS_SOURCES[$source], $amount];
+        }
+        $input['pago'] = $cash * 2 >= $total ? PAY_CASH : PAY_BANK;
     }
-    $input['pago'] = $cash * 2 >= $total ? PAY_CASH : PAY_BANK;
     $number = '';
     $after = static function (PDO $bd, string $num) use ($by_source, $shift, $cash, $received, $config, &$number): void {
         $row = $bd->prepare('INSERT INTO SORI_POS_PAGO (Empresa, Prefijo, Factura, Consecutivo, Turno, Fuente, Valor, Recibido, Cambio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -218,7 +237,7 @@ function pos_sale(PDO $bd, string $user, array $items, array $payments, string $
         }
         $number = $num;
     };
-    $r = invoice_save($bd, $user, $input, ['split' => $split, 'after' => $after]);
+    $r = invoice_save($bd, $user, $input, ['split' => $split ?: null, 'after' => $after]);
     if (isset($r['error'])) {
         return $r;
     }
@@ -226,6 +245,12 @@ function pos_sale(PDO $bd, string $user, array $items, array $payments, string $
 }
 
 // Payments of a POS invoice, in order
+// Credit payment methods, the shortest term first
+function pos_terms(PDO $bd): array
+{
+    return $bd->query("SELECT TRIM(T616Codigo) AS codigo, TRIM(T616Nombre) AS nombre FROM T616TIPOFORMAPAGO WHERE T616Cartera = 'S' ORDER BY CAST(T616DiasInc AS UNSIGNED), T616Codigo")->fetchAll();
+}
+
 function pos_payments(PDO $bd, string $prefix, string $number): array
 {
     $st = $bd->prepare('SELECT Fuente, Valor, Recibido, Cambio, Turno FROM SORI_POS_PAGO WHERE Empresa = ? AND Prefijo = ? AND Factura = ? ORDER BY CAST(Consecutivo AS UNSIGNED)');
@@ -361,4 +386,89 @@ function pos_bulk_assign(PDO $bd, string $user, string $category, string $text):
     $st->execute([$category, $company_id, '%' . addcslashes($preview['texto'], '%_\\') . '%']);
     audit($bd, $user, 'POS CATEGORIA ' . $category . ' MASIVA ' . $preview['total']);
     return ['ok' => $preview['total']];
+}
+
+// Receipt logo: one PNG or JPEG per client, up to 200 KB and 1000 x 1000 pixels
+const POS_LOGO_MAX = 200000;
+
+function pos_logo_has(int $client_id): bool
+{
+    $st = db()->prepare('SELECT 1 FROM sori_logos WHERE cliente_id = ?');
+    $st->execute([$client_id]);
+    return (bool) $st->fetchColumn();
+}
+
+function pos_logo_get(int $client_id): ?array
+{
+    $st = db()->prepare('SELECT tipo, datos FROM sori_logos WHERE cliente_id = ?');
+    $st->execute([$client_id]);
+    return $st->fetch() ?: null;
+}
+
+// Save the uploaded logo. Returns an error message or null.
+function pos_logo_save(int $client_id, array $file): ?string
+{
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file((string) $file['tmp_name'])) {
+        return 'Elija una imagen PNG o JPG de hasta 200 KB.';
+    }
+    if ((int) $file['size'] > POS_LOGO_MAX) {
+        return 'La imagen pesa más de 200 KB.';
+    }
+    $bytes = (string) file_get_contents((string) $file['tmp_name']);
+    $info = @getimagesizefromstring($bytes);
+    if ($info === false || !in_array($info[2], [IMAGETYPE_PNG, IMAGETYPE_JPEG], true)) {
+        return 'La imagen debe ser PNG o JPG.';
+    }
+    if ($info[0] > 1000 || $info[1] > 1000) {
+        return 'La imagen mide más de 1000 x 1000 píxeles.';
+    }
+    db()->prepare('INSERT INTO sori_logos (cliente_id, tipo, datos) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE tipo = VALUES(tipo), datos = VALUES(datos)')
+        ->execute([$client_id, $info['mime'], $bytes]);
+    return null;
+}
+
+// Mail Worker settings from connectors.env (MAIL_URL, MAIL_KEY); null when sending by email is not set up.
+// Plain http is accepted only for the local machine.
+function pos_mail_config(): ?array
+{
+    require_once __DIR__ . '/../../../connectors/contract.php';
+    try {
+        $environment = connectors_env();
+    } catch (RuntimeException) {
+        return null;
+    }
+    $url = $environment['MAIL_URL'] ?? '';
+    $key = $environment['MAIL_KEY'] ?? '';
+    return preg_match('#^(https://|http://(127\.0\.0\.1|localhost)[:/])#', $url) && $key !== '' ? ['url' => $url, 'key' => $key] : null;
+}
+
+// Send the receipt of a sale to one address through the mail Worker. Returns an error message or null.
+function pos_mail_send(PDO $bd, array $mail, string $prefix, string $number, string $to, int $client_id): ?string
+{
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL) || strlen($to) > 100) {
+        return 'Escriba un correo válido.';
+    }
+    $payments = pos_payments($bd, $prefix, $number);
+    $data = $payments ? invoice_forprint($bd, company_code($bd), $prefix, $number) : null;
+    if ($data === null) {
+        return 'Venta no encontrada.';
+    }
+    if (($data['factura']['T604Cancelado'] ?? 'N') === 'S') {
+        return 'La venta está anulada.';
+    }
+    require_once __DIR__ . '/receipt_mail.php';
+    $logo = pos_logo_get($client_id);
+    $company_name = trim((string) ($data['empresa']['T10Nombre'] ?? ''));
+    $body = ['para' => $to, 'asunto' => mb_substr('Tirilla ' . $prefix . '-' . $number . ($company_name !== '' ? ' · ' . $company_name : ''), 0, 150),
+        'html' => pos_receipt_mail_html($data, $payments, $logo !== null, (string) (pos_config($bd)['tercero'] ?? ''))];
+    if ($logo !== null) {
+        $body['logo'] = base64_encode($logo['datos']);
+        $body['logo_tipo'] = $logo['tipo'] === 'image/jpeg' ? 'jpg' : 'png';
+    }
+    try {
+        $answer = connector_http('POST', $mail['url'], ['Content-Type: application/json', 'X-Sori-Key: ' . $mail['key']], json_encode($body, JSON_UNESCAPED_UNICODE));
+    } catch (RuntimeException) {
+        return 'No se pudo conectar con el servicio de correo.';
+    }
+    return $answer['status'] === 200 ? null : 'El servicio de correo rechazó el envío (' . $answer['status'] . ').';
 }

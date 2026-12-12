@@ -139,7 +139,7 @@ env_settings=(EXTRAS=hotel,nomina,taller,registro SESSION_MAX=7200 LOGIN_ATTEMPT
               LOGIN_DAYS=1 DETAIL_ROWS=500)
 # Packages the project needs: web server, PHP, database, Access reader, backup tools
 project_pkgs=(apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php php-cli php-mysql php-mbstring mariadb-server mariadb-client
-              mdbtools curl zip cron)
+              mdbtools curl zip unzip cron)
 
 # ------------------------------------------------------------------------------
 # FUNCTIONS
@@ -274,7 +274,7 @@ check_sources() {
                        "${web_src}/public/img/icons/"{users,utensils,wallet,warehouse}.svg \
                        "${web_src}/public/img/icons/"wrench.svg \
                        "${web_src}/public/img/icons/LICENSE.txt" \
-                       "${web_src}/public/img/sorilogo.png" \
+                       "${web_src}/public/img/soriheader.png" \
                        "${web_src}/public/resources/cashier.js" \
                        "${web_src}/public/resources/accounting.js" \
                        "${web_src}/public/resources/document.js" \
@@ -370,8 +370,12 @@ write_connectors_env() {
     install -d -m 750 -o root -g www-data "$conf_dir" || abort "cannot create $conf_dir -abort"
     cat > "$connectors_env" <<EOF || abort "cannot write $connectors_env -abort"
 # =============================================================================
-# Electronic invoicing provider (factus, facture or comfiar); empty keeps it off
+# Electronic invoicing provider (factus; facture and comfiar are pending); empty keeps it off
 PROVIDER=
+# =============================================================================
+# Mail Worker that sends the POS receipt by email; empty keeps the button off
+MAIL_URL=
+MAIL_KEY=
 # =============================================================================
 EOF
     chown root:www-data "$connectors_env"
@@ -405,7 +409,12 @@ EOF
 
 reload_apache() {
     apache2ctl configtest >/dev/null 2>&1 || abort "apache2 configuration test failed -abort"
-    systemctl reload apache2 || abort "cannot reload apache2 -abort"
+    if systemctl is-active --quiet apache2; then
+        systemctl reload apache2 || abort "cannot reload apache2 -abort"
+    else
+        systemctl start apache2 || abort "cannot start apache2 -abort"
+        info "apache2 was stopped; started -fixed"
+    fi
 }
 
 # conflicting packages

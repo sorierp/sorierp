@@ -11,6 +11,7 @@
 # sudo bash soribk.sh              Create a backup now
 # sudo bash soribk.sh --install    Register the @monthly cron entry
 # sudo bash soribk.sh --uninstall  Remove the cron entry (keeps archives)
+# sudo bash soribk.sh --restore    Restore a backup chosen from the list
 #
 # LOG: /var/log/sori.log
 #
@@ -56,7 +57,7 @@ if ! flock -n 200; then
 fi
 
 # dependencies
-for dep_pkg in zip coreutils findutils util-linux cron diffutils grep mariadb-client; do
+for dep_pkg in apache2 zip unzip coreutils findutils util-linux cron diffutils grep mariadb-client; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null)" != *"ok installed"* ]]; then
         log "ERROR: dependency '$dep_pkg' is not installed -abort"
         exit 1
@@ -67,8 +68,14 @@ done
 # VARIABLES
 # ------------------------------------------------------------------------------
 
+# validation - integer only; use directly with =~
+UH_UINT='^(0|[1-9][0-9]*)$'
+
 sori_env="/etc/sori/sori.env"
 installed_path="/var/www/sori/tools/$(basename "$0")"
+restore_tmp=""
+# Entries a backup may hold; anything else stops the restore
+restore_allowed='^(etc/sori/.*|etc/cron\.d/sori|etc/apache2/sites-(available|enabled)/sori\.conf|var/www/sori/.*|var/tmp/soribk\.[A-Za-z0-9]+/(sori(_[a-z][a-z0-9]{1,29})?\.sql)?)$'
 
 # ------------------------------------------------------------------------------
 # FUNCTIONS
@@ -143,6 +150,225 @@ deregister_cron() {
     log "INFO: soribk backup cron removed, archives kept"
 }
 
+do_backup() {
+    if ! install -d -m 700 -o root -g root "$backup_dir"; then
+        log "ERROR: cannot create BACKUP_DIR from $(basename "$sori_env") -abort"
+        exit 1
+    fi
+
+    # Project files and relevant system configuration are listed explicitly
+    # so the project state can be restored. Databases are included as SQL dumps.
+    backup_list=()
+    for backup_item in \
+        /etc/sori \
+        /etc/cron.d/sori \
+        /etc/apache2/sites-available/sori.conf \
+        /var/www/sori
+    do
+        if [ -e "$backup_item" ]; then
+            backup_list+=("$backup_item")
+        else
+            log "INFO: $(basename "$backup_item") not present"
+        fi
+    done
+
+    if (( ${#backup_list[@]} == 0 )); then
+        log "ERROR: cannot find SORI installation paths -abort"
+        exit 1
+    fi
+
+    # Dump the control database and every client database. Dumps wait in a
+    # temporary folder that is removed on any exit.
+    dump_dir="$(mktemp -d /var/tmp/soribk.XXXXXX)" || {
+        log "ERROR: cannot create the dump folder -abort"
+        exit 1
+    }
+    trap 'rm -rf -- "$dump_dir" "$restore_tmp"' EXIT
+    db_names="$(mariadb -N -e "SHOW DATABASES" 2>/dev/null)" || {
+        log "ERROR: cannot find the SORI databases -abort"
+        exit 1
+    }
+    mapfile -t db_list < <(grep -E '^sori(_[a-z][a-z0-9]{1,29})?$' <<< "$db_names")
+    if (( ${#db_list[@]} == 0 )); then
+        log "ERROR: cannot find the SORI databases -abort"
+        exit 1
+    fi
+    for db_name in "${db_list[@]}"; do
+        if ! (umask 077; mariadb-dump --single-transaction --routines --triggers \
+                --events --default-character-set=utf8mb4 --databases "$db_name" \
+                > "${dump_dir}/${db_name}.sql") 2>/dev/null; then
+            log "ERROR: cannot dump database $db_name -abort"
+            exit 1
+        fi
+    done
+    log "INFO: ${#db_list[@]} databases dumped"
+    backup_list+=("$dump_dir")
+
+    # Build under a .part name so zip always starts from nothing, and so a failed
+    # run can only ever delete its own work. The archive takes its final name once
+    # zip has succeeded, which also keeps the retention glob from seeing a partial.
+    backup_part="${backup_zip}.part"
+    trap 'rm -f -- "$backup_part"; rm -rf -- "$dump_dir" "$restore_tmp"; log "ERROR: backup interrupted -abort"; exit 130' INT
+    if (
+        umask 077
+        if [[ -t 2 ]] && zip_output=$(mktemp); then
+            printf 'Compressing' >&2
+            # fd 200 is closed here so the orphan sleep cannot keep the lock after the script exits
+            while sleep 1; do printf '.' >&2; done 200>&- &
+            progress_pid=$!
+            trap '
+                kill "$progress_pid" 2>/dev/null || true
+                wait "$progress_pid" 2>/dev/null || true
+                printf "\n" >&2
+                cat -- "$zip_output" >&2
+                rm -f -- "$zip_output"
+            ' EXIT
+            zip -r -q -y "$backup_part" "${backup_list[@]}" >"$zip_output" 2>&1
+        else
+            zip -r -q -y "$backup_part" "${backup_list[@]}"
+        fi
+    ); then
+        trap - INT
+        chmod 600 "$backup_part"
+        if ! mv -fT -- "$backup_part" "$backup_zip"; then
+            rm -f "$backup_part"
+            log "ERROR: cannot rename to $(basename "$backup_zip") -abort"
+            exit 1
+        fi
+        log "INFO: backup written to $(basename "$backup_zip")"
+
+        if [[ "$(readlink -m -- "$backup_dir")" != "$backup_dir" ]]; then
+            log "ERROR: BACKUP_DIR must be $backup_dir -abort"
+            exit 1
+        fi
+        # keep only the last 3
+        backup_pattern=".*/soribk_[0-9]{8}_[0-9]{6}[.]zip"
+        retention_ok=1
+        find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
+            \( ! -type f -o ! -regex "$backup_pattern" \) -exec rm -rf -- {} + || retention_ok=0
+        find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
+            -type f -regex "$backup_pattern" -print0 |
+            sort -z | head -z -n -3 | xargs -0 -r rm -f -- || retention_ok=0
+        (( retention_ok )) || log "WARNING: backup retention incomplete -alert"
+    else
+        zip_status=$?
+        trap - INT
+        rm -f "$backup_part"
+        log "ERROR: zip failed ($zip_status): $(basename "$backup_zip") -abort"
+        exit 1
+    fi
+}
+
+# Restore one backup chosen from the list. A new backup is made first.
+do_restore() {
+    local copies=() copy_name stamp choice confirm entry i status
+    local apache_was_active=0 dump_entries=()
+
+    if [[ ! -t 0 ]]; then
+        log "ERROR: restore needs an interactive terminal -abort"
+        exit 1
+    fi
+    mapfile -t copies < <(find "$backup_dir" -mindepth 1 -maxdepth 1 -type f -regextype posix-extended \
+        -regex '.*/soribk_[0-9]{8}_[0-9]{6}[.]zip' | sort -r)
+    if (( ${#copies[@]} == 0 )); then
+        log "ERROR: no backups found in $backup_dir -abort"
+        exit 1
+    fi
+
+    echo ""
+    echo "==== SORI Restore ===="
+    for i in "${!copies[@]}"; do
+        copy_name="$(basename "${copies[$i]}")"
+        echo "$((i + 1))) ${copy_name:7:4}-${copy_name:11:2}-${copy_name:13:2} ${copy_name:16:2}:${copy_name:18:2}:${copy_name:20:2}"
+    done
+    while true; do
+        read -r -p "Select backup [Enter cancels]: " choice
+        if [ -z "$choice" ]; then
+            log "INFO: restore cancelled"
+            log "INFO: soribk done"
+            exit 0
+        fi
+        if [[ "$choice" =~ $UH_UINT ]] && (( ${#choice} <= 3 )) && (( choice >= 1 && choice <= ${#copies[@]} )); then
+            break
+        fi
+        log "INFO: invalid backup selection -retry"
+    done
+    copy_name="$(basename "${copies[choice - 1]}")"
+    stamp="${copy_name:7:4}-${copy_name:11:2}-${copy_name:13:2} ${copy_name:16:2}:${copy_name:18:2}:${copy_name:20:2}"
+
+    # Work on a copy: the new backup can remove the oldest one by retention
+    restore_tmp="$(mktemp -d /var/tmp/soribk-restore.XXXXXX)" || {
+        log "ERROR: cannot create the restore folder -abort"
+        exit 1
+    }
+    trap 'rm -rf -- "$restore_tmp" "${dump_dir:-}"' EXIT
+    if ! cp -- "${copies[choice - 1]}" "${restore_tmp}/copy.zip"; then
+        log "ERROR: cannot copy $copy_name -abort"
+        exit 1
+    fi
+    if ! unzip -tq "${restore_tmp}/copy.zip" >/dev/null 2>&1; then
+        log "ERROR: backup $copy_name is damaged -abort"
+        exit 1
+    fi
+    mapfile -t entries < <(unzip -Z1 "${restore_tmp}/copy.zip")
+    for entry in "${entries[@]}"; do
+        if [[ "$entry" =~ (^|/)\.\.(/|$) ]] || ! [[ "$entry" =~ $restore_allowed ]]; then
+            log "ERROR: [1/2] unexpected entry in backup: $entry"
+            log "ERROR: [2/2] the restore was not started -abort"
+            exit 1
+        fi
+        [[ "$entry" == var/tmp/*.sql ]] && dump_entries+=("$entry")
+    done
+    if (( ${#dump_entries[@]} == 0 )); then
+        log "ERROR: no dump in $copy_name -abort"
+        exit 1
+    fi
+
+    echo ""
+    echo "This replaces /etc/sori, /var/www/sori, the Apache site, the cron"
+    echo "entry and ${#dump_entries[@]} database(s) with the backup of $stamp."
+    echo "Everything done after that date is lost."
+    echo "A new backup is made first."
+    read -r -p "Type RESTORE to continue: " confirm
+    if [ "$confirm" != "RESTORE" ]; then
+        log "INFO: restore cancelled"
+        log "INFO: soribk done"
+        exit 0
+    fi
+
+    do_backup
+
+    if systemctl is-active --quiet apache2; then
+        apache_was_active=1
+        if ! systemctl stop apache2 || systemctl is-active --quiet apache2; then
+            log "ERROR: cannot stop apache2 -abort"
+            exit 1
+        fi
+    fi
+    if ! unzip -X -o -q "${restore_tmp}/copy.zip" -x 'var/tmp/*' -d /; then
+        log "ERROR: [1/2] cannot restore $copy_name"
+        log "ERROR: [2/2] apache2 is stopped; run --restore again -abort"
+        exit 1
+    fi
+    for entry in "${dump_entries[@]}"; do
+        if ! unzip -p "${restore_tmp}/copy.zip" "$entry" | mariadb; then
+            log "ERROR: [1/2] cannot restore the database of $(basename "$entry")"
+            log "ERROR: [2/2] apache2 is stopped; run --restore again -abort"
+            exit 1
+        fi
+    done
+    if ! a2ensite sori >/dev/null 2>&1; then
+        log "ERROR: [1/2] cannot enable the site sori"
+        log "ERROR: [2/2] apache2 is stopped; run --restore again -abort"
+        exit 1
+    fi
+    if (( apache_was_active )) && ! systemctl start apache2; then
+        log "ERROR: cannot start apache2 -abort"
+        exit 1
+    fi
+    log "INFO: restored the backup of $stamp"
+}
+
 # ------------------------------------------------------------------------------
 # ENV
 # ------------------------------------------------------------------------------
@@ -203,12 +429,18 @@ case "${1:-}" in
         log "INFO: soribk done"
         exit 0
         ;;
+    --restore)
+        log "INFO: soribk start..."
+        do_restore
+        log "INFO: soribk done"
+        exit 0
+        ;;
     "")
         log "INFO: soribk start..."
         ;;
     *)
         log "ERROR: invalid option -abort"
-        echo "Usage: $(basename "$0") [--install|--uninstall]"
+        echo "Usage: $(basename "$0") [--install|--uninstall|--restore]"
         echo "Without arguments: create a backup"
         exit 1
         ;;
@@ -218,113 +450,7 @@ esac
 # BACKUP
 # ------------------------------------------------------------------------------
 
-if ! install -d -m 700 -o root -g root "$backup_dir"; then
-    log "ERROR: cannot create BACKUP_DIR from $(basename "$sori_env") -abort"
-    exit 1
-fi
-
-# Project files and relevant system configuration are listed explicitly
-# so the project state can be restored. Databases are included as SQL dumps.
-backup_list=()
-for backup_item in \
-    /etc/sori \
-    /etc/cron.d/sori \
-    /etc/apache2/sites-available/sori.conf \
-    /etc/apache2/sites-enabled/sori.conf \
-    /var/www/sori
-do
-    if [ -e "$backup_item" ]; then
-        backup_list+=("$backup_item")
-    else
-        log "INFO: $(basename "$backup_item") not present"
-    fi
-done
-
-if (( ${#backup_list[@]} == 0 )); then
-    log "ERROR: cannot find SORI installation paths -abort"
-    exit 1
-fi
-
-# Dump the control database and every client database. Dumps wait in a
-# temporary folder that is removed on any exit.
-dump_dir="$(mktemp -d /var/tmp/soribk.XXXXXX)" || {
-    log "ERROR: cannot create the dump folder -abort"
-    exit 1
-}
-trap 'rm -rf -- "$dump_dir"' EXIT
-db_names="$(mariadb -N -e "SHOW DATABASES" 2>/dev/null)" || {
-    log "ERROR: cannot find the SORI databases -abort"
-    exit 1
-}
-mapfile -t db_list < <(grep -E '^sori(_[a-z][a-z0-9]{1,29})?$' <<< "$db_names")
-if (( ${#db_list[@]} == 0 )); then
-    log "ERROR: cannot find the SORI databases -abort"
-    exit 1
-fi
-for db_name in "${db_list[@]}"; do
-    if ! (umask 077; mariadb-dump --single-transaction --routines --triggers \
-            --events --default-character-set=utf8mb4 --databases "$db_name" \
-            > "${dump_dir}/${db_name}.sql") 2>/dev/null; then
-        log "ERROR: cannot dump database $db_name -abort"
-        exit 1
-    fi
-done
-log "INFO: ${#db_list[@]} databases dumped"
-backup_list+=("$dump_dir")
-
-# Build under a .part name so zip always starts from nothing, and so a failed
-# run can only ever delete its own work. The archive takes its final name once
-# zip has succeeded, which also keeps the retention glob from seeing a partial.
-backup_part="${backup_zip}.part"
-trap 'rm -f -- "$backup_part"; rm -rf -- "$dump_dir"; log "ERROR: backup interrupted -abort"; exit 130' INT
-if (
-    umask 077
-    if [[ -t 2 ]] && zip_output=$(mktemp); then
-        printf 'Compressing' >&2
-        # fd 200 is closed here so the orphan sleep cannot keep the lock after the script exits
-        while sleep 1; do printf '.' >&2; done 200>&- &
-        progress_pid=$!
-        trap '
-            kill "$progress_pid" 2>/dev/null || true
-            wait "$progress_pid" 2>/dev/null || true
-            printf "\n" >&2
-            cat -- "$zip_output" >&2
-            rm -f -- "$zip_output"
-        ' EXIT
-        zip -r -q -y "$backup_part" "${backup_list[@]}" >"$zip_output" 2>&1
-    else
-        zip -r -q -y "$backup_part" "${backup_list[@]}"
-    fi
-); then
-    trap - INT
-    chmod 600 "$backup_part"
-    if ! mv -fT -- "$backup_part" "$backup_zip"; then
-        rm -f "$backup_part"
-        log "ERROR: cannot rename to $(basename "$backup_zip") -abort"
-        exit 1
-    fi
-    log "INFO: backup written to $(basename "$backup_zip")"
-
-    if [[ "$(readlink -m -- "$backup_dir")" != "$backup_dir" ]]; then
-        log "ERROR: BACKUP_DIR must be $backup_dir -abort"
-        exit 1
-    fi
-    # keep only the last 3
-    backup_pattern=".*/soribk_[0-9]{8}_[0-9]{6}[.]zip"
-    retention_ok=1
-    find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
-        \( ! -type f -o ! -regex "$backup_pattern" \) -exec rm -rf -- {} + || retention_ok=0
-    find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
-        -type f -regex "$backup_pattern" -print0 |
-        sort -z | head -z -n -3 | xargs -0 -r rm -f -- || retention_ok=0
-    (( retention_ok )) || log "WARNING: backup retention incomplete -alert"
-else
-    zip_status=$?
-    trap - INT
-    rm -f "$backup_part"
-    log "ERROR: zip failed ($zip_status): $(basename "$backup_zip") -abort"
-    exit 1
-fi
+do_backup
 
 # ------------------------------------------------------------------------------
 # END

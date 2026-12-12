@@ -21,6 +21,7 @@ require __DIR__ . '/../app/purchases/purchase.php';
 require __DIR__ . '/../app/purchases/price_request.php';
 require __DIR__ . '/../app/purchases/debit_note.php';
 require __DIR__ . '/../app/contacts/contact.php';
+require __DIR__ . '/../app/contacts/seller.php';
 require __DIR__ . '/../app/core/company.php';
 require __DIR__ . '/../app/products/product.php';
 require __DIR__ . '/../app/products/recipe.php';
@@ -199,8 +200,9 @@ if ($route === '/api/sugerir-lista' && $method === 'GET') {
                 $keys["k$i"] = $r["k$i"];
             }
             $parts = [];
-            foreach ($label_cols as $i => $_) {
-                $part = trim((string) $r["c$i"]);
+            foreach ($label_cols as $i => $c) {
+                $type = $c[2] ?? 'texto';
+                $part = trim(isset(CODE_NAMES[$type]) ? value_format($r["c$i"], $type) : (string) $r["c$i"]);
                 if ($part !== '') {
                     $parts[] = $part;
                 }
@@ -254,7 +256,7 @@ if ($route === '/informes' && $method === 'GET') {
     $to = $use_to ? field($_GET['hasta'] ?? $today->format('Y-m-d')) : '';
     $code = field($_GET['codigo'] ?? '');
     $code_label = match ($kind) {
-        'compras_producto', 'articulos', 'no_vendidos', 'utilidad_producto', 'inventario', 'hoja_conteo', 'movimientos', 'impacto', 'rotacion', 'devoluciones_clientes' => 'Código de producto',
+        'compras_producto', 'articulos', 'no_vendidos', 'entradas_salidas', 'utilidad_producto', 'inventario', 'hoja_conteo', 'movimientos', 'impacto', 'rotacion', 'devoluciones_clientes' => 'Código de producto',
         'cargue' => 'Prefijo-factura inicial-factura final',
         'mayor', 'resultados', 'patrimonio', 'situacion', 'flujo_efectivo', 'comparativo', 'libro_inventario', 'comprobante_resumen', 'libro_comparativo', 'libro_comparativo_saldos', 'plan_cuentas' => 'Prefijo de cuenta',
         'recaudos_tesoreria', 'relacion_terceros', 'retencion_fuente', 'retencion_iva', 'retencion_ica' => 'Documento del tercero',
@@ -531,6 +533,35 @@ if ($route === '/modulo/empresa/editar') {
         }
     }
     view('company/form_company', ['u' => $u, 'module' => $module, 'prior' => $prior, 'error' => $error]);
+    exit;
+}
+
+// New and edited seller. Only an editor writes.
+if ($route === '/modulo/vendedores/nuevo' || $route === '/modulo/vendedores/editar') {
+    perm('vendedores', 'grabar') || fail(403, 'Prohibido');
+    $module = current(array_filter($modules, static fn($x) => $x['id'] === 'vendedores'));
+    $edit = $route === '/modulo/vendedores/editar';
+    $prior = null;
+    $error = null;
+    if ($edit) {
+        $prior = seller_read(db_client(), field($_GET['k0'] ?? ''));
+        $prior !== null || fail(404, 'No encontrado');
+    }
+    if ($method === 'POST') {
+        $input = ($edit ? ['codigo' => $prior['codigo']] : []) + $_POST;
+        if (!csrf_valid()) {
+            $error = 'Sesión caducada. Intente de nuevo.';
+        } else {
+            $r = seller_save(db_client(), $u['usuario'], $input, !$edit);
+            if (isset($r['claves'])) {
+                $_SESSION['aviso'] = 'El vendedor quedó guardado.';
+                redirect('/modulo/vendedores/ver?' . http_build_query($r['claves']));
+            }
+            $error = $r['error'];
+        }
+        $prior = array_map('field', $input) + ['activo' => ''];
+    }
+    view('contacts/form_seller', ['u' => $u, 'module' => $module, 'prior' => $prior, 'error' => $error, 'edit' => $edit]);
     exit;
 }
 
@@ -942,11 +973,12 @@ if ($route === '/seguridad') {
         } else {
             $action = field($_POST['accion'] ?? '');
             $groups_post = array_map('intval', (array) ($_POST['grupos'] ?? []));
+            $password = is_string($_POST['clave'] ?? null) ? $_POST['clave'] : '';
             if ($action === 'usuario_crear') {
-                $error = user_create($client_id, field($_POST['usuario'] ?? ''), field($_POST['nombre'] ?? ''), (string) ($_POST['clave'] ?? ''), field($_POST['rol'] ?? ''), $groups_post);
+                $error = user_create($client_id, field($_POST['usuario'] ?? ''), field($_POST['nombre'] ?? ''), $password, field($_POST['rol'] ?? ''), $groups_post);
                 $security_notice = $error === null ? 'Usuario creado.' : null;
             } elseif ($action === 'usuario_actualizar') {
-                $error = user_update($client_id, (int) ($_POST['id'] ?? 0), (int) $u['id'], field($_POST['nombre'] ?? ''), field($_POST['rol'] ?? ''), ($_POST['activo'] ?? '') === '1', (string) ($_POST['clave'] ?? ''), $groups_post);
+                $error = user_update($client_id, (int) ($_POST['id'] ?? 0), (int) $u['id'], field($_POST['nombre'] ?? ''), field($_POST['rol'] ?? ''), ($_POST['activo'] ?? '') === '1', $password, $groups_post);
                 $security_notice = $error === null ? 'Usuario actualizado.' : null;
             } elseif ($action === 'grupo_crear') {
                 $group_name = field($_POST['nombre'] ?? '');

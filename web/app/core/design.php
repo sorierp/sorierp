@@ -12,22 +12,24 @@ $who = user();
     <meta name="theme-color" content="#1e3a5f">
     <title>SORI ERP · <?= e('Sistema de Operaciones y Recursos Integrales') ?></title>
     <link rel="stylesheet" href="/resources/sori.css?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/sori.css') ?>">
+    <script src="/resources/theme.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/theme.js') ?>"></script>
 </head>
 <body>
 <div class="main-container">
     <div class="header">
-        <a class="group-title" href="https://sorierp.com" target="_blank" rel="noopener"><img src="/img/sorilogo.png?v=<?= (int) @filemtime(__DIR__ . '/../../public/img/sorilogo.png') ?>" alt="Sori ERP"></a>
+        <a class="group-title" href="https://sorierp.com" target="_blank" rel="noopener"><img src="/img/soriheader.png?v=<?= (int) @filemtime(__DIR__ . '/../../public/img/soriheader.png') ?>" alt="Sori ERP"></a>
         <?php if ($who): ?>
         <form class="user-box" method="post" action="/salir">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
             <span><i class="fas fa-user"></i> <?= e(is_support() ? trim($who['nombre'] . ' · ' . ($who['cliente_nombre'] ?? ''), ' ·') : ($who['cliente_nombre'] ?? $who['nombre'])) ?></span>
             <?php if (is_support()): ?>
             <a class="btn-small" href="/admin"><?= e('Clientes') ?></a>
-            <?php if (is_admin()): ?><a class="btn-small" href="/seguridad"><?= e('Seguridad') ?></a><?php endif; ?>
             <?php endif; ?>
+            <?php if (is_admin()): ?><a class="btn-small" href="/seguridad"><?= e('Seguridad') ?></a><?php endif; ?>
             <button type="submit" class="btn-small"><?= e('Salir') ?></button>
         </form>
         <?php endif; ?>
+        <button type="button" id="tema" class="btn-small"><?= e('Fondo oscuro') ?></button>
     </div>
 
     <?php if (!empty($_SESSION['aviso'])): ?>

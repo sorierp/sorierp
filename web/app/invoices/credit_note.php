@@ -330,8 +330,25 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
             'T611PorcAUIImprevisto' => '0', 'T611AUIImprevisto' => '0', 'T611PorcAUIUtilidad' => '0', 'T611AUIUtilidad' => '0',
             'T611PorcAUIIVA' => '0', 'T611AUIIVA' => '0', 'T611DescuentoCom' => '0', 'T611Moneda' => 'COP',
         ];
+        // Cash given back for a POS sale leaves the drawer of the open shift of whoever registers it
+        $pos_shift = null;
+        if ($payment === PAY_CASH && extra_enabled('pos')) {
+            $st = $bd->prepare('SELECT COUNT(*) FROM SORI_POS_PAGO WHERE Empresa = ? AND Prefijo = ? AND Factura = ?');
+            $st->execute([$company_id, $doc_prefix, $invoice_num]);
+            if ((int) $st->fetchColumn() > 0) {
+                $st = $bd->prepare("SELECT Numero FROM SORI_POS_TURNO WHERE Empresa = ? AND Cajero = ? AND Estado = 'A' LIMIT 1 FOR UPDATE");
+                $st->execute([$company_id, $typed_by]);
+                $pos_shift = $st->fetchColumn();
+                if ($pos_shift === false) {
+                    throw new DocError('La devolución en efectivo de una venta del POS exige un turno abierto.');
+                }
+            }
+        }
         $bd->prepare('INSERT INTO T611DOCUMENTO (' . implode(', ', array_keys($header)) . ') VALUES (' . implode(', ', array_fill(0, count($header), '?')) . ')')
             ->execute(array_values($header));
+        if ($pos_shift !== null) {
+            $bd->prepare('INSERT INTO SORI_POS_DEVOLUCION (Empresa, Agno, Numero, Turno) VALUES (?, ?, ?, ?)')->execute([$company_id, $year, $num, $pos_shift]);
+        }
 
         foreach ($lines as $i => $l) {
             $mov = [

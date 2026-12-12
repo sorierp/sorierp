@@ -118,6 +118,12 @@
             b.type = 'button';
             b.textContent = s.nombre + ' — ' + money(s.precio);
             stockNote(b, s.existencia);
+            if (s.proveedor) {
+                var supplier = document.createElement('small');
+                supplier.className = 'pos-stock';
+                supplier.textContent = 'prov. ' + s.proveedor;
+                b.appendChild(supplier);
+            }
             b.addEventListener('click', function () { addLine(s); list.textContent = ''; bar.value = ''; bar.focus(); });
             li.appendChild(b);
             list.appendChild(li);
@@ -162,14 +168,66 @@
     bar.addEventListener('keydown', function (e) {
         if (e.key === 'Enter') { e.preventDefault(); clearTimeout(typing); search(true); }
     });
+    // Reloading gives an empty sale
+    function clearSale() {
+        if (!lines.length || window.confirm('¿Borrar la venta en pantalla?')) { window.location.href = '/modulo/pos'; }
+    }
+    document.getElementById('borrar-venta').addEventListener('click', clearSale);
+    // The paper width belongs to this till's printer, so the browser keeps it
+    var paper = document.getElementById('ancho');
+    paper.value = localStorage.getItem('pos-ancho') === '58' ? '58' : '80';
+    paper.addEventListener('change', function () { localStorage.setItem('pos-ancho', paper.value); });
     document.addEventListener('keydown', function (e) {
         if (e.key === 'F2') { e.preventDefault(); bar.focus(); }
+        if (e.key === 'F7') { e.preventDefault(); clearSale(); }
         if (e.key === 'F9') { e.preventDefault(); form.requestSubmit(); }
     });
     document.getElementById('otro-pago').addEventListener('click', function () { addPayment('nequi'); });
     document.getElementById('recibido').addEventListener('input', change);
+    var term = document.getElementById('plazo');
+    // A credit sale takes no money now
+    term.addEventListener('change', function () { document.getElementById('de-contado').hidden = term.value !== ''; });
+    // A sale with an unknown customer is rejected and the cart is lost, so it is checked before sending
+    var customer = document.getElementById('cliente');
+    var verified = '';
+    customer.addEventListener('input', function () {
+        var q = customer.value.trim();
+        var shown = document.getElementById('cliente-nombre');
+        verified = '';
+        shown.textContent = '';
+        if (q.length < 2) { return; }
+        fetch('/pos/cliente?q=' + encodeURIComponent(q), { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (customer.value.trim() !== q) { return; }
+                var list = document.getElementById('lista-cliente');
+                list.textContent = '';
+                if (d.nombre !== null) { verified = q; shown.textContent = d.nombre; message.textContent = ''; return; }
+                d.sugeridos.forEach(function (s) {
+                    var o = document.createElement('option');
+                    o.value = s.nit; o.label = s.nombre; o.textContent = s.nombre;
+                    list.appendChild(o);
+                });
+            })
+            .catch(function () { shown.textContent = 'No se pudo consultar el cliente.'; });
+    });
+    // Enter in this field must not charge the sale
+    customer.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); bar.focus(); }
+    });
     form.addEventListener('submit', function (e) {
-        if (!lines.length) { e.preventDefault(); message.textContent = 'Agregue al menos un artículo.'; }
+        if (!lines.length) { e.preventDefault(); message.textContent = 'Agregue al menos un artículo.'; return; }
+        if (term.value !== '' && customer.value.trim() === '') {
+            e.preventDefault();
+            message.textContent = 'Para vender a crédito elija un cliente.';
+            customer.focus();
+            return;
+        }
+        if (customer.value.trim() !== '' && customer.value.trim() !== verified) {
+            e.preventDefault();
+            message.textContent = 'Elija un cliente de la lista o deje el campo vacío.';
+            customer.focus();
+        }
     });
     var target = document.getElementById('recibido');
     document.addEventListener('focusin', function (e) {
@@ -183,4 +241,33 @@
     });
     addPayment('contado');
     render();
+
+    // A sale the server rejects comes back with the same cart; an accepted sale does not
+    var seller = form.querySelector('[name="vendedor"]');
+    var received = document.getElementById('recibido');
+    var saved = JSON.parse(sessionStorage.getItem('pos-venta') || 'null');
+    sessionStorage.removeItem('pos-venta');
+    if (saved && form.hasAttribute('data-restore')) {
+        lines = saved.lines;
+        render();
+        document.getElementById('pagos').textContent = '';
+        saved.payments.forEach(function (p) { addPayment(p[0]).value = p[1]; });
+        received.value = saved.received;
+        seller.value = saved.seller;
+        term.value = saved.term;
+        term.dispatchEvent(new Event('change'));
+        customer.value = saved.customer;
+        customer.dispatchEvent(new Event('input'));
+        change();
+    }
+    // Registered after the checks above, so only a sale that is really sent is kept
+    form.addEventListener('submit', function (e) {
+        if (e.defaultPrevented) { return; }
+        sessionStorage.setItem('pos-venta', JSON.stringify({
+            lines: lines, customer: customer.value, seller: seller.value, term: term.value, received: received.value,
+            payments: Array.prototype.map.call(document.querySelectorAll('#pagos .pago'), function (d) {
+                return [d.querySelector('select').value, d.querySelector('.pago-valor').value];
+            })
+        }));
+    });
 })();

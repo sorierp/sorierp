@@ -289,7 +289,10 @@ function date_sql(string $col): string
     return "STR_TO_DATE($col, '%d/%m/%Y')";
 }
 
-// Format a value for display by its type: text, money or number
+// Stored codes shown by name, by column type; an unknown code is shown as it is
+const CODE_NAMES = ['tipo_producto' => ['1' => 'Almacén', '2' => 'Servicio'], 'unidad' => ['94' => 'Unidad']];
+
+// Format a value for display by its type: text, money or a stored code
 function value_format(?string $v, string $type = 'texto'): string
 {
     $v = (string) $v;
@@ -297,7 +300,7 @@ function value_format(?string $v, string $type = 'texto'): string
         $n = (float) $v;
         return num_format($n, $n == round($n) ? 0 : 2);
     }
-    return $v;
+    return CODE_NAMES[$type][trim($v)] ?? $v;
 }
 
 // Number with Spanish separators: 1.234,50

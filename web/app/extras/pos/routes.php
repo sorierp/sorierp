@@ -32,6 +32,30 @@ if ($route === '/pos/buscar' && $method === 'GET') {
     exit;
 }
 
+// Receipt logo, shown on the receipt and on the screen where the administrator loads it
+if ($route === '/pos/logo' && $method === 'GET') {
+    $logo = pos_logo_get((int) $u['cliente_id']);
+    $logo !== null || fail(404, 'No encontrado');
+    header('Content-Type: ' . $logo['tipo']);
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, max-age=60');
+    echo $logo['datos'];
+    exit;
+}
+
+// The customer of the sale: the name of the exact document typed, and suggestions while typing
+if ($route === '/pos/cliente' && $method === 'GET') {
+    $writes || fail(403, 'Prohibido');
+    $q = trim((string) ($_GET['q'] ?? ''));
+    $st = $bd->prepare('SELECT ' . contact_name('t') . ' FROM T12TERCERO t WHERE t.T12CodEmpresa = ? AND t.T12Nit = ?');
+    $st->execute([company_code($bd), $q]);
+    $name = $st->fetchColumn();
+    $found = $q !== '' && text_len($q) <= 60 ? find_contacts($bd, $q) : [];
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['nombre' => $name === false ? null : $name, 'sugeridos' => $found], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 if ($route === '/pos/tirilla' && $method === 'GET') {
     $company_id = company_code($bd);
     $prefix = field($_GET['k1'] ?? '');
@@ -41,6 +65,7 @@ if ($route === '/pos/tirilla' && $method === 'GET') {
     $data !== null || fail(404, 'No encontrado');
     $title = 'Tirilla POS ' . $prefix . '-' . $number;
     $kind = 'venta';
+    $mail_on = pos_mail_config() !== null && perm('pos', 'imprimir');
     require __DIR__ . '/receipt.php';
     exit;
 }
@@ -84,6 +109,25 @@ if ($post) {
             };
             $notice(isset($r['error']) ? $r['error'] : ($action === 'masiva' ? $r['ok'] . ' producto(s) asignados.' : 'Listo.'));
             redirect('/pos/categorias');
+        case '/pos/logo':
+            is_admin() || fail(403, 'Prohibido');
+            if (($_POST['accion'] ?? '') === 'quitar') {
+                db()->prepare('DELETE FROM sori_logos WHERE cliente_id = ?')->execute([(int) $u['cliente_id']]);
+                $notice('Logo quitado.');
+            } else {
+                $error = pos_logo_save((int) $u['cliente_id'], (array) ($_FILES['logo'] ?? []));
+                $notice($error ?? 'Logo guardado.');
+            }
+            break;
+        case '/pos/correo':
+            perm('pos', 'imprimir') || fail(403, 'Prohibido');
+            $mail = pos_mail_config();
+            $sale_prefix = field($_POST['k1'] ?? '');
+            $sale_number = field($_POST['k2'] ?? '');
+            $to = trim(field($_POST['correo'] ?? ''));
+            $error = $mail === null ? 'El envío por correo no está configurado.' : pos_mail_send($bd, $mail, $sale_prefix, $sale_number, $to, (int) $u['cliente_id']);
+            $notice($error ?? 'Tirilla enviada a ' . $to . '.');
+            redirect('/pos/tirilla?' . http_build_query(['k1' => $sale_prefix, 'k2' => $sale_number]));
         case '/pos/config':
             $error = pos_config_save($bd, field($_POST['prefijo'] ?? ''), field($_POST['tercero'] ?? ''));
             $notice($error ?? 'Configuración guardada.');
@@ -101,11 +145,13 @@ if ($post) {
             foreach ((array) ($_POST['fuente'] ?? []) as $i => $source) {
                 $payments[] = [$source, ((array) ($_POST['valor_pago'] ?? []))[$i] ?? ''];
             }
-            $r = pos_sale($bd, $cashier, $items, $payments, field($_POST['recibido'] ?? ''));
+            $r = pos_sale($bd, $cashier, $items, $payments, field($_POST['recibido'] ?? ''), field($_POST['tercero'] ?? ''), field($_POST['vendedor'] ?? ''), field($_POST['plazo'] ?? ''));
             if (isset($r['ok'])) {
                 redirect('/pos/tirilla?' . http_build_query(['k1' => $r['ok']['prefijo'], 'k2' => $r['ok']['numero']]));
             }
             $notice($r['error']);
+            // The screen puts the rejected cart back
+            $_SESSION['pos_rechazo'] = true;
             break;
         case '/pos/cerrar':
             $r = pos_shift_close($bd, $cashier, (array) ($_POST['conteo'] ?? []));
@@ -126,5 +172,8 @@ $prefixes = $config === null ? $bd->query("SELECT TRIM(T629Codigo) AS codigo, TR
 $categories = $shift !== null ? pos_categories($bd) : [];
 $expected = $shift !== null ? pos_shift_expected($bd, $shift) : 0.0;
 $totals = $shift !== null ? pos_shift_totals($bd, (string) $shift['Numero']) : ['fuentes' => [], 'total' => 0.0, 'ventas' => 0];
-view('extras/pos/page', ['u' => $u, 'module' => $module, 'writes' => $writes, 'config' => $config, 'shift' => $shift, 'prefixes' => $prefixes,
+$sellers = $shift !== null ? $bd->query("SELECT TRIM(T625Codigo) AS codigo, TRIM(T625Nombre) AS nombre FROM T625VENDEDOR WHERE T625Activo = 'S' ORDER BY T625Nombre")->fetchAll() : [];
+$restore = !empty($_SESSION['pos_rechazo']);
+unset($_SESSION['pos_rechazo']);
+view('extras/pos/page', ['restore' => $restore, 'sellers' => $sellers, 'terms' => $shift !== null ? pos_terms($bd) : [], 'u' => $u, 'module' => $module, 'writes' => $writes, 'config' => $config, 'shift' => $shift, 'prefixes' => $prefixes,
     'expected' => $expected, 'totals' => $totals, 'categories' => $categories, 'closing' => isset($_GET['cerrar']) && $shift !== null]);

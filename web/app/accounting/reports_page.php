@@ -1,17 +1,57 @@
 <?php
 // Filters and results of the read-only reports.
 // FILE: app/accounting/reports_page.php
+$report_groups = [
+    'Ventas y caja' => 'ventas facturas_resumen ventas_forma_pago cierre_caja diario clientes articulos ventas_ciudad ventas_vendedor ventas_tipo ventas_vendedor_tipo utilidad_factura utilidad_cliente utilidad_producto utilidad_vendedor impacto devoluciones_clientes iva_ventas cargue numeracion',
+    'Cartera y tesorería' => 'cobros cartera_edades estado_cuenta recaudos recaudos_tesoreria bonos_saldos banco_revision',
+    'Compras y cuentas por pagar' => 'compras_fecha compras_proveedor compras_producto compras_grupo pagos cxp_edades gastos_pagados',
+    'Inventario y remisiones' => 'inventario hoja_conteo movimientos entradas_salidas rotacion no_vendidos remisiones_pendientes',
+    'Comisiones' => 'comision_contado comision_credito comision_recaudo comision_articulo',
+    'Contabilidad y presupuesto' => 'plan_cuentas libro mayor prueba balance resultados flujo_efectivo patrimonio situacion comparativo libro_comparativo libro_comparativo_saldos libro_inventario comprobante_resumen presupuesto_ejecucion ingresos_gastos',
+    'Auditoría y certificados' => 'auditoria consecutivos docs_descuadrados docs_sin_tercero docs_sin_centro docs_anulados relacion_terceros retencion_fuente retencion_iva retencion_ica',
+];
+$grouped = [];
+$remaining = $options;
+foreach ($report_groups as $title => $ids) {
+    $group = [];
+    foreach (explode(' ', $ids) as $id) {
+        if (isset($remaining[$id])) {
+            $group[$id] = $remaining[$id];
+            unset($remaining[$id]);
+        }
+    }
+    if ($group) {
+        $grouped[$title] = $group;
+    }
+}
+if ($remaining) {
+    $grouped['Otros informes'] = $remaining;
+}
 ?>
 <div class="area-content">
     <a class="btn-small" href="/"><?= e('← Volver') ?></a>
     <h2><?= e('Informes') ?></h2>
-    <label class="search"><?= e('Buscar informe') ?> <input type="search" data-filter-links="report-list"></label>
-    <nav id="report-list" class="search report-controls" aria-label="<?= e('Informes') ?>">
-        <?php foreach ($options as $id => $label): ?>
-            <a class="btn-small" href="/informes?<?= e(http_build_query(['informe' => $id])) ?>"<?= $id === $kind ? ' aria-current="pagina"' : '' ?>><?= e($label) ?></a>
-        <?php endforeach; ?>
-        <a class="btn-small" href="/consultador"><?= e('Consultador') ?></a>
-    </nav>
+    <details class="report-catalog" open>
+        <summary><?= e('Explorar informes') ?></summary>
+        <label class="search"><?= e('Buscar informe') ?> <input type="search" data-filter-links="report-list"></label>
+        <nav id="report-list" aria-label="<?= e('Informes') ?>">
+            <?php foreach ($grouped as $title => $group): ?>
+                <section class="report-group">
+                    <h3><?= e($title) ?></h3>
+                    <ul>
+                        <?php foreach ($group as $id => $label): ?>
+                            <li><a href="/informes?<?= e(http_build_query(['informe' => $id])) ?>"<?= $id === $kind ? ' aria-current="page"' : '' ?>><?= e($label) ?></a></li>
+                        <?php endforeach; ?>
+                    </ul>
+                </section>
+            <?php endforeach; ?>
+            <section class="report-group">
+                <h3><?= e('Consultas personalizadas') ?></h3>
+                <ul><li><a href="/consultador"><?= e('Consultador') ?></a></li></ul>
+            </section>
+            <p data-filter-empty role="status" hidden><?= e('No se encontraron informes.') ?></p>
+        </nav>
+    </details>
     <h3><?= e($options[$kind]) ?></h3>
     <form method="get" action="/informes" class="search report-controls">
         <input type="hidden" name="informe" value="<?= e($kind) ?>">

@@ -1,7 +1,7 @@
 /* SORI: opens the invoice print dialog */
 /* FILE: public/resources/print.js */
 
-// The POS receipt prints on a page 80 mm wide, 5 mm taller than the receipt so no blank sheet follows, with no margin
+// The POS receipt prints on a page 80 mm wide (58 mm when the till says so), 5 mm taller than the receipt so no blank sheet follows, with no margin
 function pageForReceipt() {
     var invoice = document.querySelector('.invoice');
     if (!document.body.classList.contains('format-post') || !invoice) {
@@ -11,7 +11,8 @@ function pageForReceipt() {
         return s.href && s.href.indexOf('print.css') !== -1;
     });
     if (sheet) {
-        sheet.insertRule('@page { size: 80mm ' + (invoice.offsetHeight + 21) + 'px; margin: 0; }', sheet.cssRules.length);
+        var width = document.body.classList.contains('paper-58') ? '58mm' : '80mm';
+        sheet.insertRule('@page { size: ' + width + ' ' + (invoice.offsetHeight + 21) + 'px; margin: 0; }', sheet.cssRules.length);
     }
 }
 document.getElementById('imprimir').addEventListener('click', function () {

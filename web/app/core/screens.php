@@ -206,6 +206,23 @@ return [
         ]],
     ],
 
+    'vendedores' => [
+        'alias' => 'x',
+        'tablas' => 'T625VENDEDOR x',
+        'pk' => ['T625Codigo'],
+        'cols' => [
+            ['Código', 'x.T625Codigo'],
+            ['Nombre', 'x.T625Nombre'],
+            ['Documento', 'x.T625Documento'],
+            ['Activo', "IF(x.T625Activo = 'S', 'Sí', 'No')"],
+        ],
+        'busqueda' => ['x.T625Codigo', 'x.T625Nombre', 'x.T625Documento'],
+        'orden' => 'x.T625Nombre, x.T625Codigo',
+        'titulo' => 'Vendedor {T625Codigo} {T625Nombre}',
+        'nuevo' => ['/modulo/vendedores/nuevo', 'Nuevo vendedor'],
+        'editar_cfg' => ['ruta' => '/modulo/vendedores/editar', 'texto' => 'Editar vendedor'],
+    ],
+
     'empresa' => [
         'editar_cfg' => ['ruta' => '/modulo/empresa/editar', 'texto' => 'Editar datos de la empresa'],
         'alias' => 'x',
@@ -277,8 +294,8 @@ return [
         'cols' => [
             ['Código', 'c.T603Codigo'],
             ['Nombre', 'c.T603Nombre'],
-            ['Tipo', 'c.T603Tipo'],
-            ['Unidad de medida', 'c.T603UnidadMedida'],
+            ['Tipo', 'c.T603Tipo', 'tipo_producto'],
+            ['Unidad de medida', 'c.T603UnidadMedida', 'unidad'],
             ['Costo promedio', 'c.T603CostoPromedio', 'dinero'],
             ['Última compra', 'c.T603UltValorCompra', 'dinero'],
         ],
@@ -341,6 +358,7 @@ return [
             'cols' => [
                 ['Ítem', 'd.Consecutivo'],
                 ['Código', 'd.Concepto'],
+                ['Concepto', '(SELECT TRIM(c.T603Nombre) FROM T603CONCEPTO c WHERE c.T603CodEmpresa = d.Empresa AND c.T603Codigo = d.Concepto ORDER BY c.T603CodTemporada LIMIT 1)'],
                 ['Bodega', 'd.Bodega'],
                 ['Cantidad', 'd.Cantidad'],
                 ['Facturado', 'd.Facturado'],

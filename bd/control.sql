@@ -68,3 +68,12 @@ CREATE TABLE IF NOT EXISTS sori_usuario_grupos (
     CONSTRAINT fk_ug_grupo FOREIGN KEY (grupo_id)
         REFERENCES sori_grupos (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Receipt logo of the POS: one small image per client, kept here so a client database update does not lose it.
+CREATE TABLE IF NOT EXISTS sori_logos (
+    cliente_id INT UNSIGNED NOT NULL PRIMARY KEY,
+    tipo       VARCHAR(20)  NOT NULL,
+    datos      MEDIUMBLOB   NOT NULL,
+    CONSTRAINT fk_logos_cliente FOREIGN KEY (cliente_id)
+        REFERENCES sori_clientes (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -553,6 +553,16 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
                 return ['error' => 'La factura cerró un folio de hotel y no se puede anular: registre una devolución.'];
             }
         }
+        // The closing report of a POS shift is not rewritten: a sale of a closed shift is returned, not annulled
+        if (extra_enabled('pos')) {
+            $st = $bd->prepare("SELECT t.Estado FROM SORI_POS_PAGO p JOIN SORI_POS_TURNO t ON t.Empresa = p.Empresa AND t.Numero = p.Turno
+                WHERE p.Empresa = ? AND p.Prefijo = ? AND p.Factura = ? LIMIT 1 FOR UPDATE");
+            $st->execute([$company_id, $doc_prefix, $num]);
+            if ($st->fetchColumn() === 'C') {
+                $bd->rollBack();
+                return ['error' => 'La venta es de un turno cerrado y no se puede anular: registre una devolución.'];
+            }
+        }
         $d = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $f['T604Fecha']));
         if ($d === false) {
             $bd->rollBack();

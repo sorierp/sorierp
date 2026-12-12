@@ -123,6 +123,11 @@ body {
 .search { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.8rem 0; }
 .search input { flex: 1; }
 .search input[name=q] { flex-basis: 16rem; }
+.report-catalog { margin-block: 1rem; }
+.report-catalog summary { cursor: pointer; font-weight: 600; }
+.report-group ul { padding-inline-start: 1.25rem; columns: 18rem; }
+.report-group li { break-inside: avoid; padding-block: 0.2rem; }
+.report-group a[aria-current="page"] { font-weight: 700; }
 .report-controls { flex-wrap: wrap; align-items: center; }
 .pager { margin-top: 0.8rem; font-size: 0.85rem; display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
 
@@ -331,3 +336,38 @@ a.btn-principal { display: inline-block; width: auto; padding: 8px 20px; text-de
 .suggest-title { padding: 0.4rem 0.7rem; font-size: 0.8rem; font-weight: 600; color: #5c6f87; background: #eef2f7; }
 .suggest-box a { display: block; padding: 0.45rem 0.7rem; color: #1e3a5f; text-decoration: none; }
 .suggest-box a:hover, .suggest-box a:focus { background: #eef2f7; }
+
+/* Dark background: chosen with the button of the header, light is the default */
+[data-theme="dark"] { color-scheme: dark; }
+[data-theme="dark"] body { background: linear-gradient(145deg, #0f141b 0%, #1a2330 100%); color: #dbe5f1; }
+[data-theme="dark"] .main-container { background: rgba(24, 32, 44, 0.94); }
+[data-theme="dark"] .area-content { background: rgba(30, 40, 55, 0.8); }
+[data-theme="dark"] a:not([class]) { color: #8ab4f8; }
+[data-theme="dark"] .group-title img { background: #fff; border-radius: 8px; padding: 2px 8px; }
+[data-theme="dark"] .dim, [data-theme="dark"] .btn-menu small, [data-theme="dark"] .field-hint, [data-theme="dark"] .view-form,
+[data-theme="dark"] .sori-footer, [data-theme="dark"] .suggest-title, [data-theme="dark"] .search-detail { color: #9fb0c6; }
+[data-theme="dark"] .sori-footer, [data-theme="dark"] .search-results li { border-color: #33415a; }
+[data-theme="dark"] .content-table th, [data-theme="dark"] .content-table td { border-color: #3a475a; }
+[data-theme="dark"] .content-table th, [data-theme="dark"] .tabs a.on, [data-theme="dark"] .btn-principal, [data-theme="dark"] .admin-btn { background-color: #2b4a73; color: #fff; }
+[data-theme="dark"] .btn-principal:hover, [data-theme="dark"] .admin-btn:hover { background-color: #34588a; }
+[data-theme="dark"] .content-table.kv th { background-color: #243040; color: #dbe5f1; }
+[data-theme="dark"] input, [data-theme="dark"] select, [data-theme="dark"] textarea { background: #1b2431; color: #dbe5f1; border-color: #3a475a; }
+[data-theme="dark"] .items input[readonly] { background: #243040; }
+[data-theme="dark"] .view-form select { background: #1b2431; color: #dbe5f1; border-color: #3a475a; }
+[data-theme="dark"] .form-grid label, [data-theme="dark"] form fieldset legend, [data-theme="dark"] .card-name, [data-theme="dark"] .module-block h3 a,
+[data-theme="dark"] .btn-menu, [data-theme="dark"] .suggest-box a { color: #dbe5f1; }
+[data-theme="dark"] form fieldset { border-color: #3a475a; }
+[data-theme="dark"] .btn-menu, [data-theme="dark"] .card, [data-theme="dark"] .module-block, [data-theme="dark"] .login-card,
+[data-theme="dark"] .suggest-box { background: #1f2a3a; border-color: #33415a; }
+[data-theme="dark"] .btn-menu:hover, [data-theme="dark"] .areas-home .card:hover, [data-theme="dark"] .suggest-box a:hover,
+[data-theme="dark"] .suggest-box a:focus { background: #2a3647; }
+[data-theme="dark"] .card-text, [data-theme="dark"] .card-arrow { color: #b6c3d4; }
+[data-theme="dark"] .card:hover .card-arrow { color: #fff; }
+[data-theme="dark"] .label { background: #2a3647; color: #9fb0c6; }
+[data-theme="dark"] .notice { background: #2b2a1d; color: #f1e3b0; }
+[data-theme="dark"] .error { color: #ff8a80; }
+[data-theme="dark"] .suggest-title { background: #243040; }
+[data-theme="dark"] .search-bar input { border-color: #3a475a; }
+[data-theme="dark"] .hab.free { background: #3a4658; color: #dbe5f1; }
+[data-theme="dark"] .hotel-rack td { border-color: #3a475a; }
+:where([data-theme="dark"]) button { background: #2a3647; color: #dbe5f1; border: 1px solid #3a475a; }

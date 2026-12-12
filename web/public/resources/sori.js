@@ -78,10 +78,25 @@ if (payrollAccountForm) {
 
 document.querySelectorAll('input[data-filter-links]').forEach(function (input) {
     const plain = text => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-    const links = document.getElementById(input.dataset.filterLinks).querySelectorAll('a');
-    input.addEventListener('input', () => links.forEach(link => {
-        link.hidden = !plain(link.textContent).includes(plain(input.value));
-    }));
+    const catalog = document.getElementById(input.dataset.filterLinks);
+    const groups = catalog.querySelectorAll('.report-group');
+    const empty = catalog.querySelector('[data-filter-empty]');
+    input.addEventListener('input', () => {
+        const query = plain(input.value.trim());
+        let found = false;
+        groups.forEach(group => {
+            const matchesTitle = plain(group.querySelector('h3').textContent).includes(query);
+            let matchesGroup = false;
+            group.querySelectorAll('li').forEach(item => {
+                const matches = matchesTitle || plain(item.textContent).includes(query);
+                item.hidden = !matches;
+                matchesGroup ||= matches;
+            });
+            group.hidden = !matchesGroup;
+            found ||= matchesGroup;
+        });
+        empty.hidden = found;
+    });
 });
 
 // "/" jumps to the global search unless the user is already typing somewhere

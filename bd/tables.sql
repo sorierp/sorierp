@@ -117,6 +117,16 @@ CREATE TABLE IF NOT EXISTS SORI_POS_PAGO (
     KEY idx_turno (Empresa, Turno)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Shift of each cash return of a POS sale. The return time keeps only the minute, so the shift is saved instead of guessed.
+CREATE TABLE IF NOT EXISTS SORI_POS_DEVOLUCION (
+    Empresa     varchar(5)   NOT NULL,
+    Agno        varchar(4)   NOT NULL,
+    Numero      varchar(20)  NOT NULL,
+    Turno       varchar(10)  NOT NULL,
+    PRIMARY KEY (Empresa, Agno, Numero),
+    KEY idx_turno (Empresa, Turno)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- POS categories. A product belongs to at most one category; products without one show only under "Todas".
 CREATE TABLE IF NOT EXISTS SORI_POS_CATEGORIA (
     Empresa     varchar(5)   NOT NULL,
@@ -158,3 +168,6 @@ UPDATE T637TOTALES SET T637TotalSalida = T637TotalEntrada
     WHERE (CAST(COALESCE(NULLIF(TRIM(T637CantEntrada), ''), '0') AS DECIMAL(20,4)) <= CAST(COALESCE(NULLIF(TRIM(T637CantSalida), ''), '0') AS DECIMAL(20,4))
         AND CAST(COALESCE(NULLIF(TRIM(T637TotalEntrada), ''), '0') AS DECIMAL(20,4)) <> CAST(COALESCE(NULLIF(TRIM(T637TotalSalida), ''), '0') AS DECIMAL(20,4)))
         OR CAST(COALESCE(NULLIF(TRIM(T637TotalEntrada), ''), '0') AS DECIMAL(20,4)) < CAST(COALESCE(NULLIF(TRIM(T637TotalSalida), ''), '0') AS DECIMAL(20,4));
+
+-- The POS search shows the supplier of the last purchase of each product; this index keeps that lookup fast.
+CREATE INDEX IF NOT EXISTS idx_sori_mov_articulo ON T612MOVIMIENTO (T612CodEmpresa, T612CodArticulo);

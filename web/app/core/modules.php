@@ -4,7 +4,8 @@
 
 $module_list = [
     ['id' => 'terceros',     'nombre' => 'Terceros',                 'icono' => 'fa-users',                'tabla' => 'T12TERCERO'],
-    ['id' => 'facturas',  'nombre' => 'Facturas',              'icono' => 'fa-file-invoice-dollar',  'tabla' => 'T604FACTURA'],
+    ['id' => 'vendedores',   'nombre' => 'Vendedores',               'icono' => 'fa-address-book',         'tabla' => 'T625VENDEDOR'],
+    ['id' => 'facturas', 'nombre' => 'Facturas',              'icono' => 'fa-file-invoice-dollar',  'tabla' => 'T604FACTURA'],
     ['id' => 'empresa',      'nombre' => 'Empresa', 'icono' => 'fa-building', 'tabla' => 'T10EMPRESA'],
     ['id' => 'resoluciones',         'nombre' => 'Resoluciones', 'icono' => 'fa-landmark',             'tabla' => 'T629PREFIJO'],
     ['id' => 'productos',    'nombre' => 'Productos',                'icono' => 'fa-tags',                 'tabla' => 'T603CONCEPTO'],
