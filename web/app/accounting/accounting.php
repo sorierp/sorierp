@@ -112,8 +112,8 @@ function accounting_savemanual(PDO $bd, string $user, array $input): array
         $number = (string) $st->fetchColumn();
         $lines = [];
         foreach ($rows as [$code, $tax_id, $cost_center, $detail, $debit, $credit]) {
-            $lines[] = ['cta' => $code, 'debit' => num_legacy($debit / 100, 2), 'credit' => num_legacy($credit / 100, 2), 'nit' => $tax_id ?: ' ',
-                'center' => $cost_center ?: ' ', 'detail' => $detail ?: ' '];
+            $lines[] = ['cta' => $code, 'debit' => num_legacy($debit / 100, 2), 'credit' => num_legacy($credit / 100, 2), 'nit' => $tax_id === '' ? ' ' : $tax_id,
+                'center' => $cost_center === '' ? ' ' : $cost_center, 'detail' => $detail === '' ? ' ' : $detail];
         }
         post_document($bd, $company, $year, $type, $number, $legacy_date, 'CONTABILID', $description, num_legacy($debit_sum / 100, 2), $lines, 1);
         audit($bd, substr($user, 0, 20), "COMPROBANTE $year-$type-$number");
@@ -361,7 +361,7 @@ function close_preview(PDO $bd, string $year): array
     $company_id = company_code($bd);
     $st = $bd->prepare('SELECT m.T106CodCta AS cta, ' . num_sql('m.T106ValorDebito') . ' - ' . num_sql('m.T106ValorCredito') . ' AS net
         FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
-        WHERE m.T106CodEmpresa = ? AND m.T106Agno = ? AND h.T104CodTipoDoc <> ? AND COALESCE(h.T104Anulado, \'N\') <> \'S\' AND LEFT(m.T106CodCta, 1) IN (\'4\', \'5\', \'6\', \'7\')');
+        WHERE m.T106CodEmpresa = ? AND m.T106Agno = ? AND (h.T104CodTipoDoc <> ? OR h.T104Aplicacion IN (\'RECAUDO\', \'BONO\')) AND COALESCE(h.T104Anulado, \'N\') <> \'S\' AND LEFT(m.T106CodCta, 1) IN (\'4\', \'5\', \'6\', \'7\')');
     $st->execute([$company_id, $year, CLOSE_DOCTYPE]);
     $by_account = [];
     foreach ($st->fetchAll() as $r) {
@@ -377,7 +377,7 @@ function close_preview(PDO $bd, string $year): array
         }
     }
     ksort($accounts);
-    $done = expense_one($bd, 'SELECT T104NumeroDoc FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? LIMIT 1', [$company_id, $year, CLOSE_DOCTYPE]);
+    $done = expense_one($bd, 'SELECT T104NumeroDoc FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND COALESCE(T104Aplicacion, \'\') NOT IN (\'RECAUDO\', \'BONO\') LIMIT 1', [$company_id, $year, CLOSE_DOCTYPE]);
     return ['accounts' => $accounts, 'result' => -$result, 'done' => $done];
 }
 
@@ -437,7 +437,7 @@ function close_undo(PDO $bd, string $typed_by, string $year): array
 {
     $company_id = company_code($bd);
     return in_transaction($bd, function () use ($bd, $company_id, $year, $typed_by) {
-        $number = expense_one($bd, 'SELECT T104NumeroDoc FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? LIMIT 1 FOR UPDATE', [$company_id, $year, CLOSE_DOCTYPE]);
+        $number = expense_one($bd, 'SELECT T104NumeroDoc FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND COALESCE(T104Aplicacion, \'\') NOT IN (\'RECAUDO\', \'BONO\') LIMIT 1 FOR UPDATE', [$company_id, $year, CLOSE_DOCTYPE]);
         if ($number === null) {
             throw new DocError('El año no tiene documento de cierre.');
         }
@@ -471,7 +471,8 @@ function treasury_transfer(PDO $bd, string $typed_by, array $input): array
         return ['error' => 'Indique un valor mayor que cero.'];
     }
     $tax_id = field($input['tercero'] ?? '');
-    $center = field($input['centro'] ?? '') ?: '00';
+    $center = field($input['centro'] ?? '');
+    $center = $center === '' ? '00' : $center;
     $line = static fn(string $account, string $side) => ['cuenta' => $account, 'tercero' => $tax_id, 'centro' => $center, 'detalle' => '', $side => (string) $value];
     $r = accounting_savemanual($bd, $typed_by, ['tipo' => field($input['tipo'] ?? ''), 'fecha' => $date->format('Y-m-d'),
         'descripcion' => field($input['concepto'] ?? '') ?: 'Traslado entre cuentas de tesorería', 'lineas' => [$line($to, 'debito'), $line($from, 'credito')]]);

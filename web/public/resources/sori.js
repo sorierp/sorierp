@@ -109,3 +109,24 @@ document.addEventListener('keydown', function (event) {
     event.preventDefault();
     search.focus();
 });
+
+const directCollection = document.querySelector('form[data-recaudo-direct]');
+if (directCollection) {
+    const rows = directCollection.querySelector('tbody');
+    const add = directCollection.querySelector('[data-add-recaudo-item]');
+    add.disabled = rows.children.length >= 50;
+    add.addEventListener('click', () => {
+        const index = rows.children.length;
+        if (index >= 50) return;
+        const row = rows.lastElementChild.cloneNode(true);
+        const fields = row.querySelectorAll('input');
+        fields.forEach(field => {
+            field.name = field.name.replace(/\[\d+\]/, '[' + index + ']');
+            field.setAttribute('aria-label', field.getAttribute('aria-label').replace(/\d+$/, index + 1));
+            field.value = '';
+        });
+        rows.append(row);
+        fields[0].focus();
+        add.disabled = rows.children.length >= 50;
+    });
+}

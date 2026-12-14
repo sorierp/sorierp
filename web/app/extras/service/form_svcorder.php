@@ -30,6 +30,15 @@ $route = $number === null ? '/modulo/ordenes_trabajo/nuevo' : '/modulo/ordenes_t
                 <?php endforeach; ?>
                 </select>
             </label>
+            <label><?= e('Técnico') ?>
+                <select name="tecnico" id="tecnico">
+                <option value=""><?= e('Sin técnico') ?></option>
+                <?php foreach ($technicians as $x): ?>
+                    <option value="<?= e($x['nit']) ?>" data-percent="<?= e($x['porcentaje']) ?>"<?= $x['nit'] === $v('tecnico') ? ' selected' : '' ?>><?= e(trim((string) $x['nombre'])) ?></option>
+                <?php endforeach; ?>
+                </select>
+            </label>
+            <label><?= e('Porcentaje del técnico') ?><input type="text" name="porcentaje_tecnico" id="porcentaje-tecnico" value="<?= e($v('porcentaje_tecnico')) ?>" inputmode="decimal" maxlength="6"></label>
             <label><?= e('Responsable') ?><input type="text" name="responsable" value="<?= e($v('responsable')) ?>" maxlength="255"></label>
             <label><?= e('Proyecto') ?><input type="text" name="proyecto" value="<?= e($v('proyecto')) ?>" maxlength="255"></label>
             <label><?= e('Placa') ?><input type="text" name="placa" value="<?= e($v('placa')) ?>" maxlength="10"></label>

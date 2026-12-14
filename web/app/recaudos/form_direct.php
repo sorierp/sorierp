@@ -6,7 +6,7 @@ $items = is_array($prior['items'] ?? null) ? array_values($prior['items']) : [];
     <a class="btn-small" href="/modulo/recaudos">← Volver a Recaudo</a>
     <h2>Recaudo directo</h2>
     <?php if ($error): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
-    <form method="post" action="/modulo/recaudos/nuevo">
+    <form method="post" action="/modulo/recaudos/nuevo" data-recaudo-direct>
         <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
         <div class="form-grid">
             <label>Fecha <input name="fecha" value="<?= e(field($prior['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" required></label>
@@ -40,6 +40,7 @@ $items = is_array($prior['items'] ?? null) ? array_values($prior['items']) : [];
                 </tbody>
             </table>
         </div>
+        <button type="button" class="btn-small" data-add-recaudo-item>Añadir concepto</button>
         <button type="submit" class="btn-principal">Guardar recaudo</button>
     </form>
 </div>

@@ -41,6 +41,18 @@ function period_locked(PDO $bd, string $company_id, DateTimeImmutable $d): ?stri
     return null;
 }
 
+// Quantity set aside by active POS layaways. A locking read, so a layaway saved just now counts.
+function layaway_reserved(PDO $bd, string $company_id, string $item, string $center, string $except = ''): float
+{
+    if (!extra_enabled('pos')) {
+        return 0.0;
+    }
+    $st = $bd->prepare("SELECT l.Cantidad FROM SORI_POS_APARTADO a JOIN SORI_POS_APARTADO_LINEA l ON l.Empresa = a.Empresa AND l.Numero = a.Numero
+        WHERE a.Empresa = ? AND a.Estado = 'A' AND l.Concepto = ? AND l.Bodega = ? AND a.Numero <> ? FOR UPDATE");
+    $st->execute([$company_id, $item, $center, $except]);
+    return round(array_sum(array_map('floatval', $st->fetchAll(PDO::FETCH_COLUMN))), 2);
+}
+
 // Checks that write nothing. Returns a message, or null if the invoice can be saved.
 function invoice_verify(PDO $bd, array $v, array $cfg, ?callable $unlock = null): ?string
 {
@@ -54,7 +66,7 @@ function invoice_verify(PDO $bd, array $v, array $cfg, ?callable $unlock = null)
     // Credit: the open invoices of the customer, only on credit payment methods
     if ($v['credito']) {
         $open_filter = 'FROM T604FACTURA f JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago '
-            . "WHERE f.T604CodEmpresa = ? AND f.T604CodTercero = ? AND f.T604Cancelado <> 'S' AND p.T616Cartera = 'S'";
+            . "WHERE f.T604CodEmpresa = ? AND f.T604CodTercero = ? AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND p.T616Cartera = 'S'";
         $balance_sql = '(' . num_sql('f.T604Total') . ' - ' . num_sql('f.T604ValorPagado') . ' - ' . returned_sql('f') . ')';
         if (($cfg['T10ValidarCupo'] ?? 'N') === 'S') {
             $st = $bd->prepare('SELECT ' . num_sql('T12Cupo') . ' FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ?');
@@ -93,8 +105,11 @@ function invoice_verify(PDO $bd, array $v, array $cfg, ?callable $unlock = null)
             $st = $bd->prepare('SELECT ' . num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida')
                 . " FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE");
             $st->execute([$company_id, $it['codigo_articulo'], $it['bodega']]);
-            if ((float) $st->fetchColumn() < $requested[$stock_key]) {
-                return str_replace('{n}', $n, 'No hay existencias suficientes para el ítem {n}.');
+            $on_hand = (float) $st->fetchColumn();
+            $reserved = layaway_reserved($bd, $company_id, $it['codigo_articulo'], $it['bodega'], (string) ($v['apartado'] ?? ''));
+            if (round($on_hand - $reserved - $requested[$stock_key], 4) < 0) {
+                return str_replace('{n}', $n, 'No hay existencias suficientes para el ítem {n}.')
+                    . ($reserved > 0 ? ' Hay ' . num_format($reserved, 2) . ' apartadas.' : '');
             }
         }
     }
@@ -201,7 +216,7 @@ function invoice_post(PDO $bd, array $v, string $num): void
         // The account that receives the payment: credit, card or cash
         $col = $v['credito'] ? 'T620Credito' : ($v['pago'] === PAY_BANK ? 'T620Banco' : ($v['pago'] === PAY_CASH ? 'T620Caja' : null));
         $acct = $col === null ? '' : trim((string) $c[$col]);
-        if (($v['bono']['restante'] ?? 1) > 0 && ($acct === '' || ($debit_account !== null && $debit_account !== $acct))) {
+        if (!isset($v['advance']) && ($v['bono']['restante'] ?? 1) > 0 && ($acct === '' || ($debit_account !== null && $debit_account !== $acct))) {
             throw new DocError('La forma de pago no tiene una cuenta contable verificada.');
         }
         $debit_account = $acct;
@@ -215,8 +230,8 @@ function invoice_post(PDO $bd, array $v, string $num): void
     $running = 0.0;
     foreach ($credits as $acct => $value) {
         $running += $value;
-        $r = round(round($running, 2) - $total, 2);
-        $total = round($running, 2);
+        $r = round(round($running + HALF_CENT, 2) - $total, 2);
+        $total = round($running + HALF_CENT, 2);
         if ($r != 0) {
             $lines[] = [$acct, 0.0, $r, '0'];
         }
@@ -255,6 +270,9 @@ function invoice_post(PDO $bd, array $v, string $num): void
         if ($bonus['restante'] > 0) {
             $lines[] = [$debit_account, $bonus['restante'], 0.0, ' ', $num];
         }
+    } elseif (isset($v['advance'])) {
+        // A layaway was paid before: the advance account is debited instead of cash
+        $lines[] = [$v['advance']['cuenta'], $total - $retention, 0.0, $v['advance']['apartado'], $num];
     } elseif (isset($v['pos_split'])) {
         // POS sale paid with several sources: one debit line per source, cash to the cash account and the rest to the bank account
         foreach ($v['pos_split'] as [$kind, $label, $amount]) {
@@ -342,7 +360,7 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
     if (field($input['folio_hotel'] ?? '') !== '' && !perm('hotel', 'grabar')) {
         return ['error' => 'El usuario no puede facturar folios del hotel.'];
     }
-    $v = doc_validate($bd, $input, $company_id, 'facturas', $from_remission);
+    $v = doc_validate($bd, $input, $company_id, 'facturas', $from_remission, !empty($pos['agreed']));
     if (isset($v['error'])) {
         return $v;
     }
@@ -400,6 +418,19 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
             $v['retenciones'][$kind] = ['percent' => $percent, 'amount' => $amount, 'column' => $account_column];
             $v['retencion'] += $amount;
         }
+        if (round($v['retencion'], 2) > $v['total']) {
+            $bd->rollBack();
+            return ['error' => 'La suma de las retenciones supera el total de la factura.'];
+        }
+        if (isset($pos['advance'])) {
+            $v['advance'] = $pos['advance'];
+            $v['apartado'] = $pos['advance']['apartado'];
+            if (($cfg['T10ContabilidadBloque'] ?? 'N') === 'S' || abs($v['total'] - $pos['advance']['importe']) > 0.005) {
+                $bd->rollBack();
+                return ['error' => ($cfg['T10ContabilidadBloque'] ?? 'N') === 'S' ? 'Los apartados requieren contabilización en línea.'
+                    : 'El total de la factura cambió frente al apartado: revise el IVA de sus productos.'];
+            }
+        }
         $error = invoice_verify($bd, $v, $cfg, static fn(): bool => userpass_valid($sori_user, $unlock_pass));
         if ($error !== null) {
             $bd->rollBack();
@@ -452,7 +483,7 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
             $line_row = [
                 'T605CodEmpresa' => $company_id, 'T605Prefijo' => $v['prefijo_documento'], 'T605NumFactura' => $num, 'T605Consecutivo' => (string) ($i + 1),
                 'T605Cantidad' => num_legacy($it['cantidad'], 2), 'T605CodConcepto' => $it['codigo_articulo'], 'T605Valor' => num_legacy($it['base'], 4),
-                'T605ValorIVA' => num_legacy($it['iva'], 2), 'T605SubCodConcepto' => ' ', 'T605Descuento' => num_legacy($it['desc'], 2),
+                'T605ValorIVA' => num_legacy($it['iva'], 6), 'T605SubCodConcepto' => ' ', 'T605Descuento' => num_legacy($it['desc'], 2),
                 'T605CodCentro' => $it['bodega'], 'T605Digita' => $typed_by, 'T605PorcIVA' => num_legacy($it['tarifa'], 2),
                 'T605ValorCosto' => num_legacy($it['costo'], 4), 'T605ValorPagado' => '0', 'T605Observacion' => ' ',
                 'T605Fecha' => ' ', 'T605Tercero' => ' ', 'T605FechaVence' => '01/01/1900', 'T605Lote' => ' ', 'T605PorcIVA2' => '0',
@@ -475,8 +506,11 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
         if (isset($pos['after'])) {
             $pos['after']($bd, $num);
         }
+        if (field($input['cotizacion'] ?? '') !== '') {
+            quote_link($bd, field($input['cotizacion']), $v['prefijo_documento'], (string) $num);
+        }
         if (extra_enabled('taller') && field($input['orden_trabajo'] ?? '') !== '') {
-            svcorder_invoice($bd, $company_id, field($input['orden_trabajo']), $v['prefijo_documento'] . '-' . $num, $v['fecha']);
+            svcorder_invoice($bd, $company_id, field($input['orden_trabajo']), $v['prefijo_documento'] . '-' . $num, $v['fecha'], $v['nit']);
         }
         if (extra_enabled('hotel') && field($input['folio_hotel'] ?? '') !== '') {
             hotel_invoice($bd, $company_id, field($input['folio_hotel']), $v['prefijo_documento'], $num, $v['pago'], (float) $v['total']);
@@ -538,7 +572,7 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => 'La factura tiene abonos y no se puede anular.'];
         }
-        $st = $bd->prepare("SELECT COUNT(*) FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = '6' AND T611Anular <> 'S' AND T611Prefijo = ? AND T611NumFactura = ?");
+        $st = $bd->prepare("SELECT COUNT(*) FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = '6' AND COALESCE(T611Anular, 'N') <> 'S' AND T611Prefijo = ? AND T611NumFactura = ?");
         $st->execute([$company_id, $doc_prefix, $num]);
         if ((int) $st->fetchColumn()) {
             $bd->rollBack();
@@ -555,6 +589,12 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
         }
         // The closing report of a POS shift is not rewritten: a sale of a closed shift is returned, not annulled
         if (extra_enabled('pos')) {
+            $st = $bd->prepare('SELECT Numero FROM SORI_POS_APARTADO WHERE Empresa = ? AND Prefijo = ? AND Factura = ?');
+            $st->execute([$company_id, $doc_prefix, $num]);
+            if ($st->fetchColumn() !== false) {
+                $bd->rollBack();
+                return ['error' => 'La factura salió de un apartado y no se puede anular: registre una devolución.'];
+            }
             $st = $bd->prepare("SELECT t.Estado FROM SORI_POS_PAGO p JOIN SORI_POS_TURNO t ON t.Empresa = p.Empresa AND t.Numero = p.Turno
                 WHERE p.Empresa = ? AND p.Prefijo = ? AND p.Factura = ? LIMIT 1 FOR UPDATE");
             $st->execute([$company_id, $doc_prefix, $num]);
@@ -562,6 +602,8 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
                 $bd->rollBack();
                 return ['error' => 'La venta es de un turno cerrado y no se puede anular: registre una devolución.'];
             }
+            require_once __DIR__ . '/../extras/pos/tips.php';
+            pos_tip_cancel($bd, $doc_prefix, $num);
         }
         $d = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $f['T604Fecha']));
         if ($d === false) {

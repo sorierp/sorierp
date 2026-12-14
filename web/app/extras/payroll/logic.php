@@ -940,6 +940,9 @@ function payroll_post(PDO $bd, string $user, string $code): array
         if (!$settle) {
             throw new PayrollError('El período no tiene liquidación.');
         }
+        if (payroll_advance_pending($bd, $p['T138Codigo'])) {
+            throw new PayrollError('Hay vales de anticipo sin liquidar. Liquide de nuevo antes de contabilizar.');
+        }
         $account = $bd->prepare("SELECT T100Tercero FROM T100CUENTA WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100CodCta = ? AND T100Movimiento = 'S'");
         $exists = $bd->prepare('SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ?');
         $lines = [];
@@ -1214,13 +1217,6 @@ function payroll_novelties(PDO $bd, string $period_row): array
 function payroll_savenovelty(PDO $bd, string $user, string $period_row, string $tax_id, string $concept, ?string $value, string $obs): array
 {
     $company = company_code($bd);
-    $p = payroll_readperiod($bd, $period_row);
-    if ($p === null) {
-        return ['error' => 'El período no existe.'];
-    }
-    if (trim((string) $p['T138Bloqueado']) === 'S' || payroll_posted($bd, $p)) {
-        return ['error' => 'El período está bloqueado o contabilizado; sus novedades son de solo consulta.'];
-    }
     if (payroll_readstaff($bd, $tax_id) === null) {
         return ['error' => 'El funcionario no tiene hoja de vida.'];
     }
@@ -1236,14 +1232,33 @@ function payroll_savenovelty(PDO $bd, string $user, string $period_row, string $
         return ['error' => 'El valor debe ser cero o desde 0,01.'];
     }
     $value = $value === null ? null : num_legacy(decimal_pos($value, true), 2);
-    $bd->prepare('DELETE FROM T139NOVEDAD WHERE T139CodEmpresa = ? AND T139Nit = ? AND T139CodPeriodo = ? AND T139CodConcepto = ?')
-        ->execute([$company, $tax_id, $p['T138Codigo'], $c['T137Codigo']]);
-    if ($value === null) {
-        audit($bd, substr($user, 0, 20), 'NOMINA NOVEDAD ' . $p['T138Codigo'] . '-' . $tax_id . '-' . $c['T137Codigo'], '3');
-        return ['ok' => 'La novedad quedó quitada. Vuelva a liquidar para aplicarla.'];
+    if (!payroll_lock($bd)) {
+        return ['error' => 'El sistema está ocupado. Intente de nuevo.'];
     }
-    $bd->prepare('INSERT INTO T139NOVEDAD (T139CodEmpresa, T139Nit, T139CodPeriodo, T139CodConcepto, T139Valor, T139Observacion) VALUES (?, ?, ?, ?, ?, ?)')
-        ->execute([$company, $tax_id, $p['T138Codigo'], $c['T137Codigo'], $value, $obs]);
-    audit($bd, substr($user, 0, 20), 'NOMINA NOVEDAD ' . $p['T138Codigo'] . '-' . $tax_id . '-' . $c['T137Codigo']);
-    return ['ok' => 'La novedad quedó guardada. Vuelva a liquidar para aplicarla.'];
+    try {
+        return in_transaction($bd, function () use ($bd, $company, $tax_id, $period_row, $c, $value, $obs, $user) {
+            $p = payroll_readperiod($bd, $period_row);
+            if ($p === null) {
+                return ['error' => 'El período no existe.'];
+            }
+            if (trim((string) $p['T138Bloqueado']) === 'S' || payroll_posted($bd, $p)) {
+                return ['error' => 'El período está bloqueado o contabilizado; sus novedades son de solo consulta.'];
+            }
+            if (payroll_advance_holds($bd, $p['T138Codigo'], $tax_id, $c['T137Codigo'])) {
+                return ['error' => 'Ese descuento viene de vales de anticipo; agregue o anule un vale.'];
+            }
+            $bd->prepare('DELETE FROM T139NOVEDAD WHERE T139CodEmpresa = ? AND T139Nit = ? AND T139CodPeriodo = ? AND T139CodConcepto = ?')
+                ->execute([$company, $tax_id, $p['T138Codigo'], $c['T137Codigo']]);
+            if ($value === null) {
+                audit($bd, substr($user, 0, 20), 'NOMINA NOVEDAD ' . $p['T138Codigo'] . '-' . $tax_id . '-' . $c['T137Codigo'], '3');
+                return ['ok' => 'La novedad quedó quitada. Vuelva a liquidar para aplicarla.'];
+            }
+            $bd->prepare('INSERT INTO T139NOVEDAD (T139CodEmpresa, T139Nit, T139CodPeriodo, T139CodConcepto, T139Valor, T139Observacion) VALUES (?, ?, ?, ?, ?, ?)')
+                ->execute([$company, $tax_id, $p['T138Codigo'], $c['T137Codigo'], $value, $obs]);
+            audit($bd, substr($user, 0, 20), 'NOMINA NOVEDAD ' . $p['T138Codigo'] . '-' . $tax_id . '-' . $c['T137Codigo']);
+            return ['ok' => 'La novedad quedó guardada. Vuelva a liquidar para aplicarla.'];
+        }, 'No se pudo guardar la novedad.');
+    } finally {
+        payroll_unlock($bd);
+    }
 }

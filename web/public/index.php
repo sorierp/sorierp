@@ -32,7 +32,7 @@ require __DIR__ . '/../app/core/query.php';
 require __DIR__ . '/../app/core/security.php';
 require __DIR__ . '/../app/core/search.php';
 // Optional modules: only the ones switched on in sori.env
-foreach (['registro' => ['registry/registry.php'], 'taller' => ['service/service_order.php'], 'hotel' => ['hotel/logic.php'], 'nomina' => ['payroll/logic.php'], 'pos' => ['pos/logic.php']] as $extra => $files) {
+foreach (['registro' => ['registry/registry.php'], 'taller' => ['service/service_order.php', 'service/technician.php'], 'hotel' => ['hotel/logic.php'], 'nomina' => ['payroll/logic.php', 'payroll/advance.php'], 'pos' => ['pos/logic.php']] as $extra => $files) {
     if (extra_enabled($extra)) {
         foreach ($files as $file) {
             require __DIR__ . '/../app/extras/' . $file;
@@ -227,6 +227,22 @@ if ($route === '/') {
     exit;
 }
 
+// Payment reminder to a customer, from the receivables reports
+if ($route === '/informes/recordatorio' && $method === 'POST') {
+    (perm('informes', 'consultar') && perm('informes', 'imprimir')) || fail(403, 'Prohibido');
+    require_once __DIR__ . '/../app/accounting/reminder.php';
+    $nit = trim(field($_POST['codigo'] ?? ''));
+    $to = trim(field($_POST['correo'] ?? ''));
+    if (!csrf_valid()) {
+        $error = 'Sesión caducada. Intente de nuevo.';
+    } else {
+        $mail = connector_mail_config();
+        $error = $mail === null ? 'El envío por correo no está configurado.' : reminder_send(db_client(), $mail, $nit, $to);
+    }
+    $_SESSION['aviso'] = $error ?? 'Recordatorio enviado a ' . $to . '.';
+    redirect('/informes?' . http_build_query(['informe' => field($_POST['informe'] ?? '') === 'cartera_edades' ? 'cartera_edades' : 'estado_cuenta', 'codigo' => $nit]));
+}
+
 if ($route === '/informes' && $method === 'GET') {
     perm('informes', 'consultar') || fail(403, 'Prohibido');
     require_once __DIR__ . '/../app/accounting/reports.php';
@@ -251,18 +267,20 @@ if ($route === '/informes' && $method === 'GET') {
     $today = new DateTimeImmutable('today');
     $use_from = report_uses_from($kind);
     $use_code = report_uses_code($kind);
-    $use_to = $use_from || in_array($kind, ['balance', 'cargue', 'plan_cuentas', 'presupuesto_ejecucion'], true);
+    $use_to = $use_from || in_array($kind, ['balance', 'plan_cuentas', 'presupuesto_ejecucion'], true);
     $from = $use_from ? field($_GET['desde'] ?? $today->format('Y-01-01')) : '';
     $to = $use_to ? field($_GET['hasta'] ?? $today->format('Y-m-d')) : '';
     $code = field($_GET['codigo'] ?? '');
+    $code_max = $kind === 'cargue' ? 27 : 20;
     $code_label = match ($kind) {
         'compras_producto', 'articulos', 'no_vendidos', 'entradas_salidas', 'utilidad_producto', 'inventario', 'hoja_conteo', 'movimientos', 'impacto', 'rotacion', 'devoluciones_clientes' => 'Código de producto',
         'cargue' => 'Prefijo-factura inicial-factura final',
         'mayor', 'resultados', 'patrimonio', 'situacion', 'flujo_efectivo', 'comparativo', 'libro_inventario', 'comprobante_resumen', 'libro_comparativo', 'libro_comparativo_saldos', 'plan_cuentas' => 'Prefijo de cuenta',
         'recaudos_tesoreria', 'relacion_terceros', 'retencion_fuente', 'retencion_iva', 'retencion_ica' => 'Documento del tercero',
         'compras_grupo' => 'Código de grupo contable',
-        'compras_fecha' => 'Documento del proveedor',
+        'compras_fecha', 'compras_proveedor', 'cxp_edades' => 'Documento del proveedor',
         'consecutivos' => 'Tipo de comprobante',
+        'comision_tecnicos' => 'Documento del técnico',
         'libro', 'prueba', 'balance', 'presupuesto_ejecucion' => 'Prefijo de cuenta',
         'pagos' => 'Documento del proveedor',
         'banco_revision' => 'Cuenta contable',
@@ -292,7 +310,7 @@ if ($route === '/informes' && $method === 'GET') {
     if (($use_from && !report_date($from)) || ($use_to && !report_date($to))
         || ($use_from && $from > $to) || ($kind === 'prueba' && substr($from, 0, 4) !== substr($to, 0, 4))) {
         $error = 'Período no válido.';
-    } elseif (text_len($code) > 20 || array_filter($filters, static fn($value) => text_len($value) > 20)) {
+    } elseif (text_len($code) > $code_max || array_filter($filters, static fn($value) => text_len($value) > 20)) {
         $error = 'Código no válido.';
     } elseif ($kind === 'banco_revision' && $code === '') {
         $error = 'Indique la cuenta contable.';
@@ -300,13 +318,18 @@ if ($route === '/informes' && $method === 'GET') {
         $error = 'Indique el documento del cliente.';
     } elseif (in_array($kind, ['movimientos', 'impacto'], true) && $code === '') {
         $error = 'Indique el código del producto.';
-    } elseif ($kind === 'cargue' && !preg_match('/^[A-Za-z0-9]{1,5}-\d{1,10}-\d{1,10}$/', $code)) {
+    } elseif ($kind === 'cargue' && !preg_match('/^[A-Za-z0-9]{1,5}-(\d{1,10})-(\d{1,10})$/', $code, $invoice_range)) {
         $error = 'Use prefijo-factura inicial-factura final, por ejemplo 1-100-120.';
+    } elseif ($kind === 'cargue' && (int) $invoice_range[1] > (int) $invoice_range[2]) {
+        $error = 'La factura inicial no puede ser mayor que la final.';
     } else {
         $data = report_data(db_client(), $kind, $from ?: '1900-01-01', $to ?: $today->format('Y-m-d'), $code, $filters);
-        $too_many = count($data['filas']) > REPORT_ROWS;
+        $source_limit = !empty($data['limite_origen']);
+        $too_many = $source_limit || count($data['filas']) > REPORT_ROWS;
         if ($too_many) {
-            $error = 'El informe supera 30.000 filas. Ajuste los filtros.';
+            $error = $source_limit
+                ? 'Hay más de 30.000 compras por agrupar. Ajuste los filtros.'
+                : 'El informe supera 30.000 filas. Ajuste los filtros.';
             $data = null;
         }
     }
@@ -335,7 +358,16 @@ if ($route === '/informes' && $method === 'GET') {
         echo $content;
         exit;
     }
-    view('accounting/reports_page', compact('options', 'kind', 'use_code', 'use_from', 'use_to', 'from', 'to', 'code', 'code_label', 'query', 'data', 'error', 'too_many', 'filter_labels', 'filters'));
+    $reminder = null;
+    if (in_array($kind, ['cartera_edades', 'estado_cuenta'], true) && $code !== '' && $error === null && perm('informes', 'imprimir')) {
+        require_once __DIR__ . '/../app/accounting/reminder.php';
+        $overdue = reminder_overdue(db_client(), $code);
+        if ($overdue) {
+            $reminder = ['count' => count($overdue), 'total' => array_sum(array_column($overdue, 'saldo')),
+                'email' => reminder_customer(db_client(), $code)['correo'], 'mail' => connector_mail_config() !== null];
+        }
+    }
+    view('accounting/reports_page', compact('reminder', 'options', 'kind', 'use_code', 'use_from', 'use_to', 'code_max', 'from', 'to', 'code', 'code_label', 'query', 'data', 'error', 'too_many', 'filter_labels', 'filters'));
     exit;
 }
 
@@ -429,6 +461,8 @@ if (isset($new_routes[$route])) {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
             $prior = $_POST;
+        } elseif ($fresh_item['modulo'] === 'cotizaciones' && ($_POST['cotizacion_completa'] ?? '') !== '1') {
+            $error = 'La cotización llegó incompleta. Vuelva a ingresar los ítems y envíela de nuevo.';
         } else {
             $r = $fresh_item['guardar'](db_client(), $u['usuario'], $_POST);
             if (isset($r['claves'])) {
@@ -746,8 +780,9 @@ if ($route === '/modulo/inventario/conteo') {
     $bd = db_client();
     $error = null;
     $options = movement_options($bd);
-    $warehouse = field($_GET['bodega'] ?? $_POST['bodega'] ?? '') ?: '00';
-    $prefix = field($_GET['prefijo_codigo'] ?? '');
+    $warehouse = field($_GET['bodega'] ?? $_POST['bodega'] ?? '');
+    $warehouse = $warehouse === '' ? '00' : $warehouse;
+    $prefix = field($_GET['prefijo_codigo'] ?? $_POST['prefijo_codigo'] ?? '');
     if ($method === 'POST') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
@@ -788,6 +823,13 @@ if ($route === '/modulo/productos/precios') {
     }
     view('products/form_prices', ['u' => $u, 'module' => $module, 'prior' => $_POST, 'error' => $error, 'result' => $result,
         'lists' => $bd->query('SELECT DISTINCT T630Codigo FROM T630LISTAVALORES ORDER BY CAST(T630Codigo AS UNSIGNED)')->fetchAll(PDO::FETCH_COLUMN)]);
+    exit;
+}
+
+if ($route === '/modulo/productos/etiquetas' && $method === 'GET') {
+    perm('productos', 'grabar') || fail(403, 'Prohibido');
+    require __DIR__ . '/../app/products/labels.php';
+    labels_page(db_client());
     exit;
 }
 
@@ -890,6 +932,20 @@ if (extra_enabled('registro') && preg_match('#^/modulo/(tablas|horarios|mantenim
 }
 
 // New or edited work order. Only an editor writes.
+if (extra_enabled('taller') && $route === '/modulo/ordenes_trabajo/tecnicos') {
+    perm('ordenes_trabajo', 'grabar') || fail(403, 'Prohibido');
+    if ($method === 'POST') {
+        csrf_valid() || fail(403, 'Sesión caducada. Recargue la página.');
+        $r = ($_POST['accion'] ?? '') === 'quitar' ? svctech_delete(db_client(), $u['usuario'], field($_POST['nit'] ?? ''))
+            : svctech_save(db_client(), $u['usuario'], field($_POST['nit'] ?? ''), field($_POST['porcentaje'] ?? ''));
+        $_SESSION['aviso'] = $r['ok'] ?? $r['error'];
+        redirect('/modulo/ordenes_trabajo/tecnicos');
+    }
+    $module = current(array_filter($modules, static fn($x) => $x['id'] === 'ordenes_trabajo'));
+    view('extras/service/technicians_page', ['u' => $u, 'module' => $module, 'technicians' => svctech_list(db_client())]);
+    exit;
+}
+
 if (extra_enabled('taller') && ($route === '/modulo/ordenes_trabajo/nuevo' || $route === '/modulo/ordenes_trabajo/editar')) {
     perm('ordenes_trabajo', 'grabar') || fail(403, 'Prohibido');
     $module = current(array_filter($modules, static fn($x) => $x['id'] === 'ordenes_trabajo'));
@@ -911,6 +967,9 @@ if (extra_enabled('taller') && ($route === '/modulo/ordenes_trabajo/nuevo' || $r
                 'valor' => array_column($order['lineas'], 'T647Valor'), 'descuento' => array_column($order['lineas'], 'T647Descuento'),
                 'observacion' => array_column($order['lineas'], 'T647Observacion'),
             ];
+            $assigned = svctech_order(db_client(), $number);
+            $prior['tecnico'] = $assigned['nit'] ?? '';
+            $prior['porcentaje_tecnico'] = $assigned['porcentaje'] ?? '';
         }
     }
     if ($method === 'POST') {
@@ -927,7 +986,13 @@ if (extra_enabled('taller') && ($route === '/modulo/ordenes_trabajo/nuevo' || $r
         $prior = $_POST;
     }
     $sellers = doc_options(db_client(), 'T604FACTURA', 'T604Prefijo')['vendedores'];
-    view('extras/service/form_svcorder', ['u' => $u, 'module' => $module, 'prior' => $prior, 'error' => $error, 'number' => $number, 'sellers' => $sellers]);
+    $technicians = svctech_list(db_client());
+    // The technician of the order stays selectable after leaving the list
+    $assigned = $number === null ? null : svctech_order(db_client(), $number);
+    if ($assigned !== null && !in_array($assigned['nit'], array_column($technicians, 'nit'), true)) {
+        $technicians[] = ['nit' => $assigned['nit'], 'porcentaje' => $assigned['porcentaje'], 'nombre' => $assigned['nit']];
+    }
+    view('extras/service/form_svcorder', ['technicians' => $technicians, 'u' => $u, 'module' => $module, 'prior' => $prior, 'error' => $error, 'number' => $number, 'sellers' => $sellers]);
     exit;
 }
 
@@ -1275,6 +1340,9 @@ if ($route === '/modulo/compras/nuevo' || $route === '/modulo/pedidos/nuevo') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
             $prior = $_POST;
+        } elseif (!$order_doc && ($_POST['compra_completa'] ?? '') !== '1') {
+            $error = 'La compra llegó incompleta. No se guardó. Vuelva a cargar el formulario.';
+            $prior = $_POST;
         } else {
             if (!$order_doc && field($_POST['solicitud'] ?? '') !== '') {
                 perm('solicitudes') || fail(403, 'Prohibido');
@@ -1357,6 +1425,8 @@ if ($route === '/modulo/facturas/devolucion') {
     view('invoices/form_creditnote', [
         'u' => $u, 'module' => $module, 'options' => doc_options(db_client(), 'T604FACTURA', 'T604Prefijo'),
         'invoice' => $invoice, 'lines' => $lines, 'q' => $q, 'prior' => $prior, 'error' => $error,
+        'keep_balance' => $invoice && $invoice['credito'] !== 'S' && empty($invoice['paga_bono'])
+            && creditnote_balance_code(db_client(), company_code(db_client()), trim((string) $invoice['tercero'])) !== null,
     ]);
     exit;
 }

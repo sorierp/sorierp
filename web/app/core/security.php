@@ -7,7 +7,10 @@
 declare(strict_types=1);
 
 const PERMS = ['consultar' => 'Consultar', 'grabar' => 'Grabar / Modificar', 'borrar' => 'Borrar', 'imprimir' => 'Imprimir', 'reimprimir' => 'Reimprimir',
-    'anular' => 'Anular', 'bodega' => 'Cambiar bodega', 'lista' => 'Cambiar lista de valor'];
+    'anular' => 'Anular', 'bodega' => 'Cambiar bodega', 'lista' => 'Cambiar lista de valor',
+    'precio' => 'Cambiar precio en POS', 'descuento' => 'Dar descuento en POS'];
+// Permissions that only exist in one module and are never given without a group
+const PERMS_ONLY = ['precio' => 'pos', 'descuento' => 'pos'];
 // Permissions and modules of the previous program (CPERMISOS and CMODULOS) and their Sori equivalent
 const LEGACY_PERMS = ['1' => 'consultar', '2' => 'grabar', '3' => 'borrar', '4' => 'imprimir', '41' => 'reimprimir', '26' => 'anular', '43' => 'bodega', '44' => 'lista'];
 const LEGACY_MODULES = ['12' => ['terceros'], '603' => ['productos'], '604' => ['facturas'], '6041' => ['facturas'], '6042' => ['facturas'], '6111' => ['facturas'],
@@ -48,8 +51,8 @@ function perm_user(): array
         }
         return $permissions;
     }
-    // Without groups: the editor can do everything; the rest view and print
-    $actions = $u['rol'] === 'editor' ? array_keys(PERMS) : ['consultar', 'imprimir', 'reimprimir'];
+    // Without groups: the editor can do everything except the PERMS_ONLY ones; the rest view and print
+    $actions = $u['rol'] === 'editor' ? array_keys(array_diff_key(PERMS, PERMS_ONLY)) : ['consultar', 'imprimir', 'reimprimir'];
     return $permissions = ['*' => array_fill_keys($actions, true)];
 }
 

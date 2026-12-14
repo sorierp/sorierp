@@ -57,6 +57,7 @@ $registry_row = static function (string $item_code, string $quantity, string $va
     <form method="post" action="<?= e($document['ruta']) ?>" id="documento">
         <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
         <?php if (!empty($o['remision'])): ?><input type="hidden" name="remision" value="<?= e((string) $o['remision']) ?>"><?php endif; ?>
+        <?php if (!empty($o['cotizacion'])): ?><input type="hidden" name="cotizacion" value="<?= e((string) $o['cotizacion']) ?>"><?php endif; ?>
         <?php if (!empty($o['orden_trabajo'])): ?><input type="hidden" name="orden_trabajo" value="<?= e((string) $o['orden_trabajo']) ?>"><?php endif; ?>
         <div class="form-grid">
             <?php if (empty($document['remision'])): ?>
@@ -179,6 +180,7 @@ $registry_row = static function (string $item_code, string $quantity, string $va
             <span class="dim"><?= e('Los totales se calculan de nuevo al guardar.') ?></span>
         </p>
         <button type="submit" class="btn-principal"><?= e($document['button']) ?></button>
+        <?php if ($module['id'] === 'cotizaciones'): ?><input type="hidden" name="cotizacion_completa" value="1"><?php endif; ?>
     </form>
 </div>
 <script src="/resources/document.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/document.js') ?>"></script>

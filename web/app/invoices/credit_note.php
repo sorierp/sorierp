@@ -10,7 +10,7 @@ declare(strict_types=1);
 function returned_sql(string $alias): string
 {
     return '(SELECT ROUND(COALESCE(SUM(' . num_sql('h.T611ValorTtFactura') . "), 0), 2) FROM T611DOCUMENTO h
-             WHERE h.T611CodEmpresa = $alias.T604CodEmpresa AND h.T611TipoTransaccion = '6' AND h.T611Anular <> 'S'
+             WHERE h.T611CodEmpresa = $alias.T604CodEmpresa AND h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S'
                AND h.T611Prefijo = $alias.T604Prefijo AND h.T611NumFactura = $alias.T604NumFactura)";
 }
 
@@ -26,7 +26,7 @@ function creditnote_lines(PDO $bd, string $company_id, string $doc_prefix, strin
                 (SELECT COALESCE(SUM(' . num_sql('m.T612Cantidad') . "), 0) FROM T612MOVIMIENTO m
                    JOIN T611DOCUMENTO h ON h.T611CodEmpresa = m.T612CodEmpresa AND h.T611Agno = m.T612Agno
                         AND h.T611TipoTransaccion = m.T612TipoTransaccion AND h.T611NumeroDoc = m.T612NumeroDoc
-                  WHERE h.T611TipoTransaccion = '6' AND h.T611Anular <> 'S' AND h.T611CodEmpresa = d.T605CodEmpresa
+                  WHERE h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S' AND h.T611CodEmpresa = d.T605CodEmpresa
                     AND h.T611Prefijo = d.T605Prefijo AND h.T611NumFactura = d.T605NumFactura AND m.T612CodArticulo = d.T605CodConcepto) AS devuelto
          FROM T605FACTURADETALLE d WHERE d.T605CodEmpresa = ? AND d.T605Prefijo = ? AND d.T605NumFactura = ?
          ORDER BY CAST(d.T605Consecutivo AS UNSIGNED)"
@@ -38,7 +38,7 @@ function creditnote_lines(PDO $bd, string $company_id, string $doc_prefix, strin
 // Accounting document of a return. The setup row is chosen by year, accounting group and the return
 // prefix (process 1, transaction 6). The debit side is the sales returns account and the tax of each rate;
 // the credit side is the payment method, with the return number on the line.
-function creditnote_post(PDO $bd, string $company_id, array $f, array $lines, string $num, string $payment, bool $credit, DateTimeImmutable $d, ?array $bonus_refund = null): void
+function creditnote_post(PDO $bd, string $company_id, array $f, array $lines, string $num, string $payment, bool $credit, DateTimeImmutable $d, ?array $bonus_refund = null, ?array $balance = null): void
 {
     $year = $d->format('Y');
     $date = $d->format('d/m/Y');
@@ -87,7 +87,7 @@ function creditnote_post(PDO $bd, string $company_id, array $f, array $lines, st
         // The account that returns the money: credit, card or cash
         $col = $credit ? 'T620Credito' : ($payment === PAY_BANK ? 'T620Banco' : ($payment === PAY_CASH ? 'T620Caja' : null));
         $account = $col === null ? '' : trim((string) $c[$col]);
-        if ($bonus_refund === null && ($account === '' || ($credit_account !== null && $credit_account !== $account))) {
+        if ($bonus_refund === null && $balance === null && ($account === '' || ($credit_account !== null && $credit_account !== $account))) {
             throw new DocError('La forma de pago no tiene una cuenta contable verificada.');
         }
         $credit_account = $account;
@@ -102,7 +102,7 @@ function creditnote_post(PDO $bd, string $company_id, array $f, array $lines, st
         }
     }
     $expected = $bonus_refund['total']
-        ?? round(array_sum(array_map(static fn(array $l): float => $l['cantidad'] * $l['base'] + $l['iva'], $lines)), 2);
+        ?? round(array_sum(array_map(static fn(array $l): float => $l['cantidad'] * $l['base'] + $l['iva'], $lines)) + HALF_CENT, 2);
     if ($entry_lines) {
         $adjustment = round($expected - $total, 2);
         if ($adjustment !== 0.0) {
@@ -129,6 +129,9 @@ function creditnote_post(PDO $bd, string $company_id, array $f, array $lines, st
         if ($bonus_refund['restante'] > 0) {
             $entry_lines[] = [$bonus_refund['cuentas']['dinero'], 0.0, $bonus_refund['restante'], ' ', $num];
         }
+    } elseif ($entry_lines && $balance !== null) {
+        // The money stays with the business, owed to the customer
+        $entry_lines[] = [$balance['cuenta'], 0.0, $total, $balance['bono'], $num];
     } elseif ($entry_lines) {
         $entry_lines[] = [$credit_account, 0.0, $total, ' ', $num];
     } else {
@@ -140,6 +143,23 @@ function creditnote_post(PDO $bd, string $company_id, array $f, array $lines, st
         $rows[] = ['cta' => $l[0], 'debit' => num_legacy((float) $l[1], 2), 'credit' => num_legacy((float) $l[2], 2), 'nit' => $f['tercero'], 'ref' => $l[3], 'sub' => $l[4]];
     }
     post_document($bd, $company_id, $year, $document_type, $num, $date, 'FACTURACIO', ' ', ' ', $rows);
+}
+
+// Payment code of the vouchers when a return can stay as a balance for this customer, else null.
+// It takes a registered customer other than the walk-in one of the point of sale.
+function creditnote_balance_code(PDO $bd, string $company_id, string $customer): ?string
+{
+    // It creates a voucher, so it takes the same permission as issuing one, and the generic final consumer has no balance
+    if (!perm('bonos', 'grabar') || $customer === '222222222222' || expense_one($bd, "SELECT 1 FROM T13TERCEROPORTIPO WHERE T13CodEmpresa = ? AND T13Nit = ? AND T13CodTipoTer = '1'",
+        [$company_id, $customer]) === null) {
+        return null;
+    }
+    if (extra_enabled('pos') && expense_one($bd, 'SELECT 1 FROM SORI_POS_CONFIG WHERE Empresa = ? AND Tercero = ?', [$company_id, $customer]) !== null) {
+        return null;
+    }
+    $codes = $bd->query('SELECT T616Codigo FROM T616TIPOFORMAPAGO WHERE T616Codigo IN ' . bonus_payment_codes_sql()
+        . " AND T616Cartera = 'N' LIMIT 2")->fetchAll(PDO::FETCH_COLUMN);
+    return count($codes) === 1 ? (string) $codes[0] : null;
 }
 
 // Save a customer return. One transaction: if anything fails, nothing is saved.
@@ -163,6 +183,12 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
     }
     if ($d > new DateTimeImmutable('today')) {
         return ['error' => 'La fecha no puede ser futura.'];
+    }
+    // 'saldo' keeps the value as a voucher for the customer instead of giving money back
+    $keep_balance = $payment === 'saldo';
+    if ($keep_balance) {
+        $payment = (string) $bd->query('SELECT T616Codigo FROM T616TIPOFORMAPAGO WHERE T616Codigo IN ' . bonus_payment_codes_sql()
+            . " AND T616Cartera = 'N' LIMIT 1")->fetchColumn();
     }
     $st = $bd->prepare('SELECT T616DiasInc, T616Cartera FROM T616TIPOFORMAPAGO WHERE T616Codigo = ?');
     $st->execute([$payment]);
@@ -196,6 +222,14 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
         if ($f['anulado_flag'] === 'S') {
             $bd->rollBack();
             return ['error' => 'La factura está anulada.'];
+        }
+        $account = $keep_balance ? customer_balance_account($bd, $company_id, $d->format('Y')) : null;
+        if ($keep_balance && ($f['credito'] === 'S' || !empty($header_row['paga_bono']) || !$online
+            || creditnote_balance_code($bd, $company_id, (string) $header_row['T604CodTercero']) === null
+            || $account === null)) {
+            $bd->rollBack();
+            return ['error' => 'No se puede dejar saldo a favor: se necesita un cliente registrado, una venta pagada, '
+                . 'contabilización en línea, permiso para crear bonos y una subcuenta de ' . CUSTOMER_BALANCE_ACCOUNT . '.'];
         }
         // A return of a credit invoice lowers the debt, whatever the form sent
         if ($f['credito'] === 'S') {
@@ -247,7 +281,7 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
         $st = $bd->prepare("SELECT m.T612CodArticulo AS codigo_articulo, m.T612ValorVenta AS valor, m.T612Cantidad AS cantidad, m.T612CodCentro AS bodega FROM T612MOVIMIENTO m
             JOIN T611DOCUMENTO h ON h.T611CodEmpresa = m.T612CodEmpresa AND h.T611Agno = m.T612Agno
                  AND h.T611TipoTransaccion = m.T612TipoTransaccion AND h.T611NumeroDoc = m.T612NumeroDoc
-            WHERE h.T611TipoTransaccion = '6' AND h.T611Anular <> 'S' AND h.T611CodEmpresa = ? AND h.T611Prefijo = ? AND h.T611NumFactura = ?");
+            WHERE h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S' AND h.T611CodEmpresa = ? AND h.T611Prefijo = ? AND h.T611NumFactura = ?");
         $st->execute([$company_id, $doc_prefix, $invoice_num]);
         foreach ($st->fetchAll() as $r) {
             $k = $price_key($r['codigo_articulo'], $r['valor'], $r['bodega']);
@@ -280,7 +314,7 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
             $base = (float) $l['valor'];
             $rate = (float) $l['tarifa'];
             $lines[] = [
-                'codigo_articulo' => $l['codigo_articulo'], 'cantidad' => $quantity, 'base' => $base, 'tarifa' => $rate, 'iva' => round($quantity * $base * $rate / 100, 2),
+                'codigo_articulo' => $l['codigo_articulo'], 'cantidad' => $quantity, 'base' => $base, 'tarifa' => $rate, 'iva' => round((float) $l['iva'] * $quantity / (float) $l['cantidad'], 6),
                 'costo' => max(0.0, (float) $l['costo']), 'bodega' => $l['bodega'] === '' ? '00' : $l['bodega'], 'tipo' => trim((string) $l['tipo']),
             ];
         }
@@ -307,7 +341,7 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
                     break;
                 }
             }
-            $value = $fully_returned ? round((float) $f['total'] - $f['devuelto'], 2) : round($base_total + $vat_total, 2);
+            $value = $fully_returned ? round((float) $f['total'] - $f['devuelto'], 2) : round($base_total + $vat_total + HALF_CENT, 2);
             $bonus_refund = bonus_invoice_refund($bd, $company_id, $doc_prefix, $invoice_num, $header_row, $d, $value);
             $payment = $bonus_refund['pago'];
         }
@@ -354,7 +388,7 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
             $mov = [
                 'T612CodEmpresa' => $company_id, 'T612Agno' => $year, 'T612TipoTransaccion' => '6', 'T612NumeroDoc' => $num, 'T612CodArticulo' => $l['codigo_articulo'],
                 'T612Cantidad' => num_legacy($l['cantidad'], 4), 'T612ValorArticulo' => num_legacy($l['costo'], 4), 'T612ValorDescuento' => '0',
-                'T612ValorIVA' => num_legacy($l['iva'], 2), 'T612SubCodConcepto' => ' ', 'T612Consecutivo' => (string) ($i + 1),
+                'T612ValorIVA' => num_legacy($l['iva'], 6), 'T612SubCodConcepto' => ' ', 'T612Consecutivo' => (string) ($i + 1),
                 'T612CodCentro' => $l['bodega'], 'T612PorcIVA' => num_legacy($l['tarifa'], 2), 'T612Digita' => $typed_by,
                 'T612ValorVenta' => num_legacy($l['base'], 4), 'T612CodMetro2' => ' ', 'T612NumMetro2' => ' ', 'T612ValorFlete' => '0',
                 'T612ValorVentaAct' => '0', 'T612FechaVence' => '01/01/1900', 'T612Lote' => ' ', 'T612ValorBaseCafe' => '0',
@@ -367,8 +401,23 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
 
         stock_in($bd, $company_id, $lines);
         $notice = null;
+        $balance = null;
+        if ($keep_balance) {
+            // A locking read: the company lock is held, but this transaction may have an older snapshot
+            $balance_bonus = (string) (1 + (int) expense_one($bd, 'SELECT MAX(CAST(T709Numero AS UNSIGNED)) FROM T709BONO WHERE T709CodEmpresa = ? FOR UPDATE', [$company_id]));
+            if (strlen($balance_bonus) > 5) {
+                throw new DocError('Se agotó la numeración de bonos.');
+            }
+            $value = round($base_total + $vat_total + HALF_CENT, 2);
+            $bd->prepare("INSERT INTO T709BONO (T709CodEmpresa,T709Numero,T709Fecha,T709Hora,T709Tipo,T709Valor,T709Usuario,T709CodCliente)
+                VALUES (?,?,?,?,'PREPAGADO',?,?,?)")->execute([$company_id, $balance_bonus, $date, date('H:i:s'), num_legacy($value, 2), $typed_by, $f['tercero']]);
+            $bd->prepare('INSERT INTO SORI_BONOSALDO (Empresa, Bono, Agno, Devolucion, Cuenta) VALUES (?,?,?,?,?)')
+                ->execute([$company_id, $balance_bonus, $year, $num, $account]);
+            $balance = ['bono' => $balance_bonus, 'cuenta' => $account];
+            $notice = 'La devolución quedó registrada. Se creó el bono ' . $balance_bonus . ' por ' . num_format($value, 2) . ' a favor de ' . $f['nombre'] . '.';
+        }
         if ($online) {
-            creditnote_post($bd, $company_id, $f, $lines, $num, $payment, $payment_row['T616Cartera'] === 'S', $d, $bonus_refund);
+            creditnote_post($bd, $company_id, $f, $lines, $num, $payment, $payment_row['T616Cartera'] === 'S', $d, $bonus_refund, $balance);
         }
         if ($bonus_refund !== null) {
             $bd->prepare('INSERT INTO SORI_BONOREINTEGRO (Empresa, Agno, Numero, Bono, Importe) VALUES (?,?,?,?,?)')

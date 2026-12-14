@@ -193,6 +193,7 @@ check_sources() {
                        "${web_src}/app/accounting/report_export.php" \
                        "${web_src}/app/accounting/reports.php" \
                        "${web_src}/app/accounting/reports_page.php" \
+                       "${web_src}/app/accounting/reminder.php" \
                        "${web_src}/app/contacts/contact.php" \
                        "${web_src}/app/contacts/form_contact.php" \
                        "${web_src}/app/company/form_company.php" \
@@ -222,14 +223,23 @@ check_sources() {
                        "${web_src}/app/extras/pos/logic.php" \
                        "${web_src}/app/extras/pos/page.php" \
                        "${web_src}/app/extras/pos/receipt.php" \
+                       "${web_src}/app/extras/pos/tables.php" \
+                       "${web_src}/app/extras/pos/tips.php" \
                        "${web_src}/app/extras/pos/routes.php" \
+                       "${web_src}/app/extras/pos/history.php" \
+                       "${web_src}/app/extras/pos/layaway.php" \
+                       "${web_src}/app/extras/pos/layaways.php" \
+                       "${web_src}/app/extras/pos/receipt_mail.php" \
+                       "${web_src}/app/extras/pos/vouchers.php" \
                        "${web_src}/app/extras/hotel/logic.php" \
                        "${web_src}/app/extras/hotel/page.php" \
                        "${web_src}/app/extras/hotel/routes.php" \
+                       "${web_src}/app/extras/payroll/advance.php" \
                        "${web_src}/app/extras/payroll/logic.php" \
                        "${web_src}/app/extras/payroll/page.php" \
                        "${web_src}/app/extras/payroll/receipt.php" \
                        "${web_src}/app/extras/payroll/routes.php" \
+                       "${web_src}/app/extras/payroll/voucher_print.php" \
                        "${web_src}/app/inventory/form_count.php" \
                        "${web_src}/app/inventory/form_movement.php" \
                        "${web_src}/app/inventory/movement.php" \
@@ -244,6 +254,7 @@ check_sources() {
                        "${web_src}/app/payments/payment.php" \
                        "${web_src}/app/products/form_product.php" \
                        "${web_src}/app/products/form_prices.php" \
+                       "${web_src}/app/products/labels.php" \
                        "${web_src}/app/products/form_recipe.php" \
                        "${web_src}/app/products/recipe.php" \
                        "${web_src}/app/products/product.php" \
@@ -259,6 +270,8 @@ check_sources() {
                        "${web_src}/app/extras/registry/registry.php" \
                        "${web_src}/app/extras/service/form_svcorder.php" \
                        "${web_src}/app/extras/service/service_order.php" \
+                       "${web_src}/app/extras/service/technician.php" \
+                       "${web_src}/app/extras/service/technicians_page.php" \
                        "${web_src}/public/index.php" \
                        "${web_src}/public/img/icons/"{address-book,arrow-trend-down,ban,boxes-stacked}.svg \
                        "${web_src}/public/img/icons/"{building-columns,calculator,calendar-days,cart-shopping}.svg \
@@ -373,7 +386,7 @@ write_connectors_env() {
 # Electronic invoicing provider (factus; facture and comfiar are pending); empty keeps it off
 PROVIDER=
 # =============================================================================
-# Mail Worker that sends the POS receipt by email; empty keeps the button off
+# Mail Worker that sends the POS receipt and payment reminders; empty keeps it off
 MAIL_URL=
 MAIL_KEY=
 # =============================================================================
@@ -399,12 +412,20 @@ Listen 127.0.0.1:${ui_port}
     <IfModule mod_php.c>
         php_admin_flag display_errors off
         php_admin_flag expose_php off
+        php_admin_value max_input_vars 2000
     </IfModule>
     ErrorLog \${APACHE_LOG_DIR}/sori-error.log
     CustomLog \${APACHE_LOG_DIR}/sori-access.log combined
 </VirtualHost>
 EOF
     info "sori.conf written"
+}
+
+ensure_vhost_input_limit() {
+    if ! grep -Eq '^[[:space:]]*php_(admin_)?value[[:space:]]+max_input_vars[[:space:]]' "$vhost_file"; then
+        sed -i '/^[[:space:]]*<IfModule mod_php\.c>[[:space:]]*$/a\        php_admin_value max_input_vars 2000' "$vhost_file" \
+            || abort "cannot update PHP input limit in sori.conf -abort"
+    fi
 }
 
 reload_apache() {
@@ -565,6 +586,7 @@ do_update() {
         mariadb "$client_db" < "${db_src}/tables.sql" \
             || abort "cannot update the tables of $client_db -abort"
     done <<< "$client_dbs"
+    ensure_vhost_input_limit
     a2ensite sori >/dev/null || abort "cannot enable the site -abort"
     reload_apache
     info "sori updated"
@@ -639,9 +661,12 @@ do_demo() {
     is_installed || abort "SORI is not installed; use --install first -abort"
     [ -f "${script_dir}/bd/demo.mdb" ] || abort "bd/demo.mdb not found -abort"
     info "loading the demo company"
-    php "${install_dir}/tools/sori_imp.php" --client demo --name "Empresa Demo" \
-        --source "${script_dir}/bd/demo.mdb" --replace \
-        || abort "cannot load the demo company -abort"
+    # Only the sign in data is shown; the importer output is printed when it fails
+    local demo_output
+    demo_output=$(php "${install_dir}/tools/sori_imp.php" --client demo --name "Empresa Demo" \
+        --source "${script_dir}/bd/demo.mdb" --replace) \
+        || { printf '%s\n' "$demo_output" >&2; abort "cannot load the demo company -abort"; }
+    printf '%s\n' "$demo_output" | sed -n '/password is unchanged$/p; /^Client user:/,$p'
     info "demo loaded; sign in with the user demo"
 }
 

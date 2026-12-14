@@ -72,16 +72,17 @@
 
     <?php if ($group_edit): ?>
         <h3><?= e('Permisos del grupo') ?></h3>
+        <?php $shown = array_filter(PERMS, static fn($code) => !isset(PERMS_ONLY[$code]) || isset($perm_modules[PERMS_ONLY[$code]]), ARRAY_FILTER_USE_KEY); ?>
         <form method="post" action="/seguridad?grupo=<?= (int) $group_edit ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>"><input type="hidden" name="accion" value="grupo_permisos"><input type="hidden" name="id" value="<?= (int) $group_edit ?>">
             <div class="table-wrap">
             <table class="content-table">
-                <thead><tr><th><?= e('Módulo') ?></th><?php foreach (PERMS as $label): ?><th><?= e($label) ?></th><?php endforeach; ?></tr></thead>
+                <thead><tr><th><?= e('Módulo') ?></th><?php foreach ($shown as $label): ?><th><?= e($label) ?></th><?php endforeach; ?></tr></thead>
                 <tbody>
                 <?php foreach ($perm_modules as $id => $name): ?>
                     <tr><td><?= e($name) ?></td>
-                    <?php foreach (PERMS as $code => $_): ?>
-                        <td><input type="checkbox" name="p[<?= e($id) ?>][<?= e($code) ?>]" value="1"<?= !empty($permissions_edit[$id][$code]) ? ' checked' : '' ?>></td>
+                    <?php foreach ($shown as $code => $_): ?>
+                        <td><?php if ((PERMS_ONLY[$code] ?? $id) === $id): ?><input type="checkbox" name="p[<?= e($id) ?>][<?= e($code) ?>]" value="1"<?= !empty($permissions_edit[$id][$code]) ? ' checked' : '' ?>><?php endif; ?></td>
                     <?php endforeach; ?>
                     </tr>
                 <?php endforeach; ?>

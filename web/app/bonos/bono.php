@@ -3,6 +3,18 @@
 // FILE: app/bonos/bono.php
 declare(strict_types=1);
 
+// Customer advances: what the business owes a customer who left a balance
+const CUSTOMER_BALANCE_ACCOUNT = '280505';
+
+// The first account of customer advances that takes movements in that year, or null
+function customer_balance_account(PDO $bd, string $company, string $year): ?string
+{
+    $st = $bd->prepare("SELECT T100CodCta FROM T100CUENTA WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100CodCta LIKE ? AND T100Movimiento = 'S' ORDER BY T100CodCta LIMIT 1");
+    $st->execute([$company, $year, CUSTOMER_BALANCE_ACCOUNT . '%']);
+    $account = $st->fetchColumn();
+    return $account === false ? null : (string) $account;
+}
+
 function bonus_issue(PDO $bd, string $user, array $input): array
 {
     $company = company_code($bd);
@@ -23,7 +35,8 @@ function bonus_issue(PDO $bd, string $user, array $input): array
     }
     $bank = field($input['cuenta'] ?? '');
     $liability = field($input['pasivo'] ?? '');
-    $center = field($input['centro'] ?? '') ?: '00';
+    $center = field($input['centro'] ?? '');
+    $center = $center === '' ? '00' : $center;
     if (!str_starts_with($bank, '11') || !expense_account_ok($bd, $year, $bank)
         || !str_starts_with($liability, '2') || !expense_account_ok($bd, $year, $liability)) {
         return ['error' => 'Indique cuentas de movimiento válidas de caja o banco y de pasivo.'];
@@ -35,6 +48,9 @@ function bonus_issue(PDO $bd, string $user, array $input): array
     $cents = accounting_cents(field($input['valor'] ?? ''));
     if ($cents === null || $cents <= 0) {
         return ['error' => 'Indique un valor mayor que cero con hasta dos decimales.'];
+    }
+    if ($cents > MONEY_MAX * 100) {
+        return ['error' => 'El valor del bono supera ' . MONEY_LIMIT . '.'];
     }
     $value = num_legacy($cents / 100, 2);
     $user = substr($user, 0, 20);
@@ -77,12 +93,12 @@ function bonus_applied_sql(): string
                 THEN $first ELSE 0 END
                 + CASE WHEN f.T604NumAbono2 = b.T709Numero AND f.T604CodFormaPago2 IN $codes
                 THEN $second ELSE 0 END), 0)
-        FROM T604FACTURA f WHERE f.T604CodEmpresa = b.T709CodEmpresa AND f.T604Cancelado = 'N'
+        FROM T604FACTURA f WHERE f.T604CodEmpresa = b.T709CodEmpresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
         AND (f.T604NumAbono1 = b.T709Numero OR f.T604NumAbono2 = b.T709Numero))
         - (SELECT COALESCE(SUM(r.Importe), 0) FROM SORI_BONOREINTEGRO r
            JOIN T611DOCUMENTO h ON h.T611CodEmpresa = r.Empresa AND h.T611Agno = r.Agno
              AND h.T611NumeroDoc = r.Numero AND h.T611TipoTransaccion = '6'
-           WHERE r.Empresa = b.T709CodEmpresa AND r.Bono = b.T709Numero AND h.T611Anular <> 'S'))";
+           WHERE r.Empresa = b.T709CodEmpresa AND r.Bono = b.T709Numero AND COALESCE(h.T611Anular, 'N') <> 'S'))";
 }
 
 // The invoice transaction is open and has locked the company's posting period.
@@ -118,14 +134,20 @@ function bonus_for_invoice(PDO $bd, array $invoice, string $number, string $inpu
     if (round((float) $bonus['T709Valor'] - (float) $st->fetchColumn(), 2) < $value) {
         throw new DocError('El saldo disponible del bono es insuficiente.');
     }
-    $st = $bd->prepare("SELECT m.T106CodCta FROM T104DOCUMENTO h JOIN T106MOVIMIENTO m
-        ON m.T106CodEmpresa = h.T104CodEmpresa AND m.T106Agno = h.T104Agno
-        AND m.T106CodTipoDoc = h.T104CodTipoDoc AND m.T106NumeroDoc = h.T104NumeroDoc
-        WHERE h.T104CodEmpresa = ? AND h.T104Agno = ? AND h.T104NumeroDoc = ?
-        AND h.T104Aplicacion = 'BONO' AND h.T104Anulado = 'N' AND m.T106CodCta LIKE '2%'
-        AND " . num_sql('m.T106ValorCredito') . ' = ? LIMIT 2');
-    $st->execute([$invoice['empresa_id'], $issued->format('Y'), $number, $bonus['T709Valor']]);
+    // A voucher left by a return records its account; an issued one is read from its own document
+    $st = $bd->prepare('SELECT Cuenta FROM SORI_BONOSALDO WHERE Empresa = ? AND Bono = ?');
+    $st->execute([$invoice['empresa_id'], $number]);
     $accounts = $st->fetchAll(PDO::FETCH_COLUMN);
+    if (!$accounts) {
+        $st = $bd->prepare("SELECT m.T106CodCta FROM T104DOCUMENTO h JOIN T106MOVIMIENTO m
+            ON m.T106CodEmpresa = h.T104CodEmpresa AND m.T106Agno = h.T104Agno
+            AND m.T106CodTipoDoc = h.T104CodTipoDoc AND m.T106NumeroDoc = h.T104NumeroDoc
+            WHERE h.T104CodEmpresa = ? AND h.T104Agno = ? AND h.T104NumeroDoc = ?
+            AND h.T104Aplicacion = 'BONO' AND h.T104Anulado = 'N' AND m.T106CodCta LIKE '2%'
+            AND " . num_sql('m.T106ValorCredito') . ' = ? LIMIT 2');
+        $st->execute([$invoice['empresa_id'], $issued->format('Y'), $number, $bonus['T709Valor']]);
+        $accounts = $st->fetchAll(PDO::FETCH_COLUMN);
+    }
     if (count($accounts) !== 1 || !expense_account_ok($bd, $invoice['d']->format('Y'), $accounts[0])) {
         throw new DocError('La cuenta de pasivo del bono no está disponible para este ejercicio.');
     }
@@ -177,7 +199,7 @@ function bonus_invoice_refund(PDO $bd, string $company, string $prefix, string $
             COALESCE(SUM(r.Importe), 0) AS bono
         FROM T611DOCUMENTO h LEFT JOIN SORI_BONOREINTEGRO r ON r.Empresa = h.T611CodEmpresa
             AND r.Agno = h.T611Agno AND r.Numero = h.T611NumeroDoc AND r.Bono = ?
-        WHERE h.T611CodEmpresa = ? AND h.T611TipoTransaccion = '6' AND h.T611Anular <> 'S'
+        WHERE h.T611CodEmpresa = ? AND h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S'
             AND h.T611Prefijo = ? AND h.T611NumFactura = ?");
     $st->execute([$bonus_number, $company, $prefix, $number]);
     $prior = $st->fetch();

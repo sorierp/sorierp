@@ -38,7 +38,7 @@ function remission_save(PDO $bd, string $typed_by, array $input): array
     // The common line checks are shared with the invoice; a delivery note has no prefix or payment method of its own
     $input['prefijo'] = (string) $bd->query('SELECT T629Codigo FROM T629PREFIJO ORDER BY CAST(T629Codigo AS UNSIGNED) LIMIT 1')->fetchColumn();
     $input['pago'] = (string) $bd->query('SELECT T616Codigo FROM T616TIPOFORMAPAGO ORDER BY CAST(T616Codigo AS UNSIGNED) LIMIT 1')->fetchColumn();
-    $v = doc_validate($bd, $input, $company_id, 'facturas');
+    $v = doc_validate($bd, $input, $company_id, 'remisiones');
     if (isset($v['error'])) {
         return $v;
     }
@@ -67,7 +67,7 @@ function remission_save(PDO $bd, string $typed_by, array $input): array
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($v['articulos'] as $i => $it) {
             $ins->execute([$company_id, $num, (string) ($i + 1), $it['codigo_articulo'], num_legacy($it['cantidad'], 2), num_legacy($it['base'], 4),
-                num_legacy($it['iva'], 2), num_legacy($it['tarifa'], 2), num_legacy($it['desc'], 2), $it['bodega'], num_legacy($it['costo'], 4)]);
+                num_legacy($it['iva'], 6), num_legacy($it['tarifa'], 2), num_legacy($it['desc'], 2), $it['bodega'], num_legacy($it['costo'], 4)]);
         }
         stock_out($bd, $company_id, $v['articulos']);
         audit($bd, $typed_by, 'REMISION ' . $num);
@@ -332,7 +332,7 @@ function remission_apply(PDO $bd, array &$v, array $input): ?string
         if (($prices[$it['codigo_articulo']] ??= $price) !== $price) {
             return 'El producto ' . $it['codigo_articulo'] . ' tiene precios distintos en las remisiones. Factúrelas por separado.';
         }
-        $vat = round($it['cantidad'] * $base * (float) $l['PorcIVA'] / 100, 2);
+        $vat = round((float) $l['ValorIVA'] * $it['cantidad'] / (float) $l['Cantidad'], 6);
         $desc = round((float) $l['Descuento'] * $it['cantidad'] / (float) $l['Cantidad'], 2);
         $v['articulos'][$i] = [...$it, 'base' => $base, 'iva' => $vat, 'desc' => $desc, 'tarifa' => (float) $l['PorcIVA'],
             'costo' => (float) $l['Costo'], 'bodega' => trim((string) $l['Bodega']), 'remision_numero' => $number, 'remision_linea' => $consec, 'tipo' => trim((string) $l['Tipo'])];
@@ -343,7 +343,7 @@ function remission_apply(PDO $bd, array &$v, array $input): ?string
     if (round($total, 2) > MONEY_MAX || round($total + $total_discount, 2) > MONEY_MAX) {
         return 'El total del documento supera ' . MONEY_LIMIT . '.';
     }
-    $v['total'] = round($total, 2);
+    $v['total'] = round($total + HALF_CENT, 2);
     $v['total_iva'] = $total_vat;
     $v['total_descuento'] = $total_discount;
     return null;

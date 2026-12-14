@@ -15,10 +15,24 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         ['facturas', '/modulo/facturas', 'Anular o reimprimir ventas'], ['cobros', '/modulo/cobros', 'Cobros y abonos'], ['informes', $report('ventas_forma_pago'), 'Ventas de hoy por forma de pago'],
         ['informes', $report('cierre_caja'), 'Cierre de caja de hoy'],
     ], static fn($x) => perm($x[0], 'consultar'));
+    if ($config !== null && perm('facturas', 'grabar')) {
+        $links[] = ['facturas', '/modulo/facturas/devolucion?' . http_build_query(['p' => $config['prefijo']]), 'Devolver una venta'];
+    }
     ?>
     <nav class="pos-links" aria-label="<?= e('Funciones del punto de venta') ?>">
         <?php foreach ($links as [, $href, $label]): ?><a class="btn-small" href="<?= e($href) ?>" target="_blank"><?= e($label) ?></a><?php endforeach; ?>
     </nav>
+    <?php if (is_admin() && $config !== null): ?>
+    <details class="pos-logo">
+        <summary><?= e('Propina voluntaria: ' . ($tip_account === '' ? 'apagada' : 'activa')) ?></summary>
+        <form method="post" action="/pos/propina" class="form-grid"><?= $token ?>
+            <label><?= e('Cuenta de pasivo donde queda la propina') ?>
+                <select name="cuenta"><option value=""><?= e('Sin propina') ?></option><?php foreach ($tip_accounts as $a): ?><option value="<?= e($a['codigo']) ?>"<?= $a['codigo'] === $tip_account ? ' selected' : '' ?>><?= e($a['codigo'] . ' ' . $a['nombre']) ?></option><?php endforeach; ?></select>
+            </label>
+            <button type="submit" class="btn-small"><?= e('Guardar propina') ?></button>
+        </form>
+    </details>
+    <?php endif; ?>
     <?php if (is_admin()): ?>
     <details class="pos-logo">
         <summary><?= e('Logo de la tirilla') ?></summary>
@@ -44,33 +58,49 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         </form>
         <?php endif; ?>
     <?php elseif ($shift === null): ?>
+        <p><a class="btn-small" href="/pos/cierres"><?= e('Cierres anteriores') ?></a></p>
         <?php if ($writes): ?>
         <form method="post" action="/pos/abrir" class="form-grid"><?= $token ?>
             <label><?= e('Base inicial en el cajón') ?><input type="number" name="base" min="0" step="any" value="0" autofocus></label>
             <button type="submit" class="btn-principal"><?= e('Abrir turno') ?></button>
         </form>
         <?php endif; ?>
-    <?php elseif ($closing): ?>
-        <h3><?= e('Cierre del turno ' . $shift['Numero']) ?></h3>
-        <p><strong><?= e('Efectivo esperado (base + ventas en efectivo − devoluciones en efectivo)') ?>:</strong> <?= e(num_format($expected, 2)) ?></p>
-        <form method="post" action="/pos/cerrar" class="form-grid"><?= $token ?>
+    <?php elseif ($closing || $counting): ?>
+        <h3><?= e(($closing ? 'Cierre del turno ' : 'Arqueo del turno ') . $shift['Numero']) ?></h3>
+        <p><strong><?= e('Efectivo esperado (base + ventas en efectivo + abonos de apartados + entradas − salidas − devoluciones en efectivo)') ?>:</strong> <?= e(num_format($expected, 2)) ?></p>
+        <form method="post" action="<?= $closing ? '/pos/cerrar' : '/pos/arqueo' ?>" class="form-grid"><?= $token ?>
             <?php foreach (POS_DENOMINATIONS as $d): ?>
                 <label><?= e('$ ' . num_format((float) $d, 0)) ?><input type="number" name="conteo[<?= e((string) $d) ?>]" min="0" step="1" placeholder="0"></label>
             <?php endforeach; ?>
-            <button type="submit" class="btn-principal"><?= e('Cerrar turno e imprimir acta') ?></button>
+            <?php if (!$closing): ?><label><?= e('Nota (opcional)') ?><input type="text" name="nota" maxlength="100"></label><?php endif; ?>
+            <?php if ($writes): ?><button type="submit" class="btn-principal"><?= e($closing ? 'Cerrar turno e imprimir acta' : 'Guardar arqueo e imprimir') ?></button><?php endif; ?>
         </form>
         <a class="btn-small" href="/modulo/pos"><?= e('Volver a vender') ?></a>
     <?php else: ?>
         <p class="pos-shift"><strong><?= e('Turno ' . $shift['Numero'] . ' · ventas: ' . $totals['ventas'] . ' · total: ' . num_format($totals['total'], 2)) ?></strong>
+            <a class="btn-small" href="/pos/apartados" target="_blank"><?= e('Apartados') ?></a>
+            <a class="btn-small" href="/pos/vales" target="_blank"><?= e('Vales') ?></a>
+            <a class="btn-small" href="/modulo/pos?arqueo=1" target="_blank"><?= e('Arqueo') ?></a>
+            <a class="btn-small" href="/pos/corte" target="_blank"><?= e('Corte X') ?></a>
+            <a class="btn-small" href="/pos/cierres" target="_blank"><?= e('Cierres anteriores') ?></a>
             <a class="btn-small" href="/modulo/pos?cerrar=1"><?= e('Cerrar turno') ?></a>
             <a class="btn-small" href="/pos/categorias"><?= e('Categorías') ?></a></p>
         <?php if ($writes): ?>
-        <form method="post" action="/pos/vender" id="pos" class="pos-screen"<?= $restore ? ' data-restore' : '' ?> data-sources='<?= e(json_encode(POS_SOURCES, JSON_UNESCAPED_UNICODE)) ?>'><?= $token ?>
+        <form method="post" action="/pos/vender" id="pos" class="pos-screen"<?= $restore ? ' data-restore' : '' ?> data-sources='<?= e(json_encode(POS_SOURCES, JSON_UNESCAPED_UNICODE)) ?>' data-lists="<?= e(json_encode($lists)) ?>" data-list="<?= e($default_list) ?>" data-till="<?= e((string) $u['cliente_id']) ?>"><?= $token ?>
             <section class="pos-sale">
                 <div class="pos-cats" id="categorias">
                     <button type="button" class="btn-small on" data-cat=""><?= e('Todas') ?></button>
                     <?php foreach ($categories as $c): ?><button type="button" class="btn-small" data-cat="<?= e($c['Codigo']) ?>"><?= e($c['Nombre']) ?></button><?php endforeach; ?>
                 </div>
+                <?php if ($tables): ?>
+                <p class="pos-table">
+                    <label><?= e('Mesa') ?> <select id="mesa-elegida"><option value=""><?= e('Sin mesa') ?></option><?php foreach ($tables as $key => $t): ?><option value="<?= e($key) ?>"><?= e($t['nombre'] . ($t['ocupada'] ? ' · con pedido' : '')) ?></option><?php endforeach; ?></select></label>
+                    <button type="button" class="btn-small" id="mesa-guardar" disabled><?= e('Guardar pedido') ?></button>
+                    <button type="button" class="btn-small" id="mesa-cocina" disabled><?= e('Guardar y enviar a cocina') ?></button>
+                    <button type="button" class="btn-small" id="mesa-cuenta" disabled><?= e('Cuenta previa') ?></button>
+                </p>
+                <input type="hidden" name="mesa" id="mesa"><input type="hidden" name="mesa_version" id="mesa-version">
+                <?php endif; ?>
                 <label><?= e('Código de barras, código o nombre') ?>
                     <input type="text" id="barra" autocomplete="off" autofocus aria-keyshortcuts="F2">
                 </label>
@@ -81,7 +111,12 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
                     <tbody id="lineas"></tbody>
                 </table>
                 <p><button type="button" id="borrar-venta" class="btn-small" aria-keyshortcuts="F7"><i class="fas fa-trash"></i> <?= e('Borrar venta (F7)') ?></button>
+                    <button type="button" id="en-espera" class="btn-small"><?= e('Poner en espera') ?></button>
                     <label class="pos-paper"><?= e('Tirilla') ?> <select id="ancho"><option value="80"><?= e('80 mm') ?></option><option value="58"><?= e('58 mm') ?></option></select></label></p>
+                <div id="esperas" hidden>
+                    <p><strong><?= e('Ventas en espera (quedan en este equipo)') ?></strong></p>
+                    <ul class="pos-suggest"></ul>
+                </div>
             </section>
             <aside class="pos-pay">
                 <p class="pos-total"><?= e('Total') ?> <strong id="total">0</strong></p>
@@ -97,15 +132,38 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
                 <div id="de-contado">
                     <div id="pagos"></div>
                     <button type="button" id="otro-pago" class="btn-small"><?= e('Agregar otra fuente de pago') ?></button>
+                    <?php if ($vouchers): ?>
+                    <details class="pos-bonus" id="con-bono">
+                        <summary><?= e('Pagar con bono') ?></summary>
+                        <label><?= e('Número de bono') ?><input type="text" name="bono" id="bono" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+                        <label><?= e('Valor del bono') ?><input type="number" name="valor_bono" id="valor-bono" class="pad-target" min="0" step="any"></label>
+                    </details>
+                    <?php endif; ?>
+                    <?php if ($tip_account !== ''): ?>
+                    <label><?= e('Propina voluntaria') ?><input type="number" name="propina" id="propina" class="pad-target" min="0" step="any"></label>
+                    <p><button type="button" class="btn-small" id="propina-diez"><?= e('Sugerir 10 %') ?></button>
+                        <label><?= e('Se paga con') ?> <select name="propina_fuente" id="propina-fuente"><?php foreach (POS_SOURCES as $key => $label): ?><option value="<?= e($key) ?>"><?= e($label) ?></option><?php endforeach; ?></select></label></p>
+                    <?php endif; ?>
                     <label><?= e('Efectivo recibido') ?><input type="number" name="recibido" id="recibido" class="pad-target" min="0" step="any"></label>
                     <p class="pos-change"><?= e('Cambio') ?> <strong id="cambio">0</strong></p>
                     <div class="pos-pad" id="teclado">
                         <?php foreach (['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '.', 'CE'] as $key): ?><button type="button" data-key="<?= e($key) ?>"><?= e($key) ?></button><?php endforeach; ?>
                     </div>
                 </div>
+                <details class="pos-bonus" id="apartar">
+                    <summary><?= e('Apartar (el cliente paga por partes)') ?></summary>
+                    <label><?= e('Abono de hoy') ?><input type="number" name="abono" id="abono" class="pad-target" min="0" step="any"></label>
+                    <label><?= e('Fuente del abono') ?>
+                        <select name="abono_fuente" id="abono-fuente"><?php foreach (POS_SOURCES as $key => $label): ?><option value="<?= e($key) ?>"><?= e($label) ?></option><?php endforeach; ?></select>
+                    </label>
+                    <button type="submit" class="btn-small" id="guardar-apartado" formaction="/pos/apartar" formnovalidate><?= e('Apartar e imprimir recibo') ?></button>
+                </details>
                 <button type="submit" class="btn-principal pos-charge" id="cobrar" aria-keyshortcuts="F9"><i class="fas fa-print"></i> <?= e('Cobrar e imprimir') ?></button>
             </aside>
         </form>
+        <?php if ($tables): ?>
+        <form method="post" action="/pos/mesa" id="mesa-form" hidden><?= $token ?><input name="mesa"><input name="version"><input name="lineas"><input name="tercero"><input name="vendedor"><input name="accion"></form>
+        <?php endif; ?>
         <?php endif; ?>
     <?php endif; ?>
 </div>

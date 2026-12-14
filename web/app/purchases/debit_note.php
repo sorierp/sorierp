@@ -56,11 +56,13 @@ function debitnote_lines(PDO $bd, string $company_id, array $purchase): array
             AND r.T612TipoTransaccion = h.T611TipoTransaccion AND r.T612NumeroDoc = h.T611NumeroDoc
          LEFT JOIN SORI_DEVCOMPRADET ref ON ref.Empresa = r.T612CodEmpresa AND ref.AgnoDevolucion = r.T612Agno
             AND ref.Devolucion = r.T612NumeroDoc AND ref.LineaDevolucion = r.T612Consecutivo
-         WHERE h.T611CodEmpresa = ? AND h.T611TipoTransaccion = '3' AND h.T611Anular <> 'S'
-           AND h.T611Prefijo = ? AND h.T611NumFactura = ? AND (ref.AgnoCompra = ? OR ref.AgnoCompra IS NULL)
+         WHERE h.T611CodEmpresa = ? AND h.T611TipoTransaccion = '3' AND COALESCE(h.T611Anular, 'N') <> 'S'
+           AND h.T611Prefijo = ? AND h.T611NumFactura = ? AND h.T611CodProveedor = ?
+           AND (ref.AgnoCompra = ? OR (ref.AgnoCompra IS NULL
+                AND COALESCE(NULLIF(" . date_sql('h.T611Fecha') . ", '0000-00-00') >= NULLIF(" . date_sql('?') . ", '0000-00-00'), 1)))
          GROUP BY r.T612CodArticulo, ref.LineaCompra"
     );
-    $st->execute([$company_id, $purchase['tipo'], $purchase['numero'], $purchase['documento_anio']]);
+    $st->execute([$company_id, $purchase['tipo'], $purchase['numero'], $purchase['proveedor'], $purchase['documento_anio'], $purchase['fecha']]);
     $returned = [];
     $totals = [];
     foreach ($st->fetchAll() as $r) {
@@ -183,7 +185,7 @@ function stock_outreturn(PDO $bd, string $company_id, array $lines): void
         [$item, $center] = explode('|', $k);
         $sel->execute([$company_id, $item, $center]);
         $r = $sel->fetch();
-        if ((float) ($r['T637CantEntrada'] ?? 0) - (float) ($r['T637CantSalida'] ?? 0) + 0.0001 < $quantity) {
+        if (round((float) ($r['T637CantEntrada'] ?? 0) - (float) ($r['T637CantSalida'] ?? 0) - $quantity, 4) < 0) {
             throw new DocError(str_replace('{c}', $item, 'No hay existencias suficientes de {c} para devolver.'));
         }
     }

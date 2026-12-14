@@ -181,8 +181,8 @@ function price_change(PDO $bd, string $typed_by, array $input, bool $apply): arr
     if (!preg_match('/^-?[0-9]{1,3}([.,][0-9]{1,2})?$/D', field($input['porcentaje'] ?? '')) || $percent == 0 || $percent < -90 || $percent > 500) {
         return ['error' => 'Indique un porcentaje distinto de cero, entre -90 y 500.'];
     }
-    if (!preg_match('/^[A-Za-z0-9]{0,20}$/D', $prefix)) {
-        return ['error' => 'El prefijo del código solo admite letras y números.'];
+    if (!preg_match('/^[A-Za-z0-9._-]{0,20}$/D', $prefix)) {
+        return ['error' => 'El prefijo del código admite hasta 20 letras, números, puntos, guiones o guiones bajos.'];
     }
     $st = $bd->prepare('SELECT 1 FROM T630LISTAVALORES WHERE T630CodEmpresa = ? AND T630Codigo = ? LIMIT 1');
     $st->execute([$company_id, $list]);
@@ -191,8 +191,8 @@ function price_change(PDO $bd, string $typed_by, array $input, bool $apply): arr
     }
     $st = $bd->prepare('SELECT l.T630CodTemporada AS season, l.T630CodConcepto AS code, l.T630Valor AS price,
             (SELECT TRIM(c.T603Nombre) FROM T603CONCEPTO c WHERE c.T603CodEmpresa = l.T630CodEmpresa AND c.T603Codigo = l.T630CodConcepto LIMIT 1) AS name
-        FROM T630LISTAVALORES l WHERE l.T630CodEmpresa = ? AND l.T630Codigo = ? AND l.T630CodConcepto LIKE ? ORDER BY l.T630CodConcepto');
-    $st->execute([$company_id, $list, $prefix . '%']);
+        FROM T630LISTAVALORES l WHERE l.T630CodEmpresa = ? AND l.T630Codigo = ? AND l.T630CodConcepto LIKE ? ESCAPE \'!\' ORDER BY l.T630CodConcepto');
+    $st->execute([$company_id, $list, str_replace('_', '!_', $prefix) . '%']);
     $changes = [];
     foreach ($st->fetchAll() as $r) {
         $old = (float) $r['price'];
@@ -200,7 +200,10 @@ function price_change(PDO $bd, string $typed_by, array $input, bool $apply): arr
         if ($new > MONEY_MAX && $new != $old) {
             return ['error' => 'El precio del producto ' . trim((string) $r['code']) . ' pasaría de ' . MONEY_LIMIT . '. No cambió ningún precio.'];
         }
-        if ($old > 0 && $new > 0 && $new != $old) {
+        if ($old > 0 && $new <= 0) {
+            return ['error' => 'El redondeo dejaría en cero el precio del producto ' . trim((string) $r['code']) . '. Ajuste el porcentaje o el redondeo.'];
+        }
+        if ($old > 0 && $new != $old) {
             $changes[] = ['raw' => $r['price'], 'season' => $r['season'], 'code' => $r['code'], 'name' => (string) $r['name'], 'old' => $old, 'new' => (float) $new];
         }
     }

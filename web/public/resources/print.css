@@ -45,3 +45,13 @@ body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; backgr
     .invoice { margin: 0; box-shadow: none; min-height: 0 !important; }
 }
 @page { margin: 8mm; }
+
+/* Barcode labels, one per page of a 50 x 30 mm roll */
+@page label { size: 50mm 30mm; margin: 0; }
+.format-labels .label { page: label; break-after: page; width: 50mm; height: 30mm; box-sizing: border-box; padding: 1.5mm 2mm; overflow: hidden; text-align: center; font-family: Arial, sans-serif; font-size: 8pt; background: #fff; color: #000; }
+.format-labels .label p { margin: 0; white-space: nowrap; overflow: hidden; }
+.format-labels .label svg { display: block; margin: 0 auto; height: 12mm; fill: #000; }
+.format-labels .label .label-price { font-size: 11pt; font-weight: bold; }
+@media screen { .format-labels .label { border: 1px dashed #999; margin: 6px auto; } }
+
+.format-labels .print-bar, .format-labels .print-bar label { color: #fff; }

@@ -6,7 +6,7 @@
 const POS_MAIL_LOGO_CID = 'logo-tirilla';
 
 // $data comes from invoice_forprint(), $payments from pos_payments(). $pos_customer is the POS default customer id.
-function pos_receipt_mail_html(array $data, array $payments, bool $with_logo, string $pos_customer): string
+function pos_receipt_mail_html(array $data, array $payments, bool $with_logo, string $pos_customer, ?array $tip = null): string
 {
     $n = static fn($v): float => (float) (trim((string) $v) === '' ? 0 : $v);
     $money = static fn(float $v): string => num_format($v, 2);
@@ -41,25 +41,36 @@ function pos_receipt_mail_html(array $data, array $payments, bool $with_logo, st
     $html .= '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:8px;border-top:1px solid #999;border-collapse:collapse;">';
     foreach ($data['lineas'] as $l) {
         $line_total = $n($l['cantidad']) * $n($l['valor']) + $n($l['iva']) - $n($l['descuento']);
-        $html .= '<tr><td colspan="2" style="' . $cell . 'padding-top:4px;">' . e((string) $l['nombre']) . '</td></tr>';
+        $html .= '<tr><td colspan="2" style="' . $cell . 'padding-top:4px;">' . e(trim((string) $l['codigo']) . ' ' . $l['nombre']) . '</td></tr>';
         $html .= $row(num_format($n($l['cantidad']), 2) . ' x ' . $money($n($l['valor']) * (1 + $n($l['tarifa']) / 100)), $money($line_total), 'border-bottom:1px solid #ddd;');
+        if ($n($l['descuento']) > 0) {
+            $html .= $row('Descuento incluido', $money($n($l['descuento'])));
+        }
     }
     $html .= $row('IVA', $money($n($invoice['T604TotalIVA'])), 'padding-top:6px;');
     $html .= $row('Total', $money($total), 'font-size:15px;font-weight:bold;');
     $html .= '</table>';
     $html .= $line('Son: ' . invoice_total_words($total, (string) ($invoice['T604Moneda'] ?? '')), 'margin-top:6px;');
+    if (!empty($tip)) {
+        $html .= '<table width="100%" cellspacing="0" cellpadding="0">' . $row('Propina voluntaria', $money($n($tip['Valor'])))
+            . $row('Total a pagar', $money($total + $n($tip['Valor'])), 'font-weight:bold;') . '</table>';
+    }
 
     $html .= '<p style="margin:10px 0 2px;font-weight:bold;">' . e('Fuente de pago') . '</p><table width="100%" cellspacing="0" cellpadding="0">';
     foreach ($payments as $p) {
         $html .= $row(POS_LABELS[$p['Fuente']] ?? $p['Fuente'], $money($n($p['Valor'])));
-        if ($p['Fuente'] === 'contado') {
-            $html .= $row('Recibido', $money($n($p['Recibido']))) . $row('Cambio', $money($n($p['Cambio'])));
+        if ($p['Fuente'] === 'contado' || $n($p['Recibido']) > 0) {
+            $html .= $row('Recibido en efectivo', $money($n($p['Recibido']))) . $row('Cambio', $money($n($p['Cambio'])));
         }
     }
     $html .= '</table>';
     if (($payments[0]['Fuente'] ?? '') === 'credito') {
         $html .= $line('Vence: ' . trim((string) $invoice['T604FechaVence']));
     }
-    $html .= $line('Gracias por su compra', $center . 'margin-top:12px;') . '</div>';
+    $footers = array_filter([trim((string) ($company['T10ObservacionFact1'] ?? '')), trim((string) ($company['T10ObservacionFact2'] ?? ''))]);
+    foreach ($footers ?: ['Gracias por su compra'] as $footer_text) {
+        $html .= $line($footer_text, $center . 'margin-top:12px;');
+    }
+    $html .= '</div>';
     return $html;
 }

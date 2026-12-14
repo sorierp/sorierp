@@ -26,7 +26,7 @@ function payment_invoice(PDO $bd, string $company_id, string $doc_prefix, string
         return null;
     }
     $st = $bd->prepare("SELECT COALESCE(SUM(" . num_sql('T611ValorTtFactura') . "), 0) FROM T611DOCUMENTO
-        WHERE T611CodEmpresa = ? AND T611TipoTransaccion = '6' AND T611Anular <> 'S' AND T611Prefijo = ? AND T611NumFactura = ?");
+        WHERE T611CodEmpresa = ? AND T611TipoTransaccion = '6' AND COALESCE(T611Anular, 'N') <> 'S' AND T611Prefijo = ? AND T611NumFactura = ?");
     $st->execute([$company_id, $doc_prefix, $num]);
     $f['devuelto'] = round((float) $st->fetchColumn(), 2);
     $f['balance'] = (float) $f['total'] - (float) trim((string) $f['pagado']) - $f['devuelto'];

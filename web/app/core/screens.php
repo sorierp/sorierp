@@ -285,7 +285,7 @@ return [
 
     'productos' => [
         'nuevo' => ['/modulo/productos/nuevo', 'Nuevo producto'],
-        'extra' => [['/modulo/productos/precios', 'Cambiar precios de una lista']],
+        'extra' => [['/modulo/productos/precios', 'Cambiar precios de una lista'], ['/modulo/productos/etiquetas', 'Etiquetas de código de barras']],
         'editar_cfg' => ['ruta' => '/modulo/productos/editar', 'texto' => 'Editar producto'],
         'receta_cfg' => ['ruta' => '/modulo/productos/receta', 'texto' => 'Receta'],
         'alias' => 'c',

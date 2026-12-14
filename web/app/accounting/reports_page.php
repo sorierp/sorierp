@@ -6,7 +6,7 @@ $report_groups = [
     'Cartera y tesorería' => 'cobros cartera_edades estado_cuenta recaudos recaudos_tesoreria bonos_saldos banco_revision',
     'Compras y cuentas por pagar' => 'compras_fecha compras_proveedor compras_producto compras_grupo pagos cxp_edades gastos_pagados',
     'Inventario y remisiones' => 'inventario hoja_conteo movimientos entradas_salidas rotacion no_vendidos remisiones_pendientes',
-    'Comisiones' => 'comision_contado comision_credito comision_recaudo comision_articulo',
+    'Comisiones' => 'comision_contado comision_credito comision_recaudo comision_articulo comision_tecnicos',
     'Contabilidad y presupuesto' => 'plan_cuentas libro mayor prueba balance resultados flujo_efectivo patrimonio situacion comparativo libro_comparativo libro_comparativo_saldos libro_inventario comprobante_resumen presupuesto_ejecucion ingresos_gastos',
     'Auditoría y certificados' => 'auditoria consecutivos docs_descuadrados docs_sin_tercero docs_sin_centro docs_anulados relacion_terceros retencion_fuente retencion_iva retencion_ica',
 ];
@@ -62,7 +62,7 @@ if ($remaining) {
             <label><?= e('Hasta') ?> <input type="date" name="hasta" value="<?= e($to) ?>" required></label>
         <?php endif; ?>
         <?php if ($use_code): ?>
-        <label><?= e($code_label) ?> <input name="codigo" value="<?= e($code) ?>" maxlength="20"<?= in_array($kind, ['movimientos', 'banco_revision', 'impacto', 'cargue'], true) ? ' required' : '' ?>></label>
+        <label><?= e($code_label) ?> <input name="codigo" value="<?= e($code) ?>" maxlength="<?= $code_max ?>"<?= in_array($kind, ['movimientos', 'banco_revision', 'impacto', 'cargue'], true) ? ' required' : '' ?>></label>
         <?php endif; ?>
         <?php foreach ($filter_labels as $clave => $label): ?>
             <label><?= e($label) ?> <input name="<?= e($clave) ?>" value="<?= e($filters[$clave]) ?>" maxlength="20"></label>
@@ -83,6 +83,20 @@ if ($remaining) {
         <?php endif; ?>
     </form>
     <?php if ($error): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
+    <?php if (!empty($reminder)): ?>
+        <p><?= e('Facturas vencidas de este cliente: ' . $reminder['count'] . ', por ' . num_format((float) $reminder['total'], 2)) ?></p>
+        <?php if ($reminder['mail']): ?>
+            <form method="post" action="/informes/recordatorio" class="search report-controls">
+                <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+                <input type="hidden" name="informe" value="<?= e($kind) ?>">
+                <input type="hidden" name="codigo" value="<?= e($code) ?>">
+                <label><?= e('Correo') ?> <input type="email" name="correo" value="<?= e($reminder['email']) ?>" maxlength="100" required></label>
+                <button class="btn-small" type="submit"><?= e('Enviar recordatorio') ?></button>
+            </form>
+        <?php else: ?>
+            <p class="dim"><?= e('Para enviar el recordatorio, configure el envío por correo.') ?></p>
+        <?php endif; ?>
+    <?php endif; ?>
     <?php if ($data):
         $pages = max(1, (int) ceil(count($data['filas']) / 100));
         $page = min($pages, max(1, (int) field($_GET['pagina'] ?? '1')));

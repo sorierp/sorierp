@@ -66,6 +66,9 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
         if ($quantity === null || $value === null || $discount === null) {
             return ['error' => "Revise cantidad, valor y descuento del concepto $concept."];
         }
+        if (strlen(num_legacy($quantity, 2)) > 5) {
+            return ['error' => "La cantidad del concepto $concept admite hasta 5 caracteres, por ejemplo 99.99 o 12345."];
+        }
         // The invoice takes the list price of an item that does not allow changing it
         $st = $bd->prepare("SELECT c.T603ActivaValor AS libre, l.T630Valor AS valor FROM T603CONCEPTO c
             LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
@@ -90,6 +93,10 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
     }
     if (round($total, 2) > MONEY_MAX) {
         return ['error' => 'El total del documento supera ' . MONEY_LIMIT . '.'];
+    }
+    $technician = svctech_choose($bd, $number, $c('tecnico'), $c('porcentaje_tecnico'));
+    if (is_string($technician)) {
+        return ['error' => $technician];
     }
     $invoice_flag = ($input['facturar'] ?? '') === 'S' ? 'S' : 'N';
     $delivered = ($input['entregado'] ?? '') === 'S' ? 'S' : 'N';
@@ -125,6 +132,7 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
         foreach ($lines as $i => [$concept, $quantity, $value, $discount, $remark]) {
             $ins->execute([$company_id, $number, (string) ($i + 1), $concept, num_legacy($quantity, 2), num_legacy($value, 2), num_legacy($discount, 2), $remark]);
         }
+        svctech_assign($bd, $number, ...$technician);
         $bd->commit();
     } catch (RuntimeException $e) {
         $bd->rollBack();
@@ -149,7 +157,7 @@ function svcorder_cancel(PDO $bd, string $user, array $input): array
     if (svcorder_closed($order)) {
         return ['error' => 'La orden ya está anulada o tiene factura.', 'claves' => $keys];
     }
-    $st = $bd->prepare("UPDATE T646ORDENTRABAJO SET T646Anular = 'S' WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ? AND T646Anular <> 'S' AND TRIM(COALESCE(T646NumFactura, '')) = ''");
+    $st = $bd->prepare("UPDATE T646ORDENTRABAJO SET T646Anular = 'S' WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ? AND COALESCE(T646Anular, 'N') <> 'S' AND TRIM(COALESCE(T646NumFactura, '')) = ''");
     $st->execute([$company_id, $number]);
     if ($st->rowCount() !== 1) {
         return ['error' => 'La orden ya está anulada o tiene factura.', 'claves' => $keys];
@@ -176,15 +184,18 @@ function svcorder_forinvoice(PDO $bd, string $number): array
 }
 
 // Mark the order with its invoice number, inside the invoice transaction
-function svcorder_invoice(PDO $bd, string $company_id, string $number, string $invoice, string $date): void
+function svcorder_invoice(PDO $bd, string $company_id, string $number, string $invoice, string $date, string $customer): void
 {
     $order = svcorder_read($bd, $company_id, $number, true);
+    if ($order !== null && field($order['T646CodTercero']) !== $customer) {
+        throw new DocError('La factura debe tener el mismo tercero de la orden de trabajo ' . $number . '.');
+    }
     // Both dates are dd/mm/yyyy
     $day = static fn(string $d): string => implode('', array_reverse(explode('/', trim($d))));
     if ($order !== null && $day($date) < $day((string) $order['T646Fecha'])) {
         throw new DocError('La fecha de la factura es anterior a la de la orden de trabajo ' . $number . '.');
     }
-    $st = $bd->prepare("UPDATE T646ORDENTRABAJO SET T646NumFactura = ? WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ? AND T646Anular <> 'S' AND T646Facturar = 'S' AND T646InformeEntregado = 'S' AND TRIM(COALESCE(T646NumFactura, '')) = ''");
+    $st = $bd->prepare("UPDATE T646ORDENTRABAJO SET T646NumFactura = ? WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ? AND COALESCE(T646Anular, 'N') <> 'S' AND T646Facturar = 'S' AND T646InformeEntregado = 'S' AND TRIM(COALESCE(T646NumFactura, '')) = ''");
     $st->execute([$invoice, $company_id, $number]);
     if ($st->rowCount() !== 1) {
         throw new DocError('La orden de trabajo no existe, está anulada, ya tiene factura, no está entregada o no se marcó para facturar.');

@@ -34,15 +34,22 @@ function order_purchasevalues(PDO $bd, string $year, string $number): ?array
     if (!$purchase) {
         return null;
     }
-    $st = $bd->prepare('SELECT TRIM(T636CodArticulo), TRIM(T636Cantidad), TRIM(T636ValorArticulo), TRIM(T636PorcIVA)
+    $st = $bd->prepare('SELECT TRIM(T636CodArticulo), TRIM(T636Cantidad), TRIM(T636ValorArticulo), TRIM(T636PorcIVA), TRIM(T636ValorDescuento), TRIM(T636CodCentro)
         FROM T636ORDENPEDIDOMOV WHERE T636CodEmpresa = ? AND T636Agno = ? AND T636NumeroDoc = ?
         ORDER BY CAST(T636Consecutivo AS UNSIGNED)');
     $st->execute($keys);
-    foreach ($st->fetchAll(PDO::FETCH_NUM) as [$code, $quantity, $value, $vat]) {
+    $warehouses = [];
+    foreach ($st->fetchAll(PDO::FETCH_NUM) as [$code, $quantity, $value, $vat, $discount, $warehouse]) {
+        $warehouses[] = $warehouse ?? '';
         $purchase['articulo'][] = $code;
         $purchase['cantidad'][] = str_replace(',', '.', $quantity ?? '');
         $purchase['valor'][] = str_replace(',', '.', $value ?? '');
         $purchase['iva'][] = str_replace(',', '.', $vat ?? '0');
+        $purchase['descuento'][] = str_replace(',', '.', $discount ?? '');
+    }
+    $warehouses = array_values(array_unique($warehouses));
+    if (count($warehouses) === 1 && $warehouses[0] !== '') {
+        $purchase['bodega'] = $warehouses[0];
     }
     return $purchase;
 }

@@ -128,7 +128,8 @@ function purchase_lines(PDO $bd, string $company_id, array $input, bool $allow_d
         return ['error' => 'Descuento de compra no válido.'];
     }
     // The whole purchase enters one warehouse: the one chosen, or the general warehouse 00
-    $warehouse = field($input['bodega'] ?? '') ?: '00';
+    $warehouse = field($input['bodega'] ?? '');
+    $warehouse = $warehouse === '' ? '00' : $warehouse;
     $warehouse_exists = $bd->prepare("SELECT 1 FROM T24CENTROCOSTO WHERE TRIM(T24CodCentro) = ? AND T24EsBodega = 'S'");
     $warehouse_exists->execute([$warehouse]);
     if (!$warehouse_exists->fetchColumn()) {
@@ -288,8 +289,12 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
             }
         }
         // The same supplier invoice is not recorded twice
-        $st = $bd->prepare("SELECT COUNT(*) FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = ? AND T611CodProveedor = ? AND T611NumFactura = ? AND T611Anular <> 'S'");
-        $st->execute([$company_id, $type, $tax_id, $invoice]);
+        $st = $bd->prepare("SELECT 1 FROM T611DOCUMENTO h
+            JOIN T617TIPOTRANSACCION t ON t.T617Codigo = h.T611TipoTransaccion
+              AND t.T617Tipo = 'E' AND t.T617Nombre LIKE 'COMPRA%'
+            WHERE h.T611CodEmpresa = ? AND h.T611CodProveedor = ? AND h.T611NumFactura = ?
+              AND COALESCE(h.T611Anular, 'N') <> 'S' LIMIT 1");
+        $st->execute([$company_id, $tax_id, $invoice]);
         if ((int) $st->fetchColumn()) {
             $bd->rollBack();
             return ['error' => 'Esa factura del proveedor ya está registrada.'];
@@ -410,8 +415,14 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => 'La compra tiene pagos y no se puede anular.'];
         }
-        $st = $bd->prepare("SELECT COUNT(*) FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = '3' AND T611Anular <> 'S' AND T611Prefijo = ? AND T611NumFactura = ?");
-        $st->execute([$company_id, $type, $num]);
+        $st = $bd->prepare("SELECT 1 FROM T611DOCUMENTO h
+            LEFT JOIN SORI_DEVCOMPRADET ref ON ref.Empresa = h.T611CodEmpresa AND ref.AgnoDevolucion = h.T611Agno
+                AND ref.Devolucion = h.T611NumeroDoc
+            WHERE h.T611CodEmpresa = ? AND h.T611TipoTransaccion = '3' AND COALESCE(h.T611Anular, 'N') <> 'S'
+              AND h.T611Prefijo = ? AND h.T611NumFactura = ? AND h.T611CodProveedor = ?
+              AND (ref.AgnoCompra = ? OR (ref.AgnoCompra IS NULL
+                AND COALESCE(NULLIF(" . date_sql('h.T611Fecha') . ", '0000-00-00') >= NULLIF(" . date_sql('?') . ", '0000-00-00'), 1))) LIMIT 1");
+        $st->execute([$company_id, $type, $num, $p['T611CodProveedor'], $year, $p['T611Fecha']]);
         if ((int) $st->fetchColumn()) {
             $bd->rollBack();
             return ['error' => 'La compra tiene devoluciones y no se puede anular.'];
@@ -450,7 +461,7 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
             [$item, $center] = explode('|', (string) $k);
             $sel->execute([$company_id, $item, $center]);
             $r = $sel->fetch();
-            if (!$r || (float) $r['T637CantEntrada'] - (float) $r['T637CantSalida'] + 0.0001 < $quantity) {
+            if (!$r || round((float) $r['T637CantEntrada'] - (float) $r['T637CantSalida'] - $quantity, 4) < 0) {
                 throw new DocError(str_replace('{c}', (string) $item, 'No se puede anular: las existencias de {c} ya salieron.'));
             }
         }

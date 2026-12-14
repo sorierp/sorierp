@@ -26,7 +26,7 @@ function movement_options(PDO $bd): array
 
 // Read and validate the lines. Entry: typed cost. Exit and transfer: average cost of the item.
 // Only warehouse items (type 1) move. Returns ['lineas' => [...]] or ['error' => message].
-function movement_lines(PDO $bd, string $company_id, array $input, string $kind, ?string $fixed_warehouse = null, int $max_lines = 200): array
+function movement_lines(PDO $bd, string $company_id, array $input, string $kind, ?string $fixed_warehouse = null, int $max_lines = 200, int $quantity_decimals = 2): array
 {
     foreach (['articulo', 'cantidad'] as $k) {
         if (!isset($input[$k]) || !is_array($input[$k])) {
@@ -57,11 +57,12 @@ function movement_lines(PDO $bd, string $company_id, array $input, string $kind,
         if ($c['tipo'] !== '1') {
             return ['error' => str_replace('{n}', (string) $n, 'El ítem {n} no es un artículo de bodega.')];
         }
-        $quantity = decimal_pos($input['cantidad'][$i] ?? null);
+        $quantity = decimal_pos($input['cantidad'][$i] ?? null, decimals: $quantity_decimals);
         if ($quantity === null || $quantity > 99999) {
             return ['error' => str_replace('{n}', (string) $n, 'Cantidad no válida en el ítem {n}.')];
         }
-        $warehouse = $fixed_warehouse ?? (field($input['bodega'][$i] ?? '') ?: '00');
+        $warehouse = $fixed_warehouse ?? field($input['bodega'][$i] ?? '');
+        $warehouse = $warehouse === '' ? '00' : $warehouse;
         if (!in_array($warehouse, $warehouses, true)) {
             return ['error' => str_replace('{n}', (string) $n, 'Bodega no válida en el ítem {n}.')];
         }
@@ -99,7 +100,7 @@ function movement_stock(PDO $bd, string $company_id, array $lines): ?string
         $k = $l['codigo_articulo'] . '|' . $l['bodega'];
         $order_doc[$k] = ($order_doc[$k] ?? 0.0) + $l['cantidad'];
         $st->execute([$company_id, $l['codigo_articulo'], $l['bodega']]);
-        if ((float) $st->fetchColumn() + 0.0001 < $order_doc[$k]) {
+        if (round((float) $st->fetchColumn() - $order_doc[$k], 4) < 0) {
             return str_replace('{n}', (string) ($i + 1), 'No hay existencias suficientes para el ítem {n}.');
         }
     }
@@ -107,7 +108,7 @@ function movement_stock(PDO $bd, string $company_id, array $lines): ?string
 }
 
 // T611 header of a movement: no due date, withholding or payment. $num_factura is the transfer number or '0'.
-function movement_doc(PDO $bd, string $company_id, string $type, string $num, string $date, string $tax_id, array $lines, string $concept, string $invoice_number, string $typed_by): void
+function movement_doc(PDO $bd, string $company_id, string $type, string $num, string $date, string $tax_id, array $lines, string $concept, string $invoice_number, string $typed_by): float
 {
     $base = 0.0;
     $vat = 0.0;
@@ -139,6 +140,7 @@ function movement_doc(PDO $bd, string $company_id, string $type, string $num, st
             num_legacy($l['iva'], 2), (string) ($i + 1), $l['bodega'], num_legacy($l['tarifa'], 2), $typed_by, num_legacy($l['costo'], 4),
         ]);
     }
+    return $base + $vat;
 }
 
 // Valid, non-future dd/mm/yyyy date, or an error message
@@ -153,7 +155,7 @@ function movement_date(string $date): DateTimeImmutable|string
 
 // Save an inventory entry or exit. One transaction: if anything fails, nothing is saved.
 // Returns ['claves' => ['tipo' => ..., 'numero' => ...], 'aviso' => text] or ['error' => message].
-function movement_save(PDO $bd, string $typed_by, array $input, string $kind, int $max_lines = 200, bool $purchase = true): array
+function movement_save(PDO $bd, string $typed_by, array $input, string $kind, int $max_lines = 200, bool $purchase = true, int $quantity_decimals = 2): array
 {
     $company_id = company_code($bd);
     $typed_by = substr($typed_by, 0, 20);
@@ -175,7 +177,7 @@ function movement_save(PDO $bd, string $typed_by, array $input, string $kind, in
     if (text_len($concept) > 255) {
         return ['error' => 'La observación es muy larga.'];
     }
-    $r = movement_lines($bd, $company_id, $input, $kind, max_lines: $max_lines);
+    $r = movement_lines($bd, $company_id, $input, $kind, max_lines: $max_lines, quantity_decimals: $quantity_decimals);
     if (isset($r['error'])) {
         return $r;
     }
@@ -298,11 +300,11 @@ function transfer_save(PDO $bd, string $typed_by, array $input): array
         $date = $d->format('d/m/Y');
         movement_doc($bd, $company_id, $types['S'], $num, $date, $tax_id, $output, $concept, $transfer_number, $typed_by);
         stock_out($bd, $company_id, $output);
-        movement_doc($bd, $company_id, $types['E'], $num, $date, $tax_id, $inputs, $concept, $transfer_number, $typed_by);
+        $total = movement_doc($bd, $company_id, $types['E'], $num, $date, $tax_id, $inputs, $concept, $transfer_number, $typed_by);
         stock_in($bd, $company_id, $inputs);
         $bd->prepare("INSERT INTO T633TRASLADO (T633CodEmpresa, T633Agno, T633Numero, T633Fecha, T633ValorTotal, T633Anular, T633Concepto, T633NumEntrada, T633NumSalida,
-                T633Digita, T634NumEnvio, T634NumConfirmacion, T633CodTercero) VALUES (?, ?, ?, ?, '0', 'N', ?, ?, ?, ?, ' ', ' ', ?)")
-            ->execute([$company_id, $year, $transfer_number, $date, $concept === '' ? ' ' : $concept, $num, $num, $typed_by, $tax_id]);
+                T633Digita, T634NumEnvio, T634NumConfirmacion, T633CodTercero) VALUES (?, ?, ?, ?, ?, 'N', ?, ?, ?, ?, ' ', ' ', ?)")
+            ->execute([$company_id, $year, $transfer_number, $date, num_legacy($total, 2), $concept === '' ? ' ' : $concept, $num, $num, $typed_by, $tax_id]);
         audit($bd, $typed_by, 'TRASLADO ' . $year . '-' . $transfer_number);
         $bd->commit();
     } catch (Throwable $ex) {
@@ -322,8 +324,9 @@ function count_items(PDO $bd, string $warehouse, string $prefix): array
 {
     $st = $bd->prepare('SELECT s.T637CodConcepto AS code, (SELECT TRIM(p.T603Nombre) FROM T603CONCEPTO p WHERE p.T603CodEmpresa = s.T637CodEmpresa AND p.T603Codigo = s.T637CodConcepto
             ORDER BY p.T603CodTemporada LIMIT 1) AS name, ' . num_sql('s.T637CantEntrada') . ' - ' . num_sql('s.T637CantSalida') . ' AS stock
-        FROM T637TOTALES s WHERE s.T637CodEmpresa = ? AND s.T637CodCentro = ? AND s.T637CodConcepto LIKE ? ORDER BY s.T637CodConcepto LIMIT 300');
-    $st->execute([company_code($bd), $warehouse, $prefix . '%']);
+        FROM T637TOTALES s WHERE s.T637CodEmpresa = ? AND s.T637CodCentro = ? AND s.T637CodConcepto LIKE ? ESCAPE \'!\' ORDER BY s.T637CodConcepto LIMIT 300');
+    $pattern = strtr($prefix, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+    $st->execute([company_code($bd), $warehouse, $pattern]);
     return $st->fetchAll();
 }
 
@@ -357,7 +360,7 @@ function count_apply(PDO $bd, string $typed_by, array $input): array
         if ($text === '') {
             continue;
         }
-        $counted = decimal_pos($text, true);
+        $counted = decimal_pos($text, true, decimals: 4);
         if ($counted === null || $counted > 99999) {
             return ['error' => 'Conteo no válido en el código ' . field((string) $code) . '.'];
         }
@@ -370,12 +373,12 @@ function count_apply(PDO $bd, string $typed_by, array $input): array
         if ($difference > 0) {
             $cost->execute([$company_id, (string) $code]);
             $in['articulo'][] = (string) $code;
-            $in['cantidad'][] = (string) $difference;
+            $in['cantidad'][] = num_legacy($difference, 4);
             $in['valor'][] = (string) max(0.0, (float) $cost->fetchColumn());
             $in['bodega'][] = $warehouse;
         } elseif ($difference < 0) {
             $out['articulo'][] = (string) $code;
-            $out['cantidad'][] = (string) -$difference;
+            $out['cantidad'][] = num_legacy(-$difference, 4);
             $out['bodega'][] = $warehouse;
         }
     }
@@ -385,14 +388,14 @@ function count_apply(PDO $bd, string $typed_by, array $input): array
     $base = ['tercero' => $input['tercero'] ?? '', 'fecha' => $input['fecha'] ?? '', 'concepto' => 'Ajuste por conteo físico'];
     $done = [];
     if ($in['articulo']) {
-        $r = movement_save($bd, $typed_by, $base + ['tipo' => $entry_type] + $in, 'entrada', 300, false);
+        $r = movement_save($bd, $typed_by, $base + ['tipo' => $entry_type] + $in, 'entrada', 300, false, quantity_decimals: 4);
         if (isset($r['error'])) {
             return $r;
         }
         $done[] = count($in['articulo']) . ' con entrada por ajuste';
     }
     if ($out['articulo']) {
-        $r = movement_save($bd, $typed_by, $base + ['tipo' => $exit_type] + $out, 'salida', 300);
+        $r = movement_save($bd, $typed_by, $base + ['tipo' => $exit_type] + $out, 'salida', 300, quantity_decimals: 4);
         if (isset($r['error'])) {
             return ['error' => ($done ? 'La entrada por ajuste ya se guardó. ' : '') . $r['error']];
         }

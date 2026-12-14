@@ -160,9 +160,9 @@ function price_request_purchase_values(PDO $bd, array $header, string $slot): ar
     $st->execute([$header['T693CodEmpresa'], $header['T693Agno'], $header['T693NumeroDoc']]);
     foreach ($st->fetchAll() as $line) {
         $values['articulo'][] = field($line['T694CodArticulo']);
-        $values['cantidad'][] = field($line['T694Cantidad']);
-        $values['valor'][] = field($line['T694ValorArticulo' . ($slot === '0' ? '' : $slot)]);
-        $values['iva'][] = field($line['T694PorcIVA']) ?: '0';
+        $values['cantidad'][] = str_replace(',', '.', field($line['T694Cantidad']));
+        $values['valor'][] = str_replace(',', '.', field($line['T694ValorArticulo' . ($slot === '0' ? '' : $slot)]));
+        $values['iva'][] = str_replace(',', '.', field($line['T694PorcIVA'])) ?: '0';
     }
     return $values;
 }

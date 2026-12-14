@@ -58,6 +58,7 @@ if ($invoice) {
                     <?php $payment_row = (string) ($o['pago'] ?? ''); foreach ($options['pagos'] as $f): ?>
                         <option value="<?= e($f['codigo']) ?>"<?= $f['codigo'] === $payment_row ? ' selected' : '' ?>><?= e(trim($f['nombre'])) ?></option>
                     <?php endforeach; ?>
+                    <?php if ($keep_balance): ?><option value="saldo"<?= $payment_row === 'saldo' ? ' selected' : '' ?>><?= e('Dejar saldo a favor (bono)') ?></option><?php endif; ?>
                     </select>
                 </label>
                 <?php endif; ?>

@@ -57,7 +57,7 @@ $yq = '?a=' . urlencode($year);
         <div class="form-grid">
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
             <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>
-            <label><?= e('Concepto') ?><select name="concepto"><?php foreach ($concepts as $c): ?><option value="<?= e($c['codigo']) ?>"<?= $v('concepto') === $c['codigo'] ? ' selected' : '' ?>><?= e($c['codigo'] . ' ' . $c['nombre']) ?></option><?php endforeach; ?></select></label>
+            <label><?= e('Concepto') ?><select name="concepto" required><option value=""><?= e('Seleccione un concepto') ?></option><?php foreach ($concepts as $c): ?><option value="<?= e($c['codigo']) ?>"<?= $v('concepto') === $c['codigo'] ? ' selected' : '' ?>><?= e($c['codigo'] . ' ' . $c['nombre']) ?></option><?php endforeach; ?></select></label>
             <label><?= e('Valor') ?><input type="number" name="valor" value="<?= e($v('valor')) ?>" min="0.01" step="0.01" required></label>
             <label><?= e('Centro de costo') ?><input type="text" name="centro" value="<?= e($v('centro', '00')) ?>" maxlength="20"></label>
             <label><?= e('IVA descontable (%)') ?><input type="number" name="iva" value="<?= e($v('iva', '0')) ?>" min="0" max="100" step="1"></label>
@@ -101,15 +101,15 @@ $yq = '?a=' . urlencode($year);
         <input type="hidden" name="numero" value="<?= e($cause === null ? '' : $cause['T125Numero']) ?>"><input type="hidden" name="anio" value="<?= e($year) ?>">
         <div class="form-grid">
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
-            <label><?= e('Cuenta de banco o caja') ?><select name="banco"><?php foreach ($banks as $b): ?><option value="<?= e($b['codigo']) ?>"<?= $v('banco') === $b['codigo'] ? ' selected' : '' ?>><?= e($b['codigo'] . ' ' . $b['nombre']) ?></option><?php endforeach; ?></select></label>
+            <label><?= e('Cuenta de banco o caja') ?><select name="banco" required><option value=""><?= e('Seleccione una cuenta') ?></option><?php foreach ($banks as $b): ?><option value="<?= e($b['codigo']) ?>"<?= $v('banco') === $b['codigo'] ? ' selected' : '' ?>><?= e($b['codigo'] . ' ' . $b['nombre']) ?></option><?php endforeach; ?></select></label>
             <?php if ($cause === null): ?>
             <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>
-            <label><?= e('Concepto') ?><select name="concepto"><?php foreach ($concepts as $c): ?><option value="<?= e($c['codigo']) ?>"<?= $v('concepto') === $c['codigo'] ? ' selected' : '' ?>><?= e($c['codigo'] . ' ' . $c['nombre']) ?></option><?php endforeach; ?></select></label>
+            <label><?= e('Concepto') ?><select name="concepto" required><option value=""><?= e('Seleccione un concepto') ?></option><?php foreach ($concepts as $c): ?><option value="<?= e($c['codigo']) ?>"<?= $v('concepto') === $c['codigo'] ? ' selected' : '' ?>><?= e($c['codigo'] . ' ' . $c['nombre']) ?></option><?php endforeach; ?></select></label>
             <label><?= e('Valor') ?><input type="number" name="valor" value="<?= e($v('valor')) ?>" min="0.01" step="0.01" required></label>
             <?php else: ?>
             <p><?= e('Valor a pagar') ?>: <strong><?= e($money((float) $cause['T125ValorNeto'])) ?></strong></p>
             <?php endif; ?>
-            <label><?= e('Número de cheque') ?><input type="text" name="cheque" value="<?= e($v('cheque')) ?>" maxlength="15"></label>
+            <label><?= e('Número de cheque') ?><input type="text" name="cheque" value="<?= e($v('cheque')) ?>" maxlength="10"></label>
             <label><?= e('Centro de costo') ?><input type="text" name="centro" value="<?= e($v('centro', '00')) ?>" maxlength="20"></label>
             <label class="wide"><?= e('Observación') ?><input type="text" name="observacion" value="<?= e($v('observacion')) ?>" maxlength="255"></label>
         </div>
@@ -125,6 +125,7 @@ $yq = '?a=' . urlencode($year);
         <?php endforeach; ?>
     </tbody></table>
     <?php if ($writes): ?>
+    <?php $tax_code = (string) ($tax_prior['codigo'] ?? '0'); ?>
     <h3><?= e('Cuentas del IVA descontable y de las retenciones') ?></h3>
     <table class="table"><thead><tr><th><?= e('Impuesto') ?></th><th><?= e('Cuenta') ?></th></tr></thead><tbody>
         <tr><td><?= e('IVA descontable') ?></td><td><?= e($taxes['iva'] ?: 'Sin cuenta') ?></td></tr>
@@ -134,8 +135,8 @@ $yq = '?a=' . urlencode($year);
     <form method="post" action="/gastos/conceptos"><?= $token ?>
         <input type="hidden" name="anio" value="<?= e($year) ?>">
         <div class="form-grid">
-            <label><?= e('Impuesto') ?><select name="codigo"><option value="0"><?= e('IVA descontable') ?></option><option value="RIVA"><?= e('ReteIVA') ?></option><?php foreach ($taxes['retenciones'] as $w): ?><option value="<?= e($w['codigo']) ?>"><?= e($w['codigo'] . ' ' . $w['nombre']) ?></option><?php endforeach; ?></select></label>
-            <label><?= e('Cuenta') ?><input type="text" name="cuenta" maxlength="20" required></label>
+            <label><?= e('Impuesto') ?><select name="codigo"><option value="0"<?= $tax_code === '0' ? ' selected' : '' ?>><?= e('IVA descontable') ?></option><option value="RIVA"<?= $tax_code === 'RIVA' ? ' selected' : '' ?>><?= e('ReteIVA') ?></option><?php foreach ($taxes['retenciones'] as $w): ?><option value="<?= e($w['codigo']) ?>"<?= $tax_code === $w['codigo'] ? ' selected' : '' ?>><?= e($w['codigo'] . ' ' . $w['nombre']) ?></option><?php endforeach; ?></select></label>
+            <label><?= e('Cuenta') ?><input type="text" name="cuenta" value="<?= e((string) ($tax_prior['cuenta'] ?? '')) ?>" maxlength="20" required></label>
         </div>
         <button class="btn-principal"><?= e('Guardar cuenta') ?></button>
     </form>
@@ -144,7 +145,7 @@ $yq = '?a=' . urlencode($year);
         <input type="hidden" name="anio" value="<?= e($year) ?>">
         <div class="form-grid">
             <label><?= e('Código (vacío para uno nuevo)') ?><input type="text" name="codigo" value="<?= e($v('codigo')) ?>" maxlength="5"></label>
-            <label><?= e('Nombre') ?><input type="text" name="nombre" value="<?= e($v('nombre')) ?>" maxlength="100" required></label>
+            <label><?= e('Nombre') ?><input type="text" name="nombre" value="<?= e($v('nombre')) ?>" maxlength="50" required></label>
             <label><?= e('Se causa antes de pagar') ?><select name="causa"><option value="S"<?= $v('causa', 'S') === 'S' ? ' selected' : '' ?>><?= e('Sí: causación y pago') ?></option><option value="N"<?= $v('causa') === 'N' ? ' selected' : '' ?>><?= e('No: solo pago directo') ?></option></select></label>
             <label><?= e('Cuenta del gasto') ?><input type="text" name="gasto" value="<?= e($v('gasto')) ?>" maxlength="20" required></label>
             <label><?= e('Cuenta por pagar (si se causa)') ?><input type="text" name="por_pagar" value="<?= e($v('por_pagar')) ?>" maxlength="20"></label>

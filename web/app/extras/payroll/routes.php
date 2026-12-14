@@ -171,6 +171,30 @@ switch ($screen) {
             'values' => payroll_valueitems($bd), 'staff' => payroll_allstaff($bd)];
         break;
 
+    case 'vales':
+        if ($post) {
+            $action = $_POST['accion'] ?? '';
+            if ($action === 'anular') {
+                perm('nomina', 'anular') || fail(403, 'Prohibido');
+                $r = payroll_advance_annul($bd, $u['usuario'], field($_POST['numero'] ?? ''));
+            } elseif ($action === 'config') {
+                $r = payroll_advance_config_save($bd, $u['usuario'], field($_POST['tipo'] ?? ''), field($_POST['cuenta'] ?? ''), field($_POST['concepto'] ?? ''));
+            } else {
+                $r = payroll_advance_create($bd, $u['usuario'], $_POST);
+            }
+            $notice($r['ok'] ?? $r['error']);
+            redirect('/nomina/vales');
+        }
+        $data += ['vouchers' => payroll_advance_list($bd), 'config' => payroll_advance_config($bd), 'options' => $writes ? payroll_advance_options($bd) : null,
+            'periods' => payroll_periods($bd), 'staff' => payroll_allstaff($bd)];
+        break;
+
+    case 'vale':
+        perm('nomina', 'imprimir') || fail(403, 'Prohibido');
+        $voucher = payroll_advance_list($bd, field($_GET['n'] ?? '0'))[0] ?? fail(404, 'No encontrado');
+        require __DIR__ . '/voucher_print.php';
+        exit;
+
     case 'desprendible':
         perm('nomina', 'imprimir') || fail(403, 'Prohibido');
         $d = payroll_receipt($bd, field($_GET['p'] ?? ''), field($_GET['n'] ?? ''));

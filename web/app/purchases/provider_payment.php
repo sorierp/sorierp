@@ -18,9 +18,16 @@ function purchase_balance(PDO $bd, string $company_id, array $purchase): array
     $paid = (float) $st->fetchColumn();
     $st = $bd->prepare(
         "SELECT COALESCE(SUM(" . num_sql('T611ValorTtFactura') . ' - ' . num_sql('T611ValorReteRenta') . ' - ' . num_sql('T611ValorReteIVA') . ' - ' . num_sql('T611ValorReteICA') . "), 0)
-         FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = '3' AND T611Anular <> 'S' AND T611Prefijo = ? AND T611NumFactura = ?"
+         FROM T611DOCUMENTO h
+         WHERE h.T611CodEmpresa = ? AND h.T611TipoTransaccion = '3' AND COALESCE(h.T611Anular, 'N') <> 'S'
+           AND h.T611Prefijo = ? AND h.T611NumFactura = ? AND h.T611CodProveedor = ?
+           AND ((COALESCE(NULLIF(" . date_sql('h.T611Fecha') . ", '0000-00-00') >= NULLIF(" . date_sql('?') . ", '0000-00-00'), 1)
+                AND NOT EXISTS (SELECT 1 FROM SORI_DEVCOMPRADET ref WHERE ref.Empresa = h.T611CodEmpresa
+                    AND ref.AgnoDevolucion = h.T611Agno AND ref.Devolucion = h.T611NumeroDoc))
+            OR EXISTS (SELECT 1 FROM SORI_DEVCOMPRADET ref WHERE ref.Empresa = h.T611CodEmpresa
+                AND ref.AgnoDevolucion = h.T611Agno AND ref.Devolucion = h.T611NumeroDoc AND ref.AgnoCompra = ?))"
     );
-    $st->execute([$company_id, $purchase['tipo'], $purchase['numero']]);
+    $st->execute([$company_id, $purchase['tipo'], $purchase['numero'], $purchase['proveedor'], $purchase['fecha'], $purchase['documento_anio']]);
     $returned_amount = (float) $st->fetchColumn();
     return ['deuda' => $debt, 'pagado' => $paid, 'devuelto' => $returned_amount, 'balance' => $debt - $paid - $returned_amount];
 }
@@ -149,7 +156,7 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
             'T628Fecha' => $date, 'T628Valor' => num_legacy($value, 2), 'T628CodBanco' => $account, 'T628NumDoc' => $document === '' ? ' ' : $document,
             'T628CodTercero' => $purchase['proveedor'], 'T628Observacion' => $remark_text === '' ? ' ' : $remark_text, 'T628TotalDescuentos' => '0',
             'T628AgnoFactura' => $purchase['documento_anio'], 'T628ValorDeudaAnt' => num_legacy($s['deuda'], 2), 'T628ValorPagadoAnt' => num_legacy($s['pagado'], 2),
-            'T628ValorSaloAnt' => num_legacy($s['deuda'] - $s['pagado'], 2), 'T628Digita' => $typed_by, 'T628FechaVence' => '0', 'T628Vendedor' => $typed_by,
+            'T628ValorSaloAnt' => num_legacy($s['balance'], 2), 'T628Digita' => $typed_by, 'T628FechaVence' => '0', 'T628Vendedor' => $typed_by,
             'T628FormaPago' => substr(trim((string) $purchase['pago_nombre']), 0, 30), 'T628NumFactura' => $purchase['factura'], 'T628Retencion' => '0',
             'T628TipoAbono' => '0', 'T628RetencionICA' => '0', 'T628RetencionIVA' => '0', 'T628PrefijoAbono' => $purchase['tipo'],
             'T628PorcRetencion' => ' ', 'T628Referencia' => ' ',

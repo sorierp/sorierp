@@ -127,6 +127,88 @@ CREATE TABLE IF NOT EXISTS SORI_POS_DEVOLUCION (
     KEY idx_turno (Empresa, Turno)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Layaway: products reserved while the customer pays in parts. Estado is A (active), F (invoiced) or X (cancelled).
+CREATE TABLE IF NOT EXISTS SORI_POS_APARTADO (
+    Empresa     varchar(5)   NOT NULL,
+    Numero      varchar(10)  NOT NULL,
+    Fecha       varchar(10)  NOT NULL,
+    Hora        varchar(8)   NOT NULL,
+    Cliente     varchar(15)  NOT NULL,
+    Vendedor    varchar(10)  NOT NULL DEFAULT ' ',
+    Total       varchar(20)  NOT NULL,
+    Cuenta      varchar(20)  NOT NULL,
+    Estado      char(1)      NOT NULL DEFAULT 'A',
+    Prefijo     varchar(20)  NOT NULL DEFAULT ' ',
+    Factura     varchar(10)  NOT NULL DEFAULT ' ',
+    Usuario     varchar(20)  NOT NULL,
+    PRIMARY KEY (Empresa, Numero),
+    KEY idx_factura (Empresa, Prefijo, Factura)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS SORI_POS_APARTADO_LINEA (
+    Empresa     varchar(5)   NOT NULL,
+    Numero      varchar(10)  NOT NULL,
+    Consecutivo varchar(3)   NOT NULL,
+    Concepto    varchar(20)  NOT NULL,
+    Bodega      varchar(10)  NOT NULL,
+    Lista       varchar(10)  NOT NULL,
+    Cantidad    varchar(20)  NOT NULL,
+    Precio      varchar(20)  NOT NULL,
+    Descuento   varchar(20)  NOT NULL DEFAULT '0',
+    PRIMARY KEY (Empresa, Numero, Consecutivo),
+    KEY idx_concepto (Empresa, Concepto, Bodega)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Payments of a layaway, each with its accounting document. A negative value gives money back.
+CREATE TABLE IF NOT EXISTS SORI_POS_ABONO (
+    Empresa     varchar(5)   NOT NULL,
+    Apartado    varchar(10)  NOT NULL,
+    Consecutivo varchar(3)   NOT NULL,
+    Turno       varchar(10)  NOT NULL,
+    Fecha       varchar(10)  NOT NULL,
+    Hora        varchar(8)   NOT NULL,
+    Fuente      varchar(20)  NOT NULL,
+    Valor       varchar(20)  NOT NULL,
+    Agno        varchar(4)   NOT NULL,
+    TipoDoc     varchar(10)  NOT NULL,
+    Documento   varchar(20)  NOT NULL,
+    Usuario     varchar(20)  NOT NULL,
+    PRIMARY KEY (Empresa, Apartado, Consecutivo),
+    KEY idx_turno (Empresa, Turno)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Cash put into (Tipo E) or taken out of (Tipo S) the drawer of a shift without a sale. Estado is A (valid) or X (annulled).
+CREATE TABLE IF NOT EXISTS SORI_POS_VALE (
+    Empresa     varchar(5)   NOT NULL,
+    Numero      varchar(10)  NOT NULL,
+    Turno       varchar(10)  NOT NULL,
+    Tipo        char(1)      NOT NULL,
+    Fecha       varchar(10)  NOT NULL,
+    Hora        varchar(8)   NOT NULL,
+    Persona     varchar(60)  NOT NULL,
+    Motivo      varchar(100) NOT NULL,
+    Valor       varchar(20)  NOT NULL,
+    Estado      char(1)      NOT NULL DEFAULT 'A',
+    PRIMARY KEY (Empresa, Numero),
+    KEY idx_turno (Empresa, Turno)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Cash count made while the shift stays open. Conteo has the format of SORI_POS_TURNO.
+CREATE TABLE IF NOT EXISTS SORI_POS_ARQUEO (
+    Empresa     varchar(5)   NOT NULL,
+    Numero      varchar(10)  NOT NULL,
+    Turno       varchar(10)  NOT NULL,
+    Fecha       varchar(10)  NOT NULL,
+    Hora        varchar(8)   NOT NULL,
+    Esperado    varchar(20)  NOT NULL,
+    Contado     varchar(20)  NOT NULL,
+    Diferencia  varchar(20)  NOT NULL,
+    Conteo      varchar(200) NOT NULL DEFAULT ' ',
+    Nota        varchar(100) NOT NULL DEFAULT ' ',
+    PRIMARY KEY (Empresa, Numero),
+    KEY idx_turno (Empresa, Turno)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- POS categories. A product belongs to at most one category; products without one show only under "Todas".
 CREATE TABLE IF NOT EXISTS SORI_POS_CATEGORIA (
     Empresa     varchar(5)   NOT NULL,
@@ -171,3 +253,97 @@ UPDATE T637TOTALES SET T637TotalSalida = T637TotalEntrada
 
 -- The POS search shows the supplier of the last purchase of each product; this index keeps that lookup fast.
 CREATE INDEX IF NOT EXISTS idx_sori_mov_articulo ON T612MOVIMIENTO (T612CodEmpresa, T612CodArticulo);
+
+-- Vouchers created by a customer return that kept the value as a balance.
+CREATE TABLE IF NOT EXISTS SORI_BONOSALDO (
+    Empresa    varchar(5)  NOT NULL,
+    Bono       varchar(5)  NOT NULL,
+    Agno       varchar(4)  NOT NULL,
+    Devolucion varchar(20) NOT NULL,
+    Cuenta     varchar(20) NOT NULL,
+    PRIMARY KEY (Empresa, Bono)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Open order of a restaurant table: the cart as JSON and the quantities already sent to the kitchen
+CREATE TABLE IF NOT EXISTS SORI_POS_PEDIDO (
+    Empresa     varchar(5)   NOT NULL,
+    Mesa        varchar(17)  NOT NULL,
+    Lineas      mediumtext   NOT NULL,
+    Cocina      mediumtext   NOT NULL,
+    Cliente     varchar(15)  NOT NULL DEFAULT '',
+    Vendedor    varchar(10)  NOT NULL DEFAULT '',
+    Version     int          NOT NULL DEFAULT 1,
+    Usuario     varchar(20)  NOT NULL,
+    PRIMARY KEY (Empresa, Mesa)
+) ENGINE=InnoDB;
+
+-- Voluntary tips: off until a liability account is chosen. A tip is owed to the staff, it is not a sale
+ALTER TABLE SORI_POS_CONFIG ADD COLUMN IF NOT EXISTS CuentaPropina varchar(20) NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS SORI_POS_PROPINA (
+    Empresa     varchar(5)   NOT NULL,
+    Prefijo     varchar(20)  NOT NULL,
+    Factura     varchar(10)  NOT NULL,
+    Turno       varchar(10)  NOT NULL,
+    Fuente      varchar(20)  NOT NULL,
+    Valor       varchar(20)  NOT NULL,
+    Agno        varchar(4)   NOT NULL,
+    TipoDoc     varchar(5)   NOT NULL,
+    Documento   varchar(20)  NOT NULL,
+    PRIMARY KEY (Empresa, Prefijo, Factura),
+    KEY idx_turno (Empresa, Turno)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Which invoice came out of a quote. A quote has one invoice that is not annulled; annulled ones stay here
+CREATE TABLE IF NOT EXISTS SORI_COTIZACION_FACTURA (
+    Empresa        varchar(5)   NOT NULL,
+    Prefijo        varchar(20)  NOT NULL,
+    Numero         varchar(20)  NOT NULL,
+    FacturaPrefijo varchar(20)  NOT NULL,
+    FacturaNumero  varchar(20)  NOT NULL,
+    PRIMARY KEY (Empresa, Prefijo, Numero, FacturaPrefijo, FacturaNumero)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Salary advances: where the money leaves from and which deduction concept collects them.
+CREATE TABLE IF NOT EXISTS SORI_NOMINA_VALE_CONFIG (
+    Empresa     varchar(5)   NOT NULL,
+    TipoDoc     varchar(5)   NOT NULL,
+    Cuenta      varchar(20)  NOT NULL,
+    Concepto    varchar(10)  NOT NULL,
+    PRIMARY KEY (Empresa)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One row per advance delivered to an employee. Anulado is S or N.
+CREATE TABLE IF NOT EXISTS SORI_NOMINA_VALE (
+    Empresa     varchar(5)   NOT NULL,
+    Numero      varchar(10)  NOT NULL,
+    Fecha       varchar(10)  NOT NULL,
+    Nit         varchar(15)  NOT NULL,
+    Periodo     varchar(10)  NOT NULL,
+    Concepto    varchar(10)  NOT NULL,
+    Valor       varchar(20)  NOT NULL,
+    Motivo      varchar(200) NOT NULL,
+    Agno        varchar(4)   NOT NULL,
+    TipoDoc     varchar(5)   NOT NULL,
+    Documento   varchar(10)  NOT NULL,
+    Anulado     char(1)      NOT NULL DEFAULT 'N',
+    Usuario     varchar(20)  NOT NULL,
+    PRIMARY KEY (Empresa, Numero),
+    KEY idx_periodo (Empresa, Periodo, Nit, Concepto)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Workshop technicians and the usual percentage of each.
+CREATE TABLE IF NOT EXISTS SORI_TECNICO (
+    Empresa     varchar(5)   NOT NULL,
+    Nit         varchar(15)  NOT NULL,
+    Porcentaje  varchar(6)   NOT NULL,
+    PRIMARY KEY (Empresa, Nit)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Technician of a work order, with the percentage agreed for it.
+CREATE TABLE IF NOT EXISTS SORI_ORDEN_TECNICO (
+    Empresa     varchar(5)   NOT NULL,
+    Orden       varchar(10)  NOT NULL,
+    Nit         varchar(15)  NOT NULL,
+    Porcentaje  varchar(6)   NOT NULL,
+    PRIMARY KEY (Empresa, Orden)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

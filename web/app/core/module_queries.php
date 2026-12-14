@@ -89,6 +89,9 @@ $legacy_screens['solicitudes']['hijos'][] = [
 ];
 $legacy_screens['ordenes_trabajo']['nuevo'] = ['/modulo/ordenes_trabajo/nuevo', 'Nueva orden de trabajo'];
 $legacy_screens['ordenes_trabajo']['facturar_orden'] = true;
+if (extra_enabled('taller')) {
+    $legacy_screens['ordenes_trabajo']['enlaces'] = [['/modulo/ordenes_trabajo/tecnicos', 'Técnicos']];
+}
 $legacy_screens['ordenes_trabajo']['editar_cfg'] = ['ruta' => '/modulo/ordenes_trabajo/editar', 'texto' => 'Editar orden'];
 $legacy_screens['ordenes_trabajo']['anular_cfg'] = ['campo' => 'T646Anular', 'ruta' => '/modulo/ordenes_trabajo/anular',
     'anulado' => 'Esta orden está anulada.', 'confirmar' => '¿Anular esta orden de trabajo?', 'texto' => 'Anular orden'];
@@ -98,6 +101,12 @@ $legacy_screens['ordenes_trabajo']['hijos'] = [[
     'donde' => ['m.T647CodEmpresa' => 'T646CodEmpresa', 'm.T647OrdenTrabajo' => 'T646OrdenTrabajo'],
     'cols' => [['Concepto', 'm.T647CodConcepto'], ['Cantidad', 'm.T647Cantidad', 'dinero'], ['Valor', 'm.T647Valor', 'dinero'], ['Descuento', 'm.T647Descuento', 'dinero'], ['Observación', 'm.T647Observacion']],
     'orden' => 'CAST(m.T647Consecutivo AS UNSIGNED)',
+], [
+    'titulo' => 'Técnico',
+    'tablas' => 'SORI_ORDEN_TECNICO m LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = m.Empresa AND t.T12Nit = m.Nit',
+    'donde' => ['m.Empresa' => 'T646CodEmpresa', 'm.Orden' => 'T646OrdenTrabajo'],
+    'cols' => [['Documento', 'm.Nit'], ['Nombre', contact_name('t')], ['Porcentaje', 'm.Porcentaje']],
+    'orden' => 'm.Nit',
 ]];
 $legacy_screens['tablas']['nuevo'] = ['/modulo/tablas/nuevo', 'Nueva mesa'];
 $legacy_screens['tablas']['editar_cfg'] = ['ruta' => '/modulo/tablas/editar', 'texto' => 'Editar mesa'];

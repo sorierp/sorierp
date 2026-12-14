@@ -13,6 +13,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
         <a class="btn-small" href="/nomina/conceptos"><?= e('Conceptos') ?></a>
         <a class="btn-small" href="/nomina/funcionarios"><?= e('Funcionarios') ?></a>
         <a class="btn-small" href="/nomina/novedades"><?= e('Novedades') ?></a>
+        <a class="btn-small" href="/nomina/vales"><?= e('Vales de anticipo') ?></a>
         <a class="btn-small" href="/nomina/liquidar"><?= e('Liquidación periódica') ?></a>
         <a class="btn-small" href="/nomina/contable"><?= e('Parametrización contable') ?></a>
     </nav>
@@ -200,6 +201,45 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
         <button class="btn-small"><i class="fas fa-save"></i> <?= e('Guardar novedad') ?></button>
     </form>
     <?php endif; ?>
+    <?php endif; ?>
+
+<?php elseif ($screen === 'vales'): ?>
+    <h2><?= e('Vales de anticipo') ?></h2>
+    <?php if ($writes): ?>
+    <form method="post" action="/nomina/vales"><?= $token ?><input type="hidden" name="accion" value="grabar">
+        <div class="form-grid">
+            <label><?= e('Funcionario') ?><select name="nit" required><option value=""><?= e('Elija el funcionario') ?></option><?php foreach ($staff as $f): ?><option value="<?= e(trim($f['T136Nit'])) ?>"><?= e(trim($f['T136Nit']) . ' · ' . $f['nombre']) ?></option><?php endforeach; ?></select></label>
+            <label><?= e('Período en que se descuenta') ?><select name="p" required><option value=""><?= e('Elija el período') ?></option><?php foreach ($periods as $p): ?><option value="<?= e(trim($p['T138Codigo'])) ?>"><?= e(trim($p['T138Codigo']) . ' · ' . trim($p['T138Nombre'])) ?></option><?php endforeach; ?></select></label>
+            <label><?= e('Valor') ?><input type="text" name="valor" inputmode="decimal" maxlength="12" required></label>
+            <label><?= e('Motivo') ?><input type="text" name="motivo" maxlength="200" required></label>
+        </div>
+        <button class="btn-small"><i class="fas fa-save"></i> <?= e('Guardar vale') ?></button>
+    </form>
+    <?php endif; ?>
+    <table class="table">
+        <thead><tr><th><?= e('Vale') ?></th><th><?= e('Fecha') ?></th><th><?= e('Funcionario') ?></th><th><?= e('Período') ?></th><th><?= e('Motivo') ?></th><th><?= e('Valor') ?></th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($vouchers as $v): $gone = $v['Anulado'] === 'S'; ?>
+            <tr><td><?= e($v['Numero']) ?></td><td><?= e($v['Fecha']) ?></td><td><?= e(trim((string) $v['nombre'])) ?></td><td><?= e((string) $v['periodo_nombre']) ?></td><td><?= e($v['Motivo']) ?></td><td class="num"><?= e($money((float) $v['Valor'])) ?></td>
+                <td><?php if ($gone): ?><?= e('Anulado') ?><?php else: ?>
+                    <?php if (perm('nomina', 'imprimir')): ?><a class="btn-small" href="/nomina/vale?n=<?= e(urlencode($v['Numero'])) ?>"><?= e('Imprimir') ?></a><?php endif; ?>
+                    <?php if ($writes && perm('nomina', 'anular')): ?><form method="post" action="/nomina/vales"><?= $token ?><input type="hidden" name="accion" value="anular"><input type="hidden" name="numero" value="<?= e($v['Numero']) ?>"><button class="btn-small"><?= e('Anular') ?></button></form><?php endif; ?>
+                <?php endif; ?></td></tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
+    <?php if (!$vouchers): ?><p><?= e('Sin vales.') ?></p><?php endif; ?>
+    <?php if ($writes): ?>
+    <h3><?= e('Configuración de los vales') ?></h3>
+    <p class="dim"><?= e('El concepto es un deducido de valor cero. Su cuenta crédito, en la parametrización contable, es la de anticipos a trabajadores.') ?></p>
+    <form method="post" action="/nomina/vales"><?= $token ?><input type="hidden" name="accion" value="config">
+        <div class="form-grid">
+            <label><?= e('Tipo de documento') ?><select name="tipo"><option value=""></option><?php foreach ($options['types'] as $o): ?><option value="<?= e($o['codigo']) ?>"<?= $o['codigo'] === $config['TipoDoc'] ? ' selected' : '' ?>><?= e($o['codigo'] . ' · ' . $o['nombre']) ?></option><?php endforeach; ?></select></label>
+            <label><?= e('Cuenta de salida') ?><select name="cuenta"><option value=""></option><?php foreach ($options['accounts'] as $o): ?><option value="<?= e($o['codigo']) ?>"<?= $o['codigo'] === $config['Cuenta'] ? ' selected' : '' ?>><?= e($o['codigo'] . ' · ' . $o['nombre']) ?></option><?php endforeach; ?></select></label>
+            <label><?= e('Concepto de descuento') ?><select name="concepto"><option value=""></option><?php foreach ($options['concepts'] as $o): ?><option value="<?= e(trim($o['T137Codigo'])) ?>"<?= trim($o['T137Codigo']) === trim($config['Concepto']) ? ' selected' : '' ?>><?= e(trim($o['T137Codigo']) . ' · ' . trim($o['T137Nombre'])) ?></option><?php endforeach; ?></select></label>
+        </div>
+        <button class="btn-small"><i class="fas fa-save"></i> <?= e('Guardar configuración') ?></button>
+    </form>
     <?php endif; ?>
 
 <?php elseif ($screen === 'liquidar'): ?>

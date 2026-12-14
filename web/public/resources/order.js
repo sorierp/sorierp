@@ -62,6 +62,12 @@
         }
     });
 
+    // A technician brings the usual percentage, which can be changed for this order
+    document.getElementById('tecnico').addEventListener('change', function () {
+        var elegido = this.options[this.selectedIndex];
+        document.getElementById('porcentaje-tecnico').value = elegido.getAttribute('data-percent') || '';
+    });
+
     cliente.addEventListener('input', function () {
         var q = cliente.value.trim();
         if (q.length >= 2) {

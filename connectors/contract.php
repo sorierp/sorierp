@@ -68,3 +68,17 @@ function connector_send(array $payload): array
     }
     return $result;
 }
+
+// Mail Worker settings from connectors.env (MAIL_URL, MAIL_KEY); null when sending by email is not set up.
+// Plain http is accepted only for the local machine.
+function connector_mail_config(): ?array
+{
+    try {
+        $environment = connectors_env();
+    } catch (RuntimeException) {
+        return null;
+    }
+    $url = $environment['MAIL_URL'] ?? '';
+    $key = $environment['MAIL_KEY'] ?? '';
+    return preg_match('#^(https://|http://(127\.0\.0\.1|localhost)[:/])#', $url) && $key !== '' ? ['url' => $url, 'key' => $key] : null;
+}

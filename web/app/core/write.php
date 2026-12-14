@@ -150,20 +150,29 @@ function money_pos(mixed $v, bool $allow_zero = false): ?float
     return decimal_pos($v, $allow_zero, 12);
 }
 
-function decimal_pos(mixed $v, bool $allow_zero = false, int $digits = 9): ?float
+function decimal_pos(mixed $v, bool $allow_zero = false, int $digits = 9, int $decimals = 2): ?float
 {
     $v = trim((string) $v);
     if (!preg_match('/^\d{1,' . $digits . '}(\.\d+)?$/D', $v)) {
         return null;
     }
-    $n = round((float) $v, 2);
-    return ($n >= 0.01 || ($allow_zero && $n == 0)) ? $n : null;
+    $n = round((float) $v, $decimals);
+    return ($n > 0 || ($allow_zero && $n == 0)) ? $n : null;
+}
+
+// Added before rounding money, so half a cent goes up as it does on screen
+const HALF_CENT = 0.0000001;
+
+// VAT of a line whose price includes it: what the price has left over the stored base, so the line adds up to the price
+function vat_in_price(float $quantity, float $price, float $base, float $rate): float
+{
+    return $rate > 0 ? round($quantity * $price - $quantity * $base, 6) : 0.0;
 }
 
 // Check the quote or invoice form and compute its items and totals.
 // Returns ['error' => message] or the data to save. Only the choices are taken from the browser:
 // totals, taxes and prices come from the database and the items.
-function doc_validate(PDO $bd, array $input, string $company_id, string $module = 'facturas', bool $from_remission = false): array
+function doc_validate(PDO $bd, array $input, string $company_id, string $module = 'facturas', bool $from_remission = false, bool $agreed = false): array
 {
     $doc_prefix = field($input['prefijo'] ?? '');
     $st = $bd->prepare('SELECT COUNT(*) FROM T629PREFIJO WHERE T629Codigo = ?');
@@ -284,7 +293,8 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         $rate = vat_rate($c['iva_tipo'], $c['iva']);
         // The list price, VAT included. It changes only when the item allows it.
         $price = (float) $c['valor'];
-        if ($c['precio_libre'] === 'S') {
+        // An agreed price (layaway) stays, whatever the list says today
+        if ($agreed || $c['precio_libre'] === 'S') {
             $price = money_pos(field($input['valor'][$i] ?? ''), true) ?? -1.0;
         }
         if ($price < 0 || ($price == 0 && $c['precio_libre'] !== 'S')) {
@@ -294,12 +304,12 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         if ($desc === null) {
             return ['error' => str_replace('{n}', (string) $n, 'Descuento no válido en el ítem {n}.')];
         }
-        if ($desc > 0 && $c['descuento_libre'] !== 'S') {
+        if ($desc > 0 && !$agreed && $c['descuento_libre'] !== 'S') {
             return ['error' => str_replace('{n}', (string) $n, 'El ítem {n} no permite descuento.')];
         }
-        // The stored value has no VAT: base with 4 decimals, VAT with 2
+        // The stored value has no VAT: base with 4 decimals
         $base = round($price / (1 + $rate / 100), 4);
-        $vat = round($quantity * $base * $rate / 100, 2);
+        $vat = vat_in_price($quantity, $price, $base, $rate);
         $gross = $quantity * $base + $vat;
         if ($desc > $gross) {
             return ['error' => str_replace('{n}', (string) $n, 'El descuento supera el valor del ítem {n}.')];
@@ -318,13 +328,13 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
                     return ['error' => str_replace('{n}', (string) $n, 'La cantidad del ítem {n} admite hasta 5 caracteres, por ejemplo 99.99 o 12345.')];
                 }
                 $items[$k]['cantidad'] = $quantity;
-                $items[$k]['iva'] = round($quantity * $base * $rate / 100, 2);
+                $items[$k]['iva'] = vat_in_price($quantity, $price, $base, $rate);
                 $items[$k]['desc'] += $desc;
                 continue 2;
             }
         }
         $items[] = [
-            'linea_no' => $i, 'codigo_articulo' => $item_code, 'cantidad' => $quantity, 'base' => $base, 'iva' => $vat, 'desc' => $desc, 'tarifa' => $rate,
+            'linea_no' => $i, 'precio' => $price, 'codigo_articulo' => $item_code, 'cantidad' => $quantity, 'base' => $base, 'iva' => $vat, 'desc' => $desc, 'tarifa' => $rate,
             'tipo' => trim((string) $c['tipo']), 'costo' => max(0.0, (float) $c['costo']), 'bodega' => $warehouse, 'lista' => $list,
         ];
     }
@@ -340,7 +350,7 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
     return [
         'empresa_id' => $company_id, 'prefijo_documento' => $doc_prefix, 'nit' => $tax_id, 'pago' => $payment, 'credito' => $f['T616Cartera'] === 'S', 'pago_es_bono' => strcasecmp($f['nombre'] ?? '', 'BONO') === 0,
         'vendedor' => $seller, 'fecha' => $date, 'd' => $d, 'vencimiento' => $due, 'detalle' => $detail, 'articulos' => $items,
-        'total' => round($total, 2), 'total_iva' => $total_vat, 'total_descuento' => $total_discount,
+        'total' => round($total + HALF_CENT, 2), 'total_iva' => $total_vat, 'total_descuento' => $total_discount,
     ];
 }
 
@@ -360,26 +370,70 @@ function number_unlock(PDO $bd, string $lock): void
 }
 
 // Data to fill the invoice form from a quote. The quote stays as it is; the customer is the one of the quote.
+// The invoice of a quote that is not annulled, or null. $lock reads what other users have just saved
+function quote_invoice(PDO $bd, string $doc_prefix, string $number, bool $lock = false): ?array
+{
+    $st = $bd->prepare("SELECT l.FacturaPrefijo AS prefijo, l.FacturaNumero AS numero FROM SORI_COTIZACION_FACTURA l
+        JOIN T604FACTURA f ON f.T604CodEmpresa = l.Empresa AND f.T604Prefijo = l.FacturaPrefijo AND f.T604NumFactura = l.FacturaNumero
+        WHERE l.Empresa = ? AND l.Prefijo = ? AND l.Numero = ? AND COALESCE(f.T604Cancelado, 'N') <> 'S' LIMIT 1" . ($lock ? ' LOCK IN SHARE MODE' : ''));
+    $st->execute([company_code($bd), $doc_prefix, $number]);
+    return $st->fetch() ?: null;
+}
+
+// Inside the invoice transaction: the quote row is locked, so two users cannot invoice it at once
+function quote_link(PDO $bd, string $quote, string $invoice_prefix, string $invoice_number): void
+{
+    if (!perm('cotizaciones')) {
+        throw new DocError('No tiene permiso para facturar cotizaciones.');
+    }
+    [$doc_prefix, $number] = array_pad(explode('-', $quote, 2), 2, '');
+    $company_id = company_code($bd);
+    $st = $bd->prepare('SELECT T638Cancelado FROM T638COTIZACION WHERE T638CodEmpresa = ? AND T638Prefijo = ? AND T638NumFactura = ? LIMIT 2 FOR UPDATE');
+    $st->execute([$company_id, $doc_prefix, $number]);
+    $quotes = $st->fetchAll(PDO::FETCH_COLUMN);
+    if (count($quotes) > 1) {
+        throw new DocError('Hay varias cotizaciones con ese prefijo y número. No se puede identificar cuál facturar.');
+    }
+    if (!$quotes || trim((string) $quotes[0]) === 'S') {
+        throw new DocError('La cotización no existe o está anulada.');
+    }
+    $invoice = quote_invoice($bd, $doc_prefix, $number, true);
+    if ($invoice !== null) {
+        throw new DocError('La cotización ya se facturó en ' . trim($invoice['prefijo']) . '-' . trim($invoice['numero']) . '. No se guardó otra factura.');
+    }
+    $bd->prepare('INSERT INTO SORI_COTIZACION_FACTURA (Empresa, Prefijo, Numero, FacturaPrefijo, FacturaNumero) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$company_id, $doc_prefix, $number, $invoice_prefix, $invoice_number]);
+}
+
 function quote_forinvoice(PDO $bd, string $doc_prefix, string $number): array
 {
     $company_id = company_code($bd);
-    $st = $bd->prepare("SELECT T638CodTercero, T638Cancelado, T638Vendedor FROM T638COTIZACION WHERE T638CodEmpresa = ? AND T638Prefijo = ? AND T638NumFactura = ? LIMIT 1");
+    $st = $bd->prepare("SELECT T638CodTercero, T638Cancelado, T638Vendedor FROM T638COTIZACION WHERE T638CodEmpresa = ? AND T638Prefijo = ? AND T638NumFactura = ? LIMIT 2");
     $st->execute([$company_id, $doc_prefix, $number]);
-    $q = $st->fetch();
+    $quotes = $st->fetchAll();
+    if (count($quotes) > 1) {
+        return ['error' => 'Hay varias cotizaciones con ese prefijo y número. No se puede identificar cuál facturar.'];
+    }
+    $q = $quotes[0] ?? null;
     if (!$q || trim((string) $q['T638Cancelado']) === 'S') {
         return ['error' => 'La cotización no existe o está anulada.'];
+    }
+    $invoice = quote_invoice($bd, $doc_prefix, $number);
+    if ($invoice !== null) {
+        return ['error' => 'La cotización ya se facturó en ' . trim($invoice['prefijo']) . '-' . trim($invoice['numero']) . '.'];
     }
     $st = $bd->prepare('SELECT T639CodConcepto, T639Cantidad, T639Valor, T639PorcIVA, T639Descuento, T639CodCentro FROM T639CONTIZADETALLE
         WHERE T639CodEmpresa = ? AND T639Prefijo = ? AND T639NumFactura = ? ORDER BY CAST(T639Consecutivo AS UNSIGNED)');
     $st->execute([$company_id, $doc_prefix, $number]);
-    $form = ['tercero' => $q['T638CodTercero'], 'vendedor' => trim((string) $q['T638Vendedor']), 'detalle' => 'Cotización ' . $doc_prefix . '-' . $number,
+    $form = ['cotizacion' => $doc_prefix . '-' . $number, 'tercero' => $q['T638CodTercero'], 'vendedor' => trim((string) $q['T638Vendedor']), 'detalle' => 'Cotización ' . $doc_prefix . '-' . $number,
         'articulo' => [], 'cantidad' => [], 'valor' => [], 'descuento' => [], 'bodega' => []];
     foreach ($st->fetchAll() as $l) {
         $form['articulo'][] = trim((string) $l['T639CodConcepto']);
         $form['cantidad'][] = trim((string) $l['T639Cantidad']);
         $form['valor'][] = num_legacy(round((float) $l['T639Valor'] * (1 + (float) $l['T639PorcIVA'] / 100), 2), 2);
         $form['descuento'][] = trim((string) $l['T639Descuento']);
-        $form['bodega'][] = trim((string) $l['T639CodCentro']) ?: '00';
+        $warehouse = trim((string) $l['T639CodCentro']);
+        $form['bodega'][] = $warehouse === '' ? '00' : $warehouse;
     }
     return $form['articulo'] ? ['anterior' => $form] : ['error' => 'La cotización no tiene ítems.'];
 }
@@ -431,7 +485,7 @@ function quote_save(PDO $bd, string $typed_by, array $input): array
         foreach ($v['articulos'] as $it) {
             $ins->execute([
                 $company_id, $v['prefijo_documento'], $num, (string) $it['linea_no'], num_legacy($it['cantidad'], 2), $it['codigo_articulo'], num_legacy($it['base'], 4),
-                num_legacy($it['iva'], 2), '1', num_legacy($it['desc'], 2), $it['bodega'], $typed_by, num_legacy($it['tarifa'], 2), ' ',
+                num_legacy($it['iva'], 6), '1', num_legacy($it['desc'], 2), $it['bodega'], $typed_by, num_legacy($it['tarifa'], 2), ' ',
                 '01/01/1900', ' ',
             ]);
         }
@@ -524,6 +578,11 @@ function quote_cancel(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => 'La cotización ya está anulada.'];
         }
+        $invoice = quote_invoice($bd, $doc_prefix, $num, true);
+        if ($invoice !== null) {
+            $bd->rollBack();
+            return ['error' => 'La cotización tiene la factura vigente ' . trim($invoice['prefijo']) . '-' . trim($invoice['numero']) . '. Anule primero la factura.'];
+        }
         $bd->prepare("UPDATE T638COTIZACION SET T638Cancelado = 'S' WHERE T638CodEmpresa = ? AND T638Prefijo = ? AND T638NumFactura = ? AND T638Digita = ?")
             ->execute([$company_id, $doc_prefix, $num, $owner]);
         audit($bd, substr($typed_by, 0, 20), 'ANULACION COTIZACION ' . $doc_prefix . '-' . $num, '3');
@@ -557,8 +616,15 @@ function quote_delete(PDO $bd, string $user, array $input): string
             $bd->rollBack();
             return 'Cotización no encontrada.';
         }
+        $invoice = quote_invoice($bd, $prefix, $number, true);
+        if ($invoice !== null) {
+            $bd->rollBack();
+            return 'La cotización tiene la factura vigente ' . trim($invoice['prefijo']) . '-' . trim($invoice['numero']) . '. Anule primero la factura.';
+        }
         $bd->prepare('DELETE FROM T639CONTIZADETALLE WHERE T639CodEmpresa = ? AND T639Prefijo = ? AND T639NumFactura = ? AND T639Digita = ?')
             ->execute($clave);
+        // A later quote may reuse the number
+        $bd->prepare('DELETE FROM SORI_COTIZACION_FACTURA WHERE Empresa = ? AND Prefijo = ? AND Numero = ?')->execute([$company, $prefix, $number]);
         audit($bd, substr($user, 0, 20), "BORRADO COTIZACION $company/$prefix/$number", '3');
         $bd->commit();
         return 'La cotización quedó borrada.';

@@ -6,9 +6,9 @@ declare(strict_types=1);
 function recaudo_types(PDO $bd, string $company): array
 {
     $st = $bd->prepare("SELECT T26Codigo AS codigo, T26Nombre AS nombre FROM T26TIPODOCUMENTOCIA
-        WHERE T26CodEmpresa = ? AND T26Activo = 'S' AND (T26Nombre LIKE '%RECIBO%CAJA%' OR T26Nombre LIKE '%RECAUDO%')
+        WHERE T26CodEmpresa = ? AND T26Codigo <> ? AND T26Activo = 'S' AND (T26Nombre LIKE '%RECIBO%CAJA%' OR T26Nombre LIKE '%RECAUDO%')
         ORDER BY CAST(T26Codigo AS UNSIGNED), T26Codigo");
-    $st->execute([$company]);
+    $st->execute([$company, CLOSE_DOCTYPE]);
     return $st->fetchAll();
 }
 
@@ -32,7 +32,8 @@ function recaudo_save(PDO $bd, string $user, array $input): array
     $type = field($input['tipo'] ?? '');
     $third = field($input['tercero'] ?? '');
     $bank = field($input['cuenta'] ?? '');
-    $center = field($input['centro'] ?? '') ?: '00';
+    $center = field($input['centro'] ?? '');
+    $center = $center === '' ? '00' : $center;
     $note = field($input['observacion'] ?? '');
     if (!in_array($type, array_column(recaudo_types($bd, $company), 'codigo'), true)) {
         return ['error' => 'Elija un tipo activo de recibo de caja o recaudo.'];

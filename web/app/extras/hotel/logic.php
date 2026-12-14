@@ -532,7 +532,7 @@ function hotel_line(PDO $bd, string $company, string $concept, float $quantity, 
     }
     $rate = vat_rate($c['iva_tipo'], $c['iva']);
     $base = round($price / (1 + $rate / 100), 4);
-    $vat = round($quantity * $base * $rate / 100, 2);
+    $vat = vat_in_price($quantity, $price, $base, $rate);
     return ['base' => $base, 'iva' => $vat, 'tarifa' => $rate, 'total' => round($quantity * $base + $vat, 2)];
 }
 
@@ -573,7 +573,7 @@ function hotel_addcharge(PDO $bd, string $user, string $folio, string $concept, 
         }
         $n = (string) hotel_one($bd, 'SELECT COALESCE(MAX(CAST(T825Consecutivo AS UNSIGNED)), 0) + 1 FROM T825FOLIODETALLE WHERE T825NumFolio = ? FOR UPDATE', [$folio]);
         $bd->prepare("INSERT INTO T825FOLIODETALLE (T825NumFolio, T825Consecutivo, T825Cantidad, T825CodConcepto, T825Valor, T825ValorIVA, T825Descuento, T825CodCentro, T825Digita, T825CodAmbiente, T825CodZona, T825CodMesa, T825NumCuenta, T825PorcIVA, T825ValorTotal, T825Fecha) VALUES (?, ?, ?, ?, ?, ?, '0', '00', ?, ' ', ' ', ' ', ' ', ?, ?, ?)")
-            ->execute([$folio, $n, num_legacy($quantity, 2), $concept, num_legacy($l['base'], 4), num_legacy($l['iva'], 2), substr($user, 0, 20), num_legacy($l['tarifa'], 2), num_legacy($l['total'], 2), $day]);
+            ->execute([$folio, $n, num_legacy($quantity, 2), $concept, num_legacy($l['base'], 4), num_legacy($l['iva'], 6), substr($user, 0, 20), num_legacy($l['tarifa'], 2), num_legacy($l['total'], 2), $day]);
         hotel_foliototals($bd, $folio);
         audit($bd, $user, 'MODULO T825FOLIODETALLE', '1');
         $bd->commit();

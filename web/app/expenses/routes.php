@@ -39,7 +39,8 @@ switch ($screen) {
             $data['error'] = $r['error'];
             $data['prior'] = $_POST;
         }
-        $data += ['concepts' => array_values(array_filter(expense_concepts($bd, $year), static fn($c) => $c['causa'] === 'S' && ($c['cuentas']['cause'] ?? false))), 'taxes' => expense_taxes($bd, $year)];
+        $cause_year = (expense_date(field($_POST['fecha'] ?? '')) ?? new DateTimeImmutable('today'))->format('Y');
+        $data += ['concepts' => array_values(array_filter(expense_concepts($bd, $cause_year), static fn($c) => $c['causa'] === 'S' && ($c['cuentas']['cause'] ?? false))), 'taxes' => expense_taxes($bd, $cause_year)];
         break;
 
     case 'ver':
@@ -62,8 +63,9 @@ switch ($screen) {
             $data['error'] = $r['error'];
             $data['prior'] = $_POST;
         }
-        $data += ['cause' => $cause, 'banks' => expense_banks($bd, $year),
-            'concepts' => array_values(array_filter(expense_concepts($bd, $year), static fn($c) => $c['cuentas'] !== null && !$c['cuentas']['cause']))];
+        $pay_year = (expense_date(field($_POST['fecha'] ?? '')) ?? new DateTimeImmutable('today'))->format('Y');
+        $data += ['cause' => $cause, 'banks' => expense_banks($bd, $pay_year),
+            'concepts' => array_values(array_filter(expense_concepts($bd, $pay_year), static fn($c) => $c['cuentas'] !== null && !$c['cuentas']['cause']))];
         break;
 
     case 'anular':
@@ -82,13 +84,14 @@ switch ($screen) {
 
     case 'conceptos':
         if ($post) {
-            $r = isset($_POST['cuenta']) ? expense_savetax($bd, $u['usuario'], $year, $_POST) : expense_saveconcept($bd, $u['usuario'], $year, $_POST);
+            $is_tax = isset($_POST['cuenta']);
+            $r = $is_tax ? expense_savetax($bd, $u['usuario'], $year, $_POST) : expense_saveconcept($bd, $u['usuario'], $year, $_POST);
             if (isset($r['ok'])) {
                 $notice($r['ok']);
                 redirect('/gastos/conceptos?a=' . urlencode($year));
             }
             $data['error'] = $r['error'];
-            $data['prior'] = $_POST;
+            $data[$is_tax ? 'tax_prior' : 'prior'] = $_POST;
         }
         $data += ['concepts' => expense_concepts($bd, $year), 'taxes' => expense_taxes($bd, $year)];
         break;

@@ -125,6 +125,7 @@ $o = $prior ?? [];
             </tbody>
         </table>
         </div>
+        <?php if (!$order_doc): ?><input type="hidden" name="compra_completa" value="1"><?php endif; ?>
         <p class="dim"><?= e('Los totales se calculan al guardar.') ?></p>
         <button type="submit" class="btn-principal"><?= e($order_doc ? 'Guardar pedido' : 'Guardar compra') ?></button>
     </form>

@@ -213,7 +213,10 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $
         <?php endif; ?>
     <?php endif; ?>
 
-    <?php if ($module['id'] === 'cotizaciones' && perm('facturas', 'grabar') && trim((string) ($row['T638Cancelado'] ?? '')) !== 'S'): ?>
+    <?php $quote_billed = $module['id'] === 'cotizaciones' ? quote_invoice(db_client(), trim((string) $vals[1]), trim((string) $vals[2])) : null; ?>
+    <?php if ($quote_billed !== null): ?>
+        <p><strong><?= e('Facturada en ' . trim($quote_billed['prefijo']) . '-' . trim($quote_billed['numero'])) ?></strong></p>
+    <?php elseif ($module['id'] === 'cotizaciones' && perm('facturas', 'grabar') && trim((string) ($row['T638Cancelado'] ?? '')) !== 'S'): ?>
         <p><a class="btn-small" href="/modulo/facturas/nuevo?cotizacion=<?= e(rawurlencode((string) $vals[1] . '-' . (string) $vals[2])) ?>"><i class="fas fa-file-invoice"></i> <?= e('Facturar esta cotización') ?></a></p>
     <?php endif; ?>
 

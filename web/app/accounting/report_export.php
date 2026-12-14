@@ -25,7 +25,15 @@ function report_xlsx(array $headers, array $rows, array $columns, bool $format_r
                 $serial += $date->format('Y-m-d') >= '1900-03-01' ? 1 : 0;
                 $sheet .= '<c r="' . $cell . '" s="1"><v>' . $serial . '</v></c>';
             } elseif ($type === 'numero' && is_numeric($value)) {
-                $style = $format_report ? ' s="' . (report_number_decimals((float) $value) === 0 ? 2 : 3) . '"' : '';
+                $style = '';
+                if ($format_report) {
+                    $style_index = match (report_number_decimals((float) $value)) {
+                        0 => 2,
+                        2 => 4,
+                        4 => 3,
+                    };
+                    $style = ' s="' . $style_index . '"';
+                }
                 $sheet .= '<c r="' . $cell . '"' . $style . '><v>' . $xml((string) $value) . '</v></c>';
             } else {
                 $text = $format_report && $type === 'fecha' ? report_display_cell($value, $type) : (string) $value;
@@ -62,10 +70,11 @@ function report_xlsx(array $headers, array $rows, array $columns, bool $format_r
             . '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
             . '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
             . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            . '<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            . '<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
             . '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
             . '<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
-            . '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
+            . '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+            . '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
             . '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
     }
     $dir = sys_get_temp_dir() . '/sori-' . bin2hex(random_bytes(12));
@@ -133,7 +142,8 @@ function report_pdf(string $title, string $context, array $headers, array $rows)
         }
         return $lines;
     };
-    $title_lines = [$simple($title), $simple($context), '', ...$format($headers), str_repeat('-', $page_width)];
+    $context_lines = explode("\n", wordwrap($simple($context), 156, "\n", true));
+    $title_lines = [$simple($title), ...$context_lines, '', ...$format($headers), str_repeat('-', $page_width)];
     $objects = [1 => '<< /Type /Catalog /Pages 2 0 R >>', 2 => '',
         3 => '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>'];
     $pages = [];

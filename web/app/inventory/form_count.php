@@ -16,6 +16,7 @@ $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[
     </form>
     <?php if ($items): ?>
     <form method="post" action="/modulo/inventario/conteo"><input type="hidden" name="csrf" value="<?= e(csrf()) ?>"><input type="hidden" name="bodega" value="<?= e($warehouse) ?>">
+        <input type="hidden" name="prefijo_codigo" value="<?= e($prefix) ?>">
         <div class="form-grid">
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa"></label>
             <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>
@@ -23,7 +24,7 @@ $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[
         <p class="dim"><?= e('Escriba solo lo que contó. Lo que deje vacío no cambia. Se muestran hasta 300 artículos.') ?></p>
         <table class="table"><thead><tr><th><?= e('Código') ?></th><th><?= e('Producto') ?></th><th><?= e('Según el sistema') ?></th><th><?= e('Conteo') ?></th></tr></thead><tbody>
             <?php foreach ($items as $it): ?><tr><td><?= e($it['code']) ?></td><td><?= e((string) $it['name']) ?></td><td class="num"><?= e(num_legacy((float) $it['stock'], 4)) ?></td>
-                <td><input type="number" name="conteo[<?= e($it['code']) ?>]" min="0" step="any"></td></tr><?php endforeach; ?>
+                <td><input type="number" name="conteo[<?= e($it['code']) ?>]" value="<?= e(field($prior['conteo'][$it['code']] ?? '')) ?>" min="0" step="any"></td></tr><?php endforeach; ?>
         </tbody></table>
         <button class="btn-principal" data-confirmar="<?= e('¿Aplicar el conteo? Las diferencias se guardan como entrada por ajuste y baja.') ?>"><?= e('Aplicar conteo') ?></button>
     </form>
