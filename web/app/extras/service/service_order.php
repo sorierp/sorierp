@@ -133,6 +133,7 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
             $ins->execute([$company_id, $number, (string) ($i + 1), $concept, num_legacy($quantity, 2), num_legacy($value, 2), num_legacy($discount, 2), $remark]);
         }
         svctech_assign($bd, $number, ...$technician);
+        audit($bd, $user, 'MODULO T646ORDENTRABAJO', $fresh ? '1' : '2');
         $bd->commit();
     } catch (RuntimeException $e) {
         $bd->rollBack();
@@ -140,7 +141,6 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
     } finally {
         $bd->query("SELECT RELEASE_LOCK('sori_orden_trabajo')")->fetchColumn();
     }
-    audit($bd, $user, 'MODULO T646ORDENTRABAJO', $fresh ? '1' : '2');
     return ['claves' => ['k0' => $company_id, 'k1' => $number]];
 }
 
@@ -157,13 +157,15 @@ function svcorder_cancel(PDO $bd, string $user, array $input): array
     if (svcorder_closed($order)) {
         return ['error' => 'La orden ya está anulada o tiene factura.', 'claves' => $keys];
     }
-    $st = $bd->prepare("UPDATE T646ORDENTRABAJO SET T646Anular = 'S' WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ? AND COALESCE(T646Anular, 'N') <> 'S' AND TRIM(COALESCE(T646NumFactura, '')) = ''");
-    $st->execute([$company_id, $number]);
-    if ($st->rowCount() !== 1) {
-        return ['error' => 'La orden ya está anulada o tiene factura.', 'claves' => $keys];
-    }
-    audit($bd, $user, 'MODULO T646ORDENTRABAJO', '3');
-    return ['claves' => $keys, 'aviso' => 'La orden quedó anulada.'];
+    return in_transaction($bd, static function () use ($bd, $user, $company_id, $number, $keys): array {
+        $st = $bd->prepare("UPDATE T646ORDENTRABAJO SET T646Anular = 'S' WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ? AND COALESCE(T646Anular, 'N') <> 'S' AND TRIM(COALESCE(T646NumFactura, '')) = ''");
+        $st->execute([$company_id, $number]);
+        if ($st->rowCount() !== 1) {
+            return ['error' => 'La orden ya está anulada o tiene factura.', 'claves' => $keys];
+        }
+        audit($bd, $user, 'MODULO T646ORDENTRABAJO', '3');
+        return ['claves' => $keys, 'aviso' => 'La orden quedó anulada.'];
+    }, 'No se pudo anular la orden. Intente de nuevo.');
 }
 
 // Data to preload a new invoice from an order: only an order with delivered work, marked to invoice and without invoice

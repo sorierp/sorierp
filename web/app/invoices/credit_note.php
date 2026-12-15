@@ -205,6 +205,11 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
         return ['error' => 'No se pudo asignar el número. Espere unos segundos e intente de nuevo; si sigue igual, avise al administrador.'];
     }
     try {
+        $pos_enabled = extra_enabled('pos');
+        if ($pos_enabled) {
+            // Drawer totals must see writes committed before we acquired the shift lock.
+            $bd->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        }
         $bd->beginTransaction();
         $bonus_payments = bonus_payment_codes_sql();
         $st = $bd->prepare("SELECT T604CUFE, T604Vendedor, T604Retencion, T604ReteIVA, T604ReteICA, T604Total, T604Fecha,
@@ -314,7 +319,7 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
             $base = (float) $l['valor'];
             $rate = (float) $l['tarifa'];
             $lines[] = [
-                'codigo_articulo' => $l['codigo_articulo'], 'cantidad' => $quantity, 'base' => $base, 'tarifa' => $rate, 'iva' => round((float) $l['iva'] * $quantity / (float) $l['cantidad'], 6),
+                'linea_no' => trim((string) $l['linea_no']), 'codigo_articulo' => $l['codigo_articulo'], 'cantidad' => $quantity, 'base' => $base, 'tarifa' => $rate, 'iva' => round((float) $l['iva'] * $quantity / (float) $l['cantidad'], 6),
                 'costo' => max(0.0, (float) $l['costo']), 'bodega' => $l['bodega'] === '' ? '00' : $l['bodega'], 'tipo' => trim((string) $l['tipo']),
             ];
         }
@@ -366,16 +371,22 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
         ];
         // Cash given back for a POS sale leaves the drawer of the open shift of whoever registers it
         $pos_shift = null;
-        if ($payment === PAY_CASH && extra_enabled('pos')) {
+        $cash = round((float) $header['T611ValorTtFactura'] - (float) ($bonus_refund['importe'] ?? 0), 2);
+        if ($pos_enabled && $payment === PAY_CASH && $cash > 0) {
             $st = $bd->prepare('SELECT COUNT(*) FROM SORI_POS_PAGO WHERE Empresa = ? AND Prefijo = ? AND Factura = ?');
             $st->execute([$company_id, $doc_prefix, $invoice_num]);
             if ((int) $st->fetchColumn() > 0) {
-                $st = $bd->prepare("SELECT Numero FROM SORI_POS_TURNO WHERE Empresa = ? AND Cajero = ? AND Estado = 'A' LIMIT 1 FOR UPDATE");
+                $st = $bd->prepare("SELECT Numero, Base FROM SORI_POS_TURNO WHERE Empresa = ? AND Cajero = ? AND Estado = 'A' LIMIT 1 FOR UPDATE");
                 $st->execute([$company_id, $typed_by]);
-                $pos_shift = $st->fetchColumn();
-                if ($pos_shift === false) {
+                $shift = $st->fetch();
+                if (!$shift) {
                     throw new DocError('La devolución en efectivo de una venta del POS exige un turno abierto.');
                 }
+                $expected = pos_shift_expected($bd, $shift);
+                if ($cash > $expected + 0.005) {
+                    throw new DocError('La devolución supera el efectivo del cajón: ' . num_format($expected, 2) . '.');
+                }
+                $pos_shift = $shift['Numero'];
             }
         }
         $bd->prepare('INSERT INTO T611DOCUMENTO (' . implode(', ', array_keys($header)) . ') VALUES (' . implode(', ', array_fill(0, count($header), '?')) . ')')
@@ -422,6 +433,9 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
         if ($bonus_refund !== null) {
             $bd->prepare('INSERT INTO SORI_BONOREINTEGRO (Empresa, Agno, Numero, Bono, Importe) VALUES (?,?,?,?,?)')
                 ->execute([$company_id, $year, $num, $bonus_refund['numero'], num_legacy($bonus_refund['importe'], 2)]);
+        }
+        if (extra_enabled('taller')) {
+            svctech_credit_adjustments($bd, $company_id, $doc_prefix, $invoice_num, $year, $num, $d->format('Y-m-d'), $lines);
         }
         audit($bd, $typed_by, 'DEVOLUCION CLIENTE ' . $num . ' FACTURA ' . $doc_prefix . '-' . $invoice_num);
         $bd->commit();

@@ -61,19 +61,21 @@ function pos_shift_open(PDO $bd, string $user, string $base_text): array
         return ['error' => 'No se pudo abrir el turno. Intente de nuevo.'];
     }
     try {
-        if (pos_shift_current($bd, $user) !== null) {
-            return ['error' => 'Ya tiene un turno abierto.'];
-        }
-        $st = $bd->prepare('SELECT COALESCE(MAX(CAST(Numero AS UNSIGNED)), 0) + 1 FROM SORI_POS_TURNO WHERE Empresa = ?');
-        $st->execute([$company_id]);
-        $number = (string) $st->fetchColumn();
-        $bd->prepare('INSERT INTO SORI_POS_TURNO (Empresa, Numero, Cajero, Fecha, Hora, Base, Estado) VALUES (?, ?, ?, ?, ?, ?, ?)')
-            ->execute([$company_id, $number, substr($user, 0, 20), date('d/m/Y'), date('H:i:s'), num_legacy($base, 2), 'A']);
-        audit($bd, $user, 'POS TURNO ' . $number . ' ABIERTO');
+        return in_transaction($bd, static function () use ($bd, $user, $base, $company_id): array {
+            if (pos_shift_current($bd, $user) !== null) {
+                return ['error' => 'Ya tiene un turno abierto.'];
+            }
+            $st = $bd->prepare('SELECT COALESCE(MAX(CAST(Numero AS UNSIGNED)), 0) + 1 FROM SORI_POS_TURNO WHERE Empresa = ?');
+            $st->execute([$company_id]);
+            $number = (string) $st->fetchColumn();
+            $bd->prepare('INSERT INTO SORI_POS_TURNO (Empresa, Numero, Cajero, Fecha, Hora, Base, Estado) VALUES (?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$company_id, $number, substr($user, 0, 20), date('d/m/Y'), date('H:i:s'), num_legacy($base, 2), 'A']);
+            audit($bd, $user, 'POS TURNO ' . $number . ' ABIERTO');
+            return ['ok' => $number];
+        }, 'No se pudo abrir el turno. Intente de nuevo.');
     } finally {
         number_unlock($bd, $lock);
     }
-    return ['ok' => $number];
 }
 
 // Sales of a shift by payment source, leaving out cancelled invoices
@@ -551,11 +553,11 @@ function pos_categories(PDO $bd): array
     return $st->fetchAll();
 }
 
-function pos_category_exists(PDO $bd, string $code): bool
+function pos_category_exists(PDO $bd, string $code, bool $lock = false): bool
 {
-    $st = $bd->prepare('SELECT COUNT(*) FROM SORI_POS_CATEGORIA WHERE Empresa = ? AND Codigo = ?');
+    $st = $bd->prepare('SELECT Codigo FROM SORI_POS_CATEGORIA WHERE Empresa = ? AND Codigo = ?' . ($lock ? ' FOR UPDATE' : ''));
     $st->execute([company_code($bd), $code]);
-    return (int) $st->fetchColumn() > 0;
+    return $st->fetchColumn() !== false;
 }
 
 function pos_category_create(PDO $bd, string $user, string $name): array
@@ -570,48 +572,42 @@ function pos_category_create(PDO $bd, string $user, string $name): array
         return ['error' => 'No se pudo crear la categoría. Intente de nuevo.'];
     }
     try {
-        $st = $bd->prepare('SELECT COUNT(*) FROM SORI_POS_CATEGORIA WHERE Empresa = ? AND Nombre = ?');
-        $st->execute([$company_id, $name]);
-        if ((int) $st->fetchColumn() > 0) {
-            return ['error' => 'Ya existe una categoría con ese nombre.'];
-        }
-        $st = $bd->prepare('SELECT COALESCE(MAX(CAST(Codigo AS UNSIGNED)), 0) + 1 FROM SORI_POS_CATEGORIA WHERE Empresa = ?');
-        $st->execute([$company_id]);
-        $code = (string) $st->fetchColumn();
-        if (strlen($code) > 5) {
-            return ['error' => 'No se pueden crear más categorías.'];
-        }
-        $bd->prepare('INSERT INTO SORI_POS_CATEGORIA (Empresa, Codigo, Nombre) VALUES (?, ?, ?)')->execute([$company_id, $code, $name]);
-        audit($bd, $user, 'POS CATEGORIA ' . $code . ' CREADA');
+        return in_transaction($bd, static function () use ($bd, $user, $company_id, $name): array {
+            $st = $bd->prepare('SELECT COUNT(*) FROM SORI_POS_CATEGORIA WHERE Empresa = ? AND Nombre = ?');
+            $st->execute([$company_id, $name]);
+            if ((int) $st->fetchColumn() > 0) {
+                return ['error' => 'Ya existe una categoría con ese nombre.'];
+            }
+            $st = $bd->prepare('SELECT COALESCE(MAX(CAST(Codigo AS UNSIGNED)), 0) + 1 FROM SORI_POS_CATEGORIA WHERE Empresa = ?');
+            $st->execute([$company_id]);
+            $code = (string) $st->fetchColumn();
+            if (strlen($code) > 5) {
+                return ['error' => 'No se pueden crear más categorías.'];
+            }
+            $bd->prepare('INSERT INTO SORI_POS_CATEGORIA (Empresa, Codigo, Nombre) VALUES (?, ?, ?)')->execute([$company_id, $code, $name]);
+            audit($bd, $user, 'POS CATEGORIA ' . $code . ' CREADA');
+            return ['ok' => $code];
+        }, 'No se pudo crear la categoría. Intente de nuevo.');
     } finally {
         number_unlock($bd, $lock);
     }
-    return ['ok' => $code];
 }
 
 // Remove the products of a category, or the category itself with its products
 function pos_category_clear(PDO $bd, string $user, string $code, bool $delete): array
 {
-    if (!pos_category_exists($bd, $code)) {
-        return ['error' => 'La categoría no existe.'];
-    }
-    $company_id = company_code($bd);
-    $bd->beginTransaction();
-    try {
+    return in_transaction($bd, static function () use ($bd, $user, $code, $delete): array {
+        if (!pos_category_exists($bd, $code, true)) {
+            return ['error' => 'La categoría no existe.'];
+        }
+        $company_id = company_code($bd);
         $bd->prepare('DELETE FROM SORI_POS_PRODUCTO_CAT WHERE Empresa = ? AND Categoria = ?')->execute([$company_id, $code]);
         if ($delete) {
             $bd->prepare('DELETE FROM SORI_POS_CATEGORIA WHERE Empresa = ? AND Codigo = ?')->execute([$company_id, $code]);
         }
         audit($bd, $user, 'POS CATEGORIA ' . $code . ($delete ? ' BORRADA' : ' VACIADA'));
-        $bd->commit();
-    } catch (Throwable $ex) {
-        if ($bd->inTransaction()) {
-            $bd->rollBack();
-        }
-        error_log('sori: pos category not changed: ' . $ex->getMessage());
-        return ['error' => 'No se pudo cambiar la categoría.'];
-    }
-    return ['ok' => true];
+        return ['ok' => true];
+    }, 'No se pudo cambiar la categoría.');
 }
 
 // Put one product in a category. A product has one category: the new one replaces the old.
@@ -626,10 +622,15 @@ function pos_category_assign(PDO $bd, string $user, string $category, string $pr
     if ($product === '' || !(int) $st->fetchColumn()) {
         return ['error' => 'Producto no encontrado.'];
     }
-    $bd->prepare('INSERT INTO SORI_POS_PRODUCTO_CAT (Empresa, Concepto, Categoria) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE Categoria = VALUES(Categoria)')
-        ->execute([$company_id, $product, $category]);
-    audit($bd, $user, 'POS CATEGORIA ' . $category . ' PRODUCTO ' . $product);
-    return ['ok' => true];
+    return in_transaction($bd, static function () use ($bd, $user, $company_id, $category, $product): array {
+        if (!pos_category_exists($bd, $category, true)) {
+            return ['error' => 'La categoría no existe.'];
+        }
+        $bd->prepare('INSERT INTO SORI_POS_PRODUCTO_CAT (Empresa, Concepto, Categoria) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE Categoria = VALUES(Categoria)')
+            ->execute([$company_id, $product, $category]);
+        audit($bd, $user, 'POS CATEGORIA ' . $category . ' PRODUCTO ' . $product);
+        return ['ok' => true];
+    }, 'No se pudo asignar el producto a la categoría.');
 }
 
 // Products whose name contains the text, and how many are already in another category
@@ -642,7 +643,7 @@ function pos_bulk_preview(PDO $bd, string $category, string $text): array
     if (text_len($text) < 3 || text_len($text) > 40) {
         return ['error' => 'Escriba entre 3 y 40 caracteres para buscar por nombre.'];
     }
-    $st = $bd->prepare("SELECT COUNT(*), SUM(p.Categoria IS NOT NULL AND p.Categoria <> ?)
+    $st = $bd->prepare("SELECT COUNT(DISTINCT c.T603Codigo), COUNT(DISTINCT CASE WHEN p.Categoria <> ? THEN c.T603Codigo END)
         FROM T603CONCEPTO c LEFT JOIN SORI_POS_PRODUCTO_CAT p ON p.Empresa = c.T603CodEmpresa AND p.Concepto = c.T603Codigo
         WHERE c.T603CodEmpresa = ? AND c.T603Imprimir <> 'N' AND c.T603Nombre LIKE ?");
     $st->execute([$category, company_code($bd), '%' . addcslashes($text, '%_\\') . '%']);
@@ -657,12 +658,17 @@ function pos_bulk_assign(PDO $bd, string $user, string $category, string $text):
         return $preview;
     }
     $company_id = company_code($bd);
-    $st = $bd->prepare("INSERT INTO SORI_POS_PRODUCTO_CAT (Empresa, Concepto, Categoria)
-        SELECT T603CodEmpresa, T603Codigo, ? FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Imprimir <> 'N' AND T603Nombre LIKE ?
-        ON DUPLICATE KEY UPDATE Categoria = VALUES(Categoria)");
-    $st->execute([$category, $company_id, '%' . addcslashes($preview['texto'], '%_\\') . '%']);
-    audit($bd, $user, 'POS CATEGORIA ' . $category . ' MASIVA ' . $preview['total']);
-    return ['ok' => $preview['total']];
+    return in_transaction($bd, static function () use ($bd, $user, $company_id, $category, $preview): array {
+        if (!pos_category_exists($bd, $category, true)) {
+            return ['error' => 'La categoría no existe.'];
+        }
+        $st = $bd->prepare("INSERT INTO SORI_POS_PRODUCTO_CAT (Empresa, Concepto, Categoria)
+            SELECT DISTINCT T603CodEmpresa, T603Codigo, ? FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Imprimir <> 'N' AND T603Nombre LIKE ?
+            ON DUPLICATE KEY UPDATE Categoria = VALUES(Categoria)");
+        $st->execute([$category, $company_id, '%' . addcslashes($preview['texto'], '%_\\') . '%']);
+        audit($bd, $user, 'POS CATEGORIA ' . $category . ' MASIVA ' . $preview['total']);
+        return ['ok' => $preview['total']];
+    }, 'No se pudo guardar la asignación masiva.');
 }
 
 // Receipt logo: one PNG or JPEG per client, up to 200 KB and 1000 x 1000 pixels

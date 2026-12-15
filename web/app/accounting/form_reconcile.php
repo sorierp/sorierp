@@ -46,7 +46,11 @@ $pending = (float) ($totals['pending'] ?? 0);
             <tr><td><input type="checkbox" name="marcar[]" value="<?= e($key) ?>"<?= $done ? ' checked' : '' ?><?= $can_save ? '' : ' disabled' ?>></td><td><?= e($r['tipo'] . '-' . $r['numero']) ?></td><td><?= e($r['fecha']) ?></td><td><?= e($r['nit']) ?></td>
                 <td class="num"><?= e($money((float) $r['debito'])) ?></td><td class="num"><?= e($money((float) $r['credito'])) ?></td></tr>
             <?php endforeach; ?>
-            <?php if (!$rows): ?><tr><td colspan="6"><?= e('No hay movimientos pendientes ni conciliados en este corte.') ?></td></tr><?php endif; ?>
+            <?php foreach ($later as $r): ?>
+            <tr><td><?= e('Conciliado el ' . $r['conciliado']) ?></td><td><?= e($r['tipo'] . '-' . $r['numero']) ?></td><td><?= e($r['fecha']) ?></td><td><?= e($r['nit']) ?></td>
+                <td class="num"><?= e($money((float) $r['debito'])) ?></td><td class="num"><?= e($money((float) $r['credito'])) ?></td></tr>
+            <?php endforeach; ?>
+            <?php if (!$rows && !$later): ?><tr><td colspan="6"><?= e('No hay movimientos pendientes ni conciliados en este corte.') ?></td></tr><?php endif; ?>
         </tbody></table>
         <input type="hidden" name="revision" value="<?= e(reconcile_revision($rows)) ?>">
         <input type="hidden" name="marcas_completas" value="1">

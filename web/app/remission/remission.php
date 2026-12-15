@@ -175,7 +175,16 @@ function remission_return(PDO $bd, string $typed_by, string $num, array $input):
                 return ['error' => 'La cantidad supera lo que falta por facturar de la línea ' . $consec . '.'];
             }
         }
-        stock_restore($bd, $company_id, remission_items($r['lineas'], $asked));
+        $items = remission_items($r['lineas'], $asked);
+        stock_restore($bd, $company_id, $items);
+        $date = date('Y-m-d');
+        $entry = $bd->prepare('INSERT INTO SORI_REMISIONDEV (Empresa, Numero, Fecha, Concepto, Bodega, Cantidad)
+            VALUES (?, ?, ?, ?, ?, ?)');
+        foreach ($items as $item) {
+            if ($item['tipo'] === '1') {
+                $entry->execute([$company_id, $num, $date, $item['codigo_articulo'], $item['bodega'], num_legacy($item['cantidad'], 2)]);
+            }
+        }
         $upd = $bd->prepare('UPDATE SORI_REMISIONDET SET Devuelto = ? WHERE Empresa = ? AND Numero = ? AND Consecutivo = ?');
         foreach ($asked as $consec => $q) {
             $upd->execute([num_legacy((float) $by_line[$consec]['Devuelto'] + $q, 2), $company_id, $num, $consec]);

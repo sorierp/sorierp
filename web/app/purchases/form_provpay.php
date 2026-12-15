@@ -8,6 +8,8 @@ if ($purchase) {
         $message = 'La compra está anulada.';
     } elseif ($purchase['credito'] !== 'S') {
         $message = 'La compra no es a crédito: no recibe pagos.';
+    } elseif (isset($s['error'])) {
+        $message = $s['error'];
     } elseif (round($s['balance'], 2) <= 0) {
         $message = 'La compra no tiene saldo.';
     }
@@ -42,8 +44,8 @@ if ($purchase) {
             <tr><th><?= e('Forma de pago') ?></th><td><?= e(trim((string) $purchase['pago_nombre'])) ?></td></tr>
             <tr><th><?= e('Deuda') ?></th><td><?= e(value_format((string) $s['deuda'], 'dinero')) ?></td></tr>
             <tr><th><?= e('Pagado') ?></th><td><?= e(value_format((string) $s['pagado'], 'dinero')) ?></td></tr>
-            <tr><th><?= e('Devuelto') ?></th><td><?= e(value_format((string) $s['devuelto'], 'dinero')) ?></td></tr>
-            <tr><th><?= e('Saldo') ?></th><td><strong><?= e(value_format((string) $s['balance'], 'dinero')) ?></strong></td></tr>
+            <tr><th><?= e('Devuelto') ?></th><td><?= $s['devuelto'] === null ? e('Por conciliar') : e(value_format((string) $s['devuelto'], 'dinero')) ?></td></tr>
+            <tr><th><?= e('Saldo') ?></th><td><strong><?= $s['balance'] === null ? e('Por conciliar') : e(value_format((string) $s['balance'], 'dinero')) ?></strong></td></tr>
         </table>
         </div>
 

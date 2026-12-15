@@ -32,7 +32,7 @@ require __DIR__ . '/../app/core/query.php';
 require __DIR__ . '/../app/core/security.php';
 require __DIR__ . '/../app/core/search.php';
 // Optional modules: only the ones switched on in sori.env
-foreach (['registro' => ['registry/registry.php'], 'taller' => ['service/service_order.php', 'service/technician.php'], 'hotel' => ['hotel/logic.php'], 'nomina' => ['payroll/logic.php', 'payroll/advance.php'], 'pos' => ['pos/logic.php']] as $extra => $files) {
+foreach (['registro' => ['registry/registry.php'], 'taller' => ['service/service_order.php', 'service/technician.php', 'service/commission.php'], 'hotel' => ['hotel/logic.php'], 'nomina' => ['payroll/logic.php', 'payroll/advance.php'], 'pos' => ['pos/logic.php']] as $extra => $files) {
     if (extra_enabled($extra)) {
         foreach ($files as $file) {
             require __DIR__ . '/../app/extras/' . $file;
@@ -278,7 +278,7 @@ if ($route === '/informes' && $method === 'GET') {
         'mayor', 'resultados', 'patrimonio', 'situacion', 'flujo_efectivo', 'comparativo', 'libro_inventario', 'comprobante_resumen', 'libro_comparativo', 'libro_comparativo_saldos', 'plan_cuentas' => 'Prefijo de cuenta',
         'recaudos_tesoreria', 'relacion_terceros', 'retencion_fuente', 'retencion_iva', 'retencion_ica' => 'Documento del tercero',
         'compras_grupo' => 'Código de grupo contable',
-        'compras_fecha', 'compras_proveedor', 'cxp_edades' => 'Documento del proveedor',
+        'compras_fecha', 'compras_proveedor', 'cxp_edades', 'saldos_proveedores' => 'Documento del proveedor',
         'consecutivos' => 'Tipo de comprobante',
         'comision_tecnicos' => 'Documento del técnico',
         'libro', 'prueba', 'balance', 'presupuesto_ejecucion' => 'Prefijo de cuenta',
@@ -424,7 +424,7 @@ if ($route === '/api/buscar') {
     if ($q !== '' && text_len($q) <= 60) {
         $res = match ($type) {
             'tercero' => find_contacts(db_client(), $q),
-            'articulo' => find_items(db_client(), $q, field($_GET['lista'] ?? '') ?: '1', field($_GET['bodega'] ?? '')),
+            'articulo' => find_items(db_client(), $q, field($_GET['lista'] ?? ''), field($_GET['bodega'] ?? '')),
             default => [],
         };
     }
@@ -767,9 +767,10 @@ if ($route === '/modulo/conciliacion/conciliar') {
     }
     $rows = $valid_cut ? reconcile_list($bd, $to->format('Y'), $account, $to) : null;
     $totals = $rows === null ? null : reconcile_totals($bd, $account, $to);
+    $later = $rows === null ? [] : reconcile_list($bd, $to->format('Y'), $account, $to, later_only: true);
     $archived = $valid_cut && reconcile_archive_lookup($bd, $account, $to) !== false;
     view('accounting/form_reconcile', ['u' => $u, 'module' => $module, 'rows' => $rows, 'account' => $account, 'to_text' => $to_text,
-        'error' => $error, 'totals' => $totals, 'archived' => $archived]);
+        'error' => $error, 'totals' => $totals, 'archived' => $archived, 'later' => $later]);
     exit;
 }
 
@@ -937,12 +938,33 @@ if (extra_enabled('taller') && $route === '/modulo/ordenes_trabajo/tecnicos') {
     if ($method === 'POST') {
         csrf_valid() || fail(403, 'Sesión caducada. Recargue la página.');
         $r = ($_POST['accion'] ?? '') === 'quitar' ? svctech_delete(db_client(), $u['usuario'], field($_POST['nit'] ?? ''))
-            : svctech_save(db_client(), $u['usuario'], field($_POST['nit'] ?? ''), field($_POST['porcentaje'] ?? ''));
+            : svctech_save(db_client(), $u['usuario'], field($_POST['nit'] ?? ''), field($_POST['porcentaje'] ?? ''), ($_POST['descuenta'] ?? '') === 'S');
         $_SESSION['aviso'] = $r['ok'] ?? $r['error'];
         redirect('/modulo/ordenes_trabajo/tecnicos');
     }
     $module = current(array_filter($modules, static fn($x) => $x['id'] === 'ordenes_trabajo'));
     view('extras/service/technicians_page', ['u' => $u, 'module' => $module, 'technicians' => svctech_list(db_client())]);
+    exit;
+}
+
+if (extra_enabled('taller') && $route === '/modulo/ordenes_trabajo/comisiones') {
+    is_admin() || fail(403, 'Prohibido');
+    $bd = db_client();
+    if ($method === 'POST') {
+        csrf_valid() || fail(403, 'Sesión caducada. Recargue la página.');
+        $action = field($_POST['accion'] ?? '');
+        $id = field($_POST['id'] ?? '');
+        $reason = field($_POST['motivo'] ?? '');
+        $r = match ($action) {
+            'liquidar' => svctech_settle($bd, $u['usuario'], field($_POST['nit'] ?? ''), field($_POST['desde'] ?? ''), field($_POST['hasta'] ?? '')),
+            'compensar' => svctech_compensate($bd, $u['usuario'], $id),
+            'pago' => svctech_record_payment($bd, $u['usuario'], $id, $reason),
+            default => svctech_adjustment_action($bd, $u['usuario'], $id, $action, $reason),
+        };
+        $_SESSION['aviso'] = $r['ok'] ?? $r['error'];
+        redirect('/modulo/ordenes_trabajo/comisiones');
+    }
+    view('extras/service/commissions_page', ['u' => $u] + svctech_commission_records($bd));
     exit;
 }
 

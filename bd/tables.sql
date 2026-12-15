@@ -44,6 +44,19 @@ CREATE TABLE IF NOT EXISTS SORI_REMISIONFAC (
     PRIMARY KEY (Empresa, Numero, Consecutivo, Prefijo, NumFactura)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Dated stock entries from delivery-note returns.
+CREATE TABLE IF NOT EXISTS SORI_REMISIONDEV (
+    Id       bigint unsigned NOT NULL AUTO_INCREMENT,
+    Empresa  varchar(5)      NOT NULL,
+    Numero   varchar(10)     NOT NULL,
+    Fecha    date            NOT NULL,
+    Concepto varchar(20)     NOT NULL,
+    Bodega   varchar(5)      NOT NULL,
+    Cantidad decimal(15,2)   NOT NULL,
+    PRIMARY KEY (Id),
+    KEY idx_producto_fecha (Empresa, Concepto, Fecha)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Archived bank reconciliation report, keyed by account and cut.
 CREATE TABLE IF NOT EXISTS SORI_CONCILIACION (
     Empresa varchar(5)  NOT NULL,
@@ -346,4 +359,85 @@ CREATE TABLE IF NOT EXISTS SORI_ORDEN_TECNICO (
     Nit         varchar(15)  NOT NULL,
     Porcentaje  varchar(6)   NOT NULL,
     PRIMARY KEY (Empresa, Orden)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Agreed commission at invoicing, by invoice line and technician.
+CREATE TABLE IF NOT EXISTS SORI_TEC_FACTURA (
+    Empresa varchar(5) NOT NULL,
+    Prefijo varchar(20) NOT NULL,
+    Factura varchar(10) NOT NULL,
+    Linea varchar(10) NOT NULL,
+    Nit varchar(15) NOT NULL,
+    Fecha date NOT NULL,
+    Base decimal(15,4) NOT NULL,
+    Cantidad decimal(9,2) NOT NULL,
+    Porcentaje decimal(5,2) NOT NULL,
+    Participacion decimal(5,2) NOT NULL DEFAULT 100,
+    Descuenta char(1) NOT NULL,
+    PRIMARY KEY (Empresa, Prefijo, Factura, Linea, Nit),
+    KEY idx_tecnico (Empresa, Nit, Fecha)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS SORI_TEC_LIQUIDACION (
+    Id bigint unsigned NOT NULL AUTO_INCREMENT,
+    Empresa varchar(5) NOT NULL,
+    Nit varchar(15) NOT NULL,
+    Desde date NOT NULL,
+    Hasta date NOT NULL,
+    Total decimal(17,2) NOT NULL,
+    Pago varchar(100) DEFAULT NULL,
+    FechaPago date DEFAULT NULL,
+    PRIMARY KEY (Id),
+    KEY idx_tecnico (Empresa, Nit, Hasta)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS SORI_TEC_AJUSTE (
+    Id bigint unsigned NOT NULL AUTO_INCREMENT,
+    Empresa varchar(5) NOT NULL,
+    Prefijo varchar(20) NOT NULL,
+    Factura varchar(10) NOT NULL,
+    Agno varchar(4) NOT NULL,
+    Nota varchar(10) NOT NULL,
+    Nit varchar(15) NOT NULL,
+    Fecha date NOT NULL,
+    Base decimal(15,4) NOT NULL,
+    Porcentaje decimal(5,2) NOT NULL,
+    Valor decimal(17,2) NOT NULL,
+    Estado varchar(12) NOT NULL,
+    Sentido char(1) NOT NULL,
+    Original bigint unsigned DEFAULT NULL,
+    LiquidacionOrigen bigint unsigned DEFAULT NULL,
+    Motivo varchar(200) DEFAULT NULL,
+    PRIMARY KEY (Id),
+    UNIQUE KEY idx_nota (Empresa, Agno, Nota, Nit, Sentido),
+    UNIQUE KEY idx_reversion (Original),
+    KEY idx_tecnico (Empresa, Nit, Fecha)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS SORI_TEC_LIQ_LINEA (
+    Id bigint unsigned NOT NULL AUTO_INCREMENT,
+    Liquidacion bigint unsigned NOT NULL,
+    Empresa varchar(5) NOT NULL,
+    Nit varchar(15) NOT NULL,
+    Prefijo varchar(20) DEFAULT NULL,
+    Factura varchar(10) DEFAULT NULL,
+    Ajuste bigint unsigned DEFAULT NULL,
+    Valor decimal(17,2) NOT NULL,
+    Posterior tinyint NOT NULL DEFAULT 0,
+    PRIMARY KEY (Id),
+    UNIQUE KEY idx_factura (Empresa, Nit, Prefijo, Factura),
+    UNIQUE KEY idx_aplicacion (Liquidacion, Ajuste),
+    KEY idx_ajuste (Ajuste)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE SORI_TECNICO ADD COLUMN IF NOT EXISTS Descuenta char(1) NOT NULL DEFAULT 'N';
+ALTER TABLE SORI_ORDEN_TECNICO ADD COLUMN IF NOT EXISTS Descuenta char(1) NOT NULL DEFAULT 'N';
+
+-- Excess of a supplier return over the outstanding balance of the original purchase.
+CREATE TABLE IF NOT EXISTS SORI_DEVCOMPRAFAVOR (
+    Empresa    varchar(5)    NOT NULL,
+    Agno       varchar(4)    NOT NULL,
+    Devolucion varchar(20)   NOT NULL,
+    Importe    decimal(17,2) NOT NULL,
+    PRIMARY KEY (Empresa, Agno, Devolucion)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

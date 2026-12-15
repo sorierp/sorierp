@@ -235,7 +235,7 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $
     <?php endif; ?>
 
     <?php $payment_cfg = $screen['pago'] ?? null; if ($purchase_actions && !$cancelled && $payment_cfg && perm('pagos', 'grabar')
-        && $purchase['credito'] === 'S' && round(purchase_balance(db_client(), $vals[0], $purchase)['balance'], 2) > 0): ?>
+        && $purchase['credito'] === 'S' && round(purchase_balance(db_client(), $vals[0], $purchase)['balance'] ?? 0.0, 2) > 0): ?>
         <p><a class="btn-small" href="<?= e($payment_cfg['ruta'] . '?' . http_build_query(['y' => $vals[1] ?? '', 't' => $vals[2] ?? '', 'n' => $vals[3] ?? ''])) ?>"><i class="fas fa-hand-holding-dollar"></i> <?= e($payment_cfg['texto']) ?></a></p>
     <?php endif; ?>
 

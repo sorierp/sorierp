@@ -44,7 +44,11 @@ switch ($screen) {
         break;
 
     case 'ver':
-        $cause = expense_read($bd, $year, field($_GET['n'] ?? ''));
+        try {
+            $cause = expense_read($bd, $year, field($_GET['n'] ?? ''));
+        } catch (DocError $error) {
+            fail(409, $error->getMessage());
+        }
         $cause !== null || fail(404, 'No encontrado');
         $data += ['cause' => $cause];
         break;
@@ -52,7 +56,11 @@ switch ($screen) {
     case 'pagar':
         $writes || fail(403, 'Prohibido');
         $n = field($_GET['n'] ?? $_POST['numero'] ?? '');
-        $cause = $n === '' ? null : expense_read($bd, $year, $n);
+        try {
+            $cause = $n === '' ? null : expense_read($bd, $year, $n);
+        } catch (DocError $error) {
+            fail(409, $error->getMessage());
+        }
         $n === '' || $cause !== null || fail(404, 'No encontrado');
         if ($post) {
             $r = expense_pay($bd, $u['usuario'], $_POST);

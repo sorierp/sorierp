@@ -6,7 +6,7 @@ declare(strict_types=1);
 
 function svctech_list(PDO $bd): array
 {
-    $st = $bd->prepare('SELECT s.Nit AS nit, s.Porcentaje AS porcentaje, ' . contact_name('t') . ' AS nombre FROM SORI_TECNICO s
+    $st = $bd->prepare('SELECT s.Nit AS nit, s.Porcentaje AS porcentaje, s.Descuenta AS descuenta, ' . contact_name('t') . ' AS nombre FROM SORI_TECNICO s
         LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = s.Empresa AND t.T12Nit = s.Nit WHERE s.Empresa = ? ORDER BY nombre, s.Nit');
     $st->execute([company_code($bd)]);
     return $st->fetchAll();
@@ -21,7 +21,7 @@ function svctech_percent(string $typed): ?float
 }
 
 // Adds a technician or changes the usual percentage
-function svctech_save(PDO $bd, string $user, string $tax_id, string $typed): array
+function svctech_save(PDO $bd, string $user, string $tax_id, string $typed, bool $discount_returns = false): array
 {
     $company_id = company_code($bd);
     $percent = svctech_percent($typed);
@@ -33,23 +33,27 @@ function svctech_save(PDO $bd, string $user, string $tax_id, string $typed): arr
     if ($tax_id === '' || !(int) $st->fetchColumn()) {
         return ['error' => 'No existe un tercero con ese documento.'];
     }
-    $bd->prepare('REPLACE INTO SORI_TECNICO (Empresa, Nit, Porcentaje) VALUES (?, ?, ?)')->execute([$company_id, $tax_id, num_legacy($percent, 2)]);
-    audit($bd, substr($user, 0, 20), 'TALLER TECNICO ' . $tax_id);
-    return ['ok' => 'El técnico quedó guardado.'];
+    return in_transaction($bd, static function () use ($bd, $user, $company_id, $tax_id, $percent, $discount_returns): array {
+        $bd->prepare('REPLACE INTO SORI_TECNICO (Empresa, Nit, Porcentaje, Descuenta) VALUES (?, ?, ?, ?)')->execute([$company_id, $tax_id, num_legacy($percent, 2), $discount_returns ? 'S' : 'N']);
+        audit($bd, substr($user, 0, 20), 'TALLER TECNICO ' . $tax_id);
+        return ['ok' => 'El técnico quedó guardado.'];
+    }, 'No se pudo guardar el técnico.');
 }
 
 // Takes a technician out of the list; orders already assigned keep theirs
 function svctech_delete(PDO $bd, string $user, string $tax_id): array
 {
-    $bd->prepare('DELETE FROM SORI_TECNICO WHERE Empresa = ? AND Nit = ?')->execute([company_code($bd), $tax_id]);
-    audit($bd, substr($user, 0, 20), 'TALLER TECNICO ' . $tax_id, '3');
-    return ['ok' => 'El técnico quedó quitado de la lista.'];
+    return in_transaction($bd, static function () use ($bd, $user, $tax_id): array {
+        $bd->prepare('DELETE FROM SORI_TECNICO WHERE Empresa = ? AND Nit = ?')->execute([company_code($bd), $tax_id]);
+        audit($bd, substr($user, 0, 20), 'TALLER TECNICO ' . $tax_id, '3');
+        return ['ok' => 'El técnico quedó quitado de la lista.'];
+    }, 'No se pudo quitar el técnico.');
 }
 
 // Technician and percentage of an order, or null
 function svctech_order(PDO $bd, string $number): ?array
 {
-    $st = $bd->prepare('SELECT Nit AS nit, Porcentaje AS porcentaje FROM SORI_ORDEN_TECNICO WHERE Empresa = ? AND Orden = ?');
+    $st = $bd->prepare('SELECT Nit AS nit, Porcentaje AS porcentaje, Descuenta AS descuenta FROM SORI_ORDEN_TECNICO WHERE Empresa = ? AND Orden = ?');
     $st->execute([company_code($bd), $number]);
     return $st->fetch() ?: null;
 }
@@ -59,26 +63,26 @@ function svctech_order(PDO $bd, string $number): ?array
 function svctech_choose(PDO $bd, ?string $number, string $tax_id, string $typed): array|string
 {
     if ($tax_id === '') {
-        return [null, null];
+        return [null, null, 'N'];
     }
     $current = $number === null ? null : svctech_order($bd, $number);
-    $usual = array_column(svctech_list($bd), 'porcentaje', 'nit');
+    $usual = array_column(svctech_list($bd), null, 'nit');
     $same = $current !== null && $current['nit'] === $tax_id;
     if (!$same && !isset($usual[$tax_id])) {
         return 'El técnico no está en la lista de técnicos.';
     }
-    $percent = svctech_percent($typed !== '' ? $typed : (string) ($same ? $current['porcentaje'] : $usual[$tax_id]));
-    return $percent === null ? 'El porcentaje del técnico va de más de 0 hasta 100.' : [$tax_id, $percent];
+    $percent = svctech_percent($typed !== '' ? $typed : (string) ($same ? $current['porcentaje'] : $usual[$tax_id]['porcentaje']));
+    return $percent === null ? 'El porcentaje del técnico va de más de 0 hasta 100.' : [$tax_id, $percent, ($same ? $current : $usual[$tax_id])['descuenta']];
 }
 
 // Inside the order transaction
-function svctech_assign(PDO $bd, string $number, ?string $tax_id, ?float $percent): void
+function svctech_assign(PDO $bd, string $number, ?string $tax_id, ?float $percent, string $discount_returns = 'N'): void
 {
     $company_id = company_code($bd);
     $bd->prepare('DELETE FROM SORI_ORDEN_TECNICO WHERE Empresa = ? AND Orden = ?')->execute([$company_id, $number]);
     if ($tax_id !== null) {
-        $bd->prepare('INSERT INTO SORI_ORDEN_TECNICO (Empresa, Orden, Nit, Porcentaje) VALUES (?, ?, ?, ?)')
-            ->execute([$company_id, $number, $tax_id, num_legacy($percent, 2)]);
+        $bd->prepare('INSERT INTO SORI_ORDEN_TECNICO (Empresa, Orden, Nit, Porcentaje, Descuenta) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$company_id, $number, $tax_id, num_legacy($percent, 2), $discount_returns]);
     }
 }
 

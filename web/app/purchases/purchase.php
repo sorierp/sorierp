@@ -10,11 +10,18 @@ declare(strict_types=1);
 // Purchase types the form offers: entry types with a purchase name
 function purchase_options(PDO $bd): array
 {
+    $warehouses = $bd->prepare("SELECT T24CodCentro AS codigo, T24Nombre AS nombre FROM T24CENTROCOSTO
+        WHERE T24CodEmpresa = ? AND T24EsBodega = 'S' ORDER BY T24CodCentro");
+    $company_id = company_code($bd);
+    $warehouses->execute([$company_id]);
+    $lists = $bd->prepare('SELECT DISTINCT T630Codigo AS codigo FROM T630LISTAVALORES
+        WHERE T630CodEmpresa = ? ORDER BY CAST(T630Codigo AS UNSIGNED), T630Codigo');
+    $lists->execute([$company_id]);
     return [
         'tipos' => $bd->query("SELECT T617Codigo AS codigo, T617Nombre AS nombre FROM T617TIPOTRANSACCION WHERE T617Tipo = 'E' AND T617Nombre LIKE 'COMPRA%' ORDER BY CAST(T617Codigo AS UNSIGNED)")->fetchAll(),
         'pagos' => $bd->query('SELECT T616Codigo AS codigo, T616Nombre AS nombre FROM T616TIPOFORMAPAGO ORDER BY CAST(T616Codigo AS UNSIGNED)')->fetchAll(),
-        'listas' => $bd->query('SELECT DISTINCT T630Codigo AS codigo FROM T630LISTAVALORES ORDER BY CAST(T630Codigo AS UNSIGNED)')->fetchAll(),
-        'bodegas' => $bd->query("SELECT T24CodCentro AS codigo, T24Nombre AS nombre FROM T24CENTROCOSTO WHERE T24EsBodega = 'S' ORDER BY T24CodCentro")->fetchAll(),
+        'listas' => $lists->fetchAll(),
+        'bodegas' => $warehouses->fetchAll(),
     ];
 }
 
@@ -130,8 +137,8 @@ function purchase_lines(PDO $bd, string $company_id, array $input, bool $allow_d
     // The whole purchase enters one warehouse: the one chosen, or the general warehouse 00
     $warehouse = field($input['bodega'] ?? '');
     $warehouse = $warehouse === '' ? '00' : $warehouse;
-    $warehouse_exists = $bd->prepare("SELECT 1 FROM T24CENTROCOSTO WHERE TRIM(T24CodCentro) = ? AND T24EsBodega = 'S'");
-    $warehouse_exists->execute([$warehouse]);
+    $warehouse_exists = $bd->prepare("SELECT 1 FROM T24CENTROCOSTO WHERE T24CodEmpresa = ? AND TRIM(T24CodCentro) = ? AND T24EsBodega = 'S'");
+    $warehouse_exists->execute([$company_id, $warehouse]);
     if (!$warehouse_exists->fetchColumn()) {
         return ['error' => 'Bodega no válida.'];
     }

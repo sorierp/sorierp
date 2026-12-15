@@ -300,13 +300,18 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
             $gross = $quantity * $cost;
             $discount = 0.0;
             $vat = round($gross * $rate / 100, 2);
-            if ($original_discount > 0) {
+            if (!$l['sin_vinculo'] && ($original_discount > 0 || trim((string) $l['iva_original']) !== '')) {
                 $portion = $returned_quantity / $original_quantity;
-                $discount = round(round($original_discount * $portion, 2) - $l['descuento_devuelto'], 2);
                 $original_vat = (float) $l['iva_original'];
                 $vat = round(round($original_vat * $portion, 2) - $l['iva_devuelto'], 2);
-                if ($discount < 0 || $discount > $gross + 0.0000001 || $vat < 0) {
-                    throw new DocError(str_replace('{n}', (string) ($n + 1), 'No se pudo conciliar el descuento o IVA devuelto del ítem {n}.'));
+                if ($original_discount > 0) {
+                    $discount = round(round($original_discount * $portion, 2) - $l['descuento_devuelto'], 2);
+                    if ($discount < 0 || $discount > $gross + 0.0000001 || $vat < 0) {
+                        throw new DocError(str_replace('{n}', (string) ($n + 1), 'No se pudo conciliar el descuento o IVA devuelto del ítem {n}.'));
+                    }
+                } else {
+                    // Earlier returns may already have used the rounded tax for this portion.
+                    $vat = max(0.0, $vat);
                 }
             }
             $lines[] = [
@@ -330,6 +335,16 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
         $net_total = $base_total - $discount_total;
         $withholding_percent = (float) trim((string) $purchase['retencion_porcentaje']);
         $withholding_amount = round($net_total * $withholding_percent / 100, 2);
+
+        $supplier_credit = 0.0;
+        if ($purchase['credito'] === 'S') {
+            $balance = purchase_balance($bd, $company_id, $purchase);
+            if (isset($balance['error'])) {
+                throw new DocError($balance['error']);
+            }
+            $net_return = round($net_total + $vat_total - $withholding_amount, 2);
+            $supplier_credit = round(max(0.0, $net_return - max(0.0, round($balance['balance'], 2))), 2);
+        }
 
         $num = number_bytype($bd, $company_id, TYPE_DEBITNOTE);
         $year = $d->format('Y');
@@ -365,6 +380,10 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
                 ->execute(array_values($mov));
             $link->execute([$company_id, $year, $num, $mov['T612Consecutivo'], $purchase['documento_anio'], $l['linea_compra']]);
         }
+        if ($supplier_credit > 0) {
+            $bd->prepare('INSERT INTO SORI_DEVCOMPRAFAVOR (Empresa, Agno, Devolucion, Importe) VALUES (?, ?, ?, ?)')
+                ->execute([$company_id, $year, $num, num_legacy($supplier_credit, 2)]);
+        }
         stock_outreturn($bd, $company_id, $lines);
         exit_average($bd, $company_id, array_filter($lines, fn(array $l): bool => $l['tipo'] === '1'));
         if ($online) {
@@ -386,5 +405,6 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
     } finally {
         number_unlock($bd, $lock);
     }
-    return ['claves' => ['k0' => $company_id, 'k1' => $year, 'k2' => TYPE_DEBITNOTE, 'k3' => $num], 'aviso' => null];
+    $notice = $supplier_credit > 0 ? 'La devolución quedó registrada con ' . num_format($supplier_credit, 2) . ' de saldo a favor con el proveedor.' : null;
+    return ['claves' => ['k0' => $company_id, 'k1' => $year, 'k2' => TYPE_DEBITNOTE, 'k3' => $num], 'aviso' => $notice];
 }

@@ -191,16 +191,17 @@ function accounting_setperiod(PDO $bd, string $user, string $period, string $sco
 const RECONCILE_NONE = '01/01/1900';
 
 // Movements of a bank or cash account up to a date: the ones not reconciled yet and the ones reconciled in this same cut.
-function reconcile_list(PDO $bd, string $year, string $account, DateTimeImmutable $to, bool $pending_only = false): array
+function reconcile_list(PDO $bd, string $year, string $account, DateTimeImmutable $to, bool $pending_only = false, bool $later_only = false): array
 {
-    $cleared = date_sql('m.T106FechaConciliado');
-    $cut_filter = $pending_only ? "$cleared > ?" : "$cleared = ?";
+    $cleared = reconciled_date_sql('m.T106FechaConciliado', 'm.T106Fecha');
+    $cut_filter = $pending_only || $later_only ? "$cleared > ?" : "$cleared = ?";
+    $status_filter = $later_only ? $cut_filter : "($cleared IS NULL OR $cleared <= '1900-01-01' OR $cut_filter)";
     $st = $bd->prepare('SELECT m.T106CodTipoDoc AS tipo, m.T106NumeroDoc AS numero, m.T106ConsecCta AS consec, m.T106Fecha AS fecha, TRIM(m.T106Nit) AS nit, TRIM(m.T106Detalle) AS detalle,
             ' . num_sql('m.T106ValorDebito') . ' AS debito, ' . num_sql('m.T106ValorCredito') . " AS credito,
             CASE WHEN $cleared >= '1900-01-02' THEN TRIM(m.T106FechaConciliado) ELSE '' END AS conciliado
         FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
         WHERE m.T106CodEmpresa = ? AND m.T106Agno = ? AND m.T106CodCta = ? AND COALESCE(h.T104Anulado, 'N') <> 'S' AND " . date_sql('m.T106Fecha') . " <= ?
-          AND ($cleared IS NULL OR $cleared <= '1900-01-01' OR $cut_filter)
+          AND $status_filter
         ORDER BY " . date_sql('m.T106Fecha') . ', m.T106CodTipoDoc, CAST(m.T106NumeroDoc AS UNSIGNED), CAST(m.T106ConsecCta AS UNSIGNED)');
     $st->execute([company_code($bd), $year, $account, $to->format('Y-m-d'), $to->format('Y-m-d')]);
     return $st->fetchAll();
@@ -211,7 +212,7 @@ function reconcile_totals(PDO $bd, string $account, DateTimeImmutable $to): arra
 {
     $net = num_sql('m.T106ValorDebito') . ' - ' . num_sql('m.T106ValorCredito');
     $date = date_sql('m.T106Fecha');
-    $cleared = date_sql('m.T106FechaConciliado');
+    $cleared = reconciled_date_sql('m.T106FechaConciliado', 'm.T106Fecha');
     $st = $bd->prepare("SELECT COALESCE(SUM($net), 0) AS book,
             COALESCE(SUM(CASE WHEN $cleared BETWEEN '1900-01-02' AND ? THEN 0 ELSE $net END), 0) AS pending
         FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa
@@ -400,7 +401,7 @@ function close_year(PDO $bd, string $typed_by, string $year, string $tax_id, str
         if (expense_one($bd, 'SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ?', [$company_id, $tax_id]) === null) {
             throw new DocError('El tercero del cierre (el NIT de la empresa) no existe: créelo en Terceros.');
         }
-        if (expense_one($bd, 'SELECT 1 FROM T24CENTROCOSTO WHERE T24CodCentro = ?', [$center]) === null) {
+        if (expense_one($bd, 'SELECT 1 FROM T24CENTROCOSTO WHERE T24CodEmpresa = ? AND T24CodCentro = ?', [$company_id, $center]) === null) {
             throw new DocError('Centro de costo no válido.');
         }
         $preview = close_preview($bd, $year);

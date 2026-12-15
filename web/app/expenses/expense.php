@@ -262,11 +262,11 @@ function expense_value(array $e): ?float
     return $v < 0.01 ? null : $v;
 }
 
-function expense_center(PDO $bd, array $e): ?string
+function expense_center(PDO $bd, string $company, array $e): ?string
 {
     $center = field($e['centro'] ?? '');
     $center = $center === '' ? '00' : $center;
-    return expense_one($bd, 'SELECT 1 FROM T24CENTROCOSTO WHERE T24CodCentro = ?', [$center]) !== null ? $center : null;
+    return expense_one($bd, 'SELECT 1 FROM T24CENTROCOSTO WHERE T24CodEmpresa = ? AND T24CodCentro = ?', [$company, $center]) !== null ? $center : null;
 }
 
 // Record a cause: what is owed to a third party for an expense concept
@@ -281,7 +281,7 @@ function expense_cause(PDO $bd, string $user, array $e): array
     $year = $d->format('Y');
     $concept = field($e['concepto'] ?? '');
     $value = expense_value($e);
-    $center = expense_center($bd, $e);
+    $center = expense_center($bd, $company, $e);
     if ($value === null || $value <= 0) {
         return ['error' => 'Indique un valor mayor que cero.'];
     }
@@ -385,20 +385,25 @@ function expense_read(PDO $bd, string $year, string $number, bool $lock = false)
         LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = c.T125CodEmpresa AND t.T12Nit = c.T125Nit
         WHERE c.T125CodEmpresa = ? AND c.T125Agno = ? AND c.T125Numero = ?' . $suffix);
     $st->execute([$company, $year, $number]);
-    $r = $st->fetch();
-    if (!$r) {
+    $causes = $st->fetchAll();
+    if (!$causes) {
         return null;
     }
+    if (count($causes) !== 1) {
+        throw new DocError('Hay más de una causación con ese año y número. Se requiere una referencia única.');
+    }
+    $r = $causes[0];
+    $key = [$company, $year, $number, $r['T125Prefijo'], $r['T125TipoCausacion']];
     $st = $bd->prepare('SELECT l.*, (SELECT TRIM(T123Nombre) FROM T123CONCEPTO k WHERE k.T123CodEmpresa = l.T126CodEmpresa AND k.T123Agno = l.T126Agno AND k.T123Codigo = l.T126CodCpto) AS nombre
-        FROM T126CAUSACIONCONCEPTO l WHERE l.T126CodEmpresa = ? AND l.T126Agno = ? AND l.T126Numero = ?');
-    $st->execute([$company, $year, $number]);
+        FROM T126CAUSACIONCONCEPTO l WHERE l.T126CodEmpresa = ? AND l.T126Agno = ? AND l.T126Numero = ? AND l.T126Prefijo = ? AND l.T126TipoCausacion = ?');
+    $st->execute($key);
     $r['lineas'] = $st->fetchAll();
     $st = $bd->prepare('SELECT d.T127Valor AS valor, d.T127ValorAsumido AS asumido, (SELECT TRIM(T124Nombre) FROM T124DESCUENTO k WHERE k.T124CodEmpresa = d.T127CodEmpresa AND k.T124Agno = d.T127Agno AND k.T124Codigo = d.T127CodDescuento) AS nombre
-        FROM T127CAUSACIONDESCUENTO d WHERE d.T127CodEmpresa = ? AND d.T127Agno = ? AND d.T127Numero = ?');
-    $st->execute([$company, $year, $number]);
+        FROM T127CAUSACIONDESCUENTO d WHERE d.T127CodEmpresa = ? AND d.T127Agno = ? AND d.T127Numero = ? AND d.T127Prefijo = ? AND d.T127TipoCausacion = ?');
+    $st->execute($key);
     $r['retenciones'] = $st->fetchAll();
-    $r['pago'] = expense_one($bd, "SELECT CONCAT(p.T130Agno, '-', p.T130Numero) FROM T130PAGOCAUSACION p JOIN T129PAGO g ON g.T129CodEmpresa = p.T130CodEmpresa AND g.T129Agno = p.T130Agno AND g.T129Numero = p.T130Numero
-        WHERE p.T130CodEmpresa = ? AND p.T130AgnoCausacion = ? AND p.T130NumCausacion = ? AND g.T129Anulado <> 'S' LIMIT 1", [$company, $year, $number]);
+    $r['pago'] = expense_one($bd, "SELECT CONCAT_WS('-', p.T130Agno, NULLIF(TRIM(p.T130Prefijo), ''), p.T130Numero) FROM T130PAGOCAUSACION p JOIN T129PAGO g ON g.T129CodEmpresa = p.T130CodEmpresa AND g.T129Agno = p.T130Agno AND g.T129Numero = p.T130Numero AND g.T129TipoDoc = p.T130Prefijo
+        WHERE p.T130CodEmpresa = ? AND p.T130AgnoCausacion = ? AND p.T130NumCausacion = ? AND p.T130PrefijoCausa = ? AND COALESCE(g.T129Anulado, 'N') <> 'S' LIMIT 1", [$company, $year, $number, $r['T125Prefijo']]);
     return $r;
 }
 
@@ -416,7 +421,7 @@ function expense_pay(PDO $bd, string $user, array $e): array
     }
     $year = $d->format('Y');
     $bank = field($e['banco'] ?? '');
-    $center = expense_center($bd, $e);
+    $center = expense_center($bd, $company, $e);
     $check = field($e['cheque'] ?? '') ?: '0';
     if ($center === null) {
         return ['error' => 'Centro de costo no válido.'];
@@ -438,6 +443,7 @@ function expense_pay(PDO $bd, string $user, array $e): array
             throw new DocError('Elija una cuenta de banco o caja que reciba movimiento.');
         }
         $detail = field($e['observacion'] ?? '');
+        $cause_prefix = ' ';
         if ($direct) {
             $concept = field($e['concepto'] ?? '');
             $value = expense_value($e);
@@ -465,22 +471,40 @@ function expense_pay(PDO $bd, string $user, array $e): array
                 throw new DocError('La causación ya está pagada.');
             }
             $cause_date = expense_date(trim((string) $cause['T125Fecha']));
-            if ($cause_date !== null && $d < $cause_date) {
+            if ($cause_date === null) {
+                throw new DocError('La causación tiene una fecha no válida.');
+            }
+            if ($d < $cause_date) {
                 throw new DocError('La fecha del pago es anterior a la de la causación.');
+            }
+            if (!$cause['lineas']) {
+                throw new DocError('La causación no tiene conceptos vinculados.');
             }
             $concept = trim((string) $cause['lineas'][0]['T126CodCpto']);
             $accounts = expense_accounts($bd, $cause_year, $concept);
             if ($accounts === null || !$accounts['cause']) {
                 throw new DocError('El concepto de la causación ya no tiene las cuentas configuradas.');
             }
+            $cause_prefix = $cause['T125Prefijo'];
             $value = (float) $cause['T125ValorNeto'];
+            if ($value <= 0) {
+                throw new DocError('El neto de la causación debe ser mayor que cero para registrar el pago.');
+            }
             $tax_id = trim((string) $cause['T125Nit']);
+            if ($tax_id === '') {
+                throw new DocError('La causación no tiene un tercero identificado.');
+            }
             $debit_account = $accounts['payable'];
             if (!expense_account_ok($bd, $year, $debit_account)) {
                 throw new DocError('La cuenta por pagar «' . $debit_account . '» no existe en ' . $year . ' o no recibe movimiento.');
             }
             $cause_center = trim((string) $cause['lineas'][0]['T126CodCentro']);
-            $center = $cause_center === '' ? $center : $cause_center;
+            if ($cause_center !== '') {
+                $center = expense_center($bd, $company, ['centro' => $cause_center]);
+                if ($center === null) {
+                    throw new DocError('El centro de costo de la causación no es válido.');
+                }
+            }
         }
         $number = (string) expense_next($bd, $company, $year, 'T129PAGO', 'T129', EXPENSE_PAY_DOC);
         $bd->prepare("INSERT INTO T129PAGO (T129CodEmpresa, T129Agno, T129Numero, T129Nit, T129Observacion, T129Fecha, T129Valor, T129ValorDescuento, T129ValorNeto,
@@ -490,10 +514,10 @@ function expense_pay(PDO $bd, string $user, array $e): array
         $bd->prepare("INSERT INTO T131PAGOCONCEPTO (T131CodEmpresa, T131Agno, T131Numero, T131AgnoCausacion, T131NumCausacion, T131CodCpto, T131Valor, T131Prefijo,
             T131ValorDescuento, T131TipoDoc, T131CodCentro, T131Nit, T131Cheque, T131Plazo, T131Observacion, T131PrefijoCausa) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '0', ?, ?, ?, ?, '0', ' ', ?)")
             ->execute([$company, $year, $number, $direct ? $year : $cause_year, $direct ? '0' : $cause_number, $concept, num_legacy($value, 2), EXPENSE_PREFIX,
-                EXPENSE_PAY_DOC, $center, $tax_id === '' ? ' ' : $tax_id, $check, $direct ? ' ' : EXPENSE_PREFIX]);
+                EXPENSE_PAY_DOC, $center, $tax_id === '' ? ' ' : $tax_id, $check, $cause_prefix]);
         if (!$direct) {
             $bd->prepare("INSERT INTO T130PAGOCAUSACION (T130CodEmpresa, T130Agno, T130Numero, T130AgnoCausacion, T130NumCausacion, T130Prefijo, T130ValorDescuento, T130PrefijoCausa)
-                VALUES (?, ?, ?, ?, ?, ?, ' ', ?)")->execute([$company, $year, $number, $cause_year, $cause_number, EXPENSE_PAY_DOC, EXPENSE_PREFIX]);
+                VALUES (?, ?, ?, ?, ?, ?, ' ', ?)")->execute([$company, $year, $number, $cause_year, $cause_number, EXPENSE_PAY_DOC, $cause_prefix]);
         }
         expense_post($bd, $company, $year, EXPENSE_PAY_DOC, $number, $d->format('d/m/Y'), $detail,
             [[$debit_account, $value, 0.0, $tax_id, $center], [$bank, 0.0, $value, $tax_id, $center]]);
@@ -530,10 +554,10 @@ function expense_cancel_cause(PDO $bd, string $user, string $year, string $numbe
         if ($locked !== null) {
             throw new DocError($locked);
         }
-        $key = [$company, $year, $number];
-        $bd->prepare('DELETE FROM T127CAUSACIONDESCUENTO WHERE T127CodEmpresa = ? AND T127Agno = ? AND T127Numero = ?')->execute($key);
-        $bd->prepare('DELETE FROM T126CAUSACIONCONCEPTO WHERE T126CodEmpresa = ? AND T126Agno = ? AND T126Numero = ?')->execute($key);
-        $bd->prepare('DELETE FROM T125CAUSACION WHERE T125CodEmpresa = ? AND T125Agno = ? AND T125Numero = ?')->execute($key);
+        $key = [$company, $year, $number, $c['T125Prefijo'], $c['T125TipoCausacion']];
+        $bd->prepare('DELETE FROM T127CAUSACIONDESCUENTO WHERE T127CodEmpresa = ? AND T127Agno = ? AND T127Numero = ? AND T127Prefijo = ? AND T127TipoCausacion = ?')->execute($key);
+        $bd->prepare('DELETE FROM T126CAUSACIONCONCEPTO WHERE T126CodEmpresa = ? AND T126Agno = ? AND T126Numero = ? AND T126Prefijo = ? AND T126TipoCausacion = ?')->execute($key);
+        $bd->prepare('DELETE FROM T125CAUSACION WHERE T125CodEmpresa = ? AND T125Agno = ? AND T125Numero = ? AND T125Prefijo = ? AND T125TipoCausacion = ?')->execute($key);
         expense_unpost($bd, $company, $year, EXPENSE_CAUSE_DOC, $number);
         audit($bd, substr($user, 0, 20), 'ANULACION CAUSACION ' . $year . '-' . $number, '3');
         return ['ok' => 'La causación quedó anulada.'];
@@ -545,12 +569,16 @@ function expense_cancel_payment(PDO $bd, string $user, string $year, string $num
 {
     $company = company_code($bd);
     return in_transaction($bd, function () use ($bd, $company, $year, $number, $user) {
-        $st = $bd->prepare('SELECT T129Fecha, T129Anulado FROM T129PAGO WHERE T129CodEmpresa = ? AND T129Agno = ? AND T129Numero = ? FOR UPDATE');
+        $st = $bd->prepare('SELECT T129Fecha, T129Anulado, T129TipoDoc FROM T129PAGO WHERE T129CodEmpresa = ? AND T129Agno = ? AND T129Numero = ? FOR UPDATE');
         $st->execute([$company, $year, $number]);
-        $p = $st->fetch();
-        if (!$p) {
+        $payments = $st->fetchAll();
+        if (!$payments) {
             throw new DocError('El pago no existe.');
         }
+        if (count($payments) !== 1) {
+            throw new DocError('Hay más de un pago con ese año y número. La anulación requiere una referencia única.');
+        }
+        $p = $payments[0];
         if ($p['T129Anulado'] === 'S') {
             throw new DocError('El pago ya está anulado.');
         }
@@ -559,10 +587,15 @@ function expense_cancel_payment(PDO $bd, string $user, string $year, string $num
         if ($locked !== null) {
             throw new DocError($locked);
         }
+        $type = trim((string) $p['T129TipoDoc']);
+        if ($type === '') {
+            throw new DocError('El pago no tiene un tipo de documento contable identificado.');
+        }
         $key = [$company, $year, $number];
         $bd->prepare("UPDATE T129PAGO SET T129Anulado = 'S' WHERE T129CodEmpresa = ? AND T129Agno = ? AND T129Numero = ?")->execute($key);
-        $bd->prepare('DELETE FROM T130PAGOCAUSACION WHERE T130CodEmpresa = ? AND T130Agno = ? AND T130Numero = ?')->execute($key);
-        expense_unpost($bd, $company, $year, EXPENSE_PAY_DOC, $number);
+        $bd->prepare('DELETE FROM T130PAGOCAUSACION WHERE T130CodEmpresa = ? AND T130Agno = ? AND T130Numero = ? AND T130Prefijo = ?')
+            ->execute([...$key, $type]);
+        expense_unpost($bd, $company, $year, $type, $number);
         audit($bd, substr($user, 0, 20), 'ANULACION PAGO GASTO ' . $year . '-' . $number, '3');
         return ['ok' => 'El pago quedó anulado.'];
     }, 'No se pudo anular el pago.');
@@ -574,8 +607,8 @@ function expense_list(PDO $bd, string $year, string $filter = ''): array
     $company = company_code($bd);
     $st = $bd->prepare('SELECT c.T125Numero AS numero, c.T125Fecha AS fecha, c.T125Nit AS nit, ' . contact_name('t') . ' AS tercero, c.T125Observacion AS observacion,
             ' . num_sql('c.T125ValorNeto') . " AS valor,
-            (SELECT CONCAT(p.T130Agno, '-', p.T130Numero) FROM T130PAGOCAUSACION p JOIN T129PAGO g ON g.T129CodEmpresa = p.T130CodEmpresa AND g.T129Agno = p.T130Agno AND g.T129Numero = p.T130Numero
-              WHERE p.T130CodEmpresa = c.T125CodEmpresa AND p.T130AgnoCausacion = c.T125Agno AND p.T130NumCausacion = c.T125Numero AND g.T129Anulado <> 'S' LIMIT 1) AS pago
+            (SELECT CONCAT_WS('-', p.T130Agno, NULLIF(TRIM(p.T130Prefijo), ''), p.T130Numero) FROM T130PAGOCAUSACION p JOIN T129PAGO g ON g.T129CodEmpresa = p.T130CodEmpresa AND g.T129Agno = p.T130Agno AND g.T129Numero = p.T130Numero AND g.T129TipoDoc = p.T130Prefijo
+              WHERE p.T130CodEmpresa = c.T125CodEmpresa AND p.T130AgnoCausacion = c.T125Agno AND p.T130NumCausacion = c.T125Numero AND p.T130PrefijoCausa = c.T125Prefijo AND COALESCE(g.T129Anulado, 'N') <> 'S' LIMIT 1) AS pago
         FROM T125CAUSACION c LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = c.T125CodEmpresa AND t.T12Nit = c.T125Nit
         WHERE c.T125CodEmpresa = ? AND c.T125Agno = ?" . ($filter === 'pendientes' ? ' HAVING pago IS NULL' : '') . ' ORDER BY CAST(c.T125Numero AS UNSIGNED) DESC' . ($filter === 'pendientes' ? '' : ' LIMIT 300'));
     $st->execute([$company, $year]);
@@ -584,15 +617,23 @@ function expense_list(PDO $bd, string $year, string $filter = ''): array
 
 function expense_payments(PDO $bd, string $year): array
 {
-    $st = $bd->prepare('SELECT g.T129Numero AS numero, g.T129Fecha AS fecha, g.T129Nit AS nit, g.T129CuentaBanco AS banco, ' . num_sql('g.T129ValorNeto') . " AS valor, g.T129Anulado AS anulado,
+    $st = $bd->prepare('SELECT g.T129Numero AS numero,
+            COUNT(*) OVER (PARTITION BY g.T129Numero) AS pagos_mismo_numero,
+            TRIM(g.T129TipoDoc) AS tipo_documento,
+            CONCAT_WS(\'-\', g.T129Agno, NULLIF(TRIM(g.T129TipoDoc), \'\'), g.T129Numero) AS referencia,
+            g.T129Fecha AS fecha, g.T129Nit AS nit, g.T129CuentaBanco AS banco, ' . num_sql('g.T129ValorNeto') . " AS valor, g.T129Anulado AS anulado,
             COALESCE(NULLIF(TRIM(g.T129Observacion), ''), '') AS observacion,
             COALESCE(
-                (SELECT CONCAT(p.T130AgnoCausacion, '-', p.T130NumCausacion) FROM T130PAGOCAUSACION p WHERE p.T130CodEmpresa = g.T129CodEmpresa AND p.T130Agno = g.T129Agno AND p.T130Numero = g.T129Numero LIMIT 1),
-                (SELECT CONCAT(l.T131AgnoCausacion, '-', l.T131NumCausacion) FROM T131PAGOCONCEPTO l
+                (SELECT GROUP_CONCAT(CONCAT(p.T130AgnoCausacion, '-', p.T130NumCausacion)
+                        ORDER BY p.T130AgnoCausacion, CAST(p.T130NumCausacion AS UNSIGNED), p.T130NumCausacion SEPARATOR ', ')
+                     FROM T130PAGOCAUSACION p WHERE p.T130CodEmpresa = g.T129CodEmpresa AND p.T130Agno = g.T129Agno
+                       AND p.T130Numero = g.T129Numero AND p.T130Prefijo = g.T129TipoDoc),
+                (SELECT GROUP_CONCAT(DISTINCT CONCAT(l.T131AgnoCausacion, '-', l.T131NumCausacion)
+                        ORDER BY l.T131AgnoCausacion, CAST(l.T131NumCausacion AS UNSIGNED), l.T131NumCausacion SEPARATOR ', ')
+                 FROM T131PAGOCONCEPTO l
                  WHERE g.T129Anulado = 'S' AND l.T131CodEmpresa = g.T129CodEmpresa AND l.T131Agno = g.T129Agno
                    AND l.T131Numero = g.T129Numero AND l.T131TipoDoc = g.T129TipoDoc
-                   AND TRIM(l.T131NumCausacion) NOT IN ('', '0')
-                 ORDER BY l.T131AgnoCausacion, CAST(l.T131NumCausacion AS UNSIGNED) LIMIT 1)
+                   AND TRIM(l.T131NumCausacion) NOT IN ('', '0'))
             ) AS causacion
         FROM T129PAGO g WHERE g.T129CodEmpresa = ? AND g.T129Agno = ? ORDER BY CAST(g.T129Numero AS UNSIGNED) DESC LIMIT 300");
     $st->execute([company_code($bd), $year]);

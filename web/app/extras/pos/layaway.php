@@ -73,11 +73,12 @@ function pos_layaway_paid(PDO $bd, string $number): float
     return round((float) $st->fetchColumn(), 2);
 }
 
-// The row of an active layaway, locked until the transaction ends
-function pos_layaway_lock(PDO $bd, string $number): array
+// The caller resolves the company before the transaction to avoid an early snapshot of the drawer.
+// The row of an active layaway is locked until the transaction ends.
+function pos_layaway_lock(PDO $bd, string $company_id, string $number): array
 {
     $st = $bd->prepare('SELECT * FROM SORI_POS_APARTADO WHERE Empresa = ? AND Numero = ? FOR UPDATE');
-    $st->execute([company_code($bd), $number]);
+    $st->execute([$company_id, $number]);
     $layaway = $st->fetch();
     if (!$layaway || $layaway['Estado'] !== 'A') {
         throw new DocError('El apartado no existe o ya se cerró.');
@@ -187,7 +188,7 @@ function pos_layaway_pay(PDO $bd, string $user, string $number, string $source, 
         if ($closed !== null) {
             return ['error' => $closed];
         }
-        $layaway = pos_layaway_lock($bd, $number);
+        $layaway = pos_layaway_lock($bd, $company_id, $number);
         if (!pos_shift_lock($bd, $shift)) {
             return ['error' => 'El turno ya estaba cerrado.'];
         }
@@ -214,7 +215,7 @@ function pos_layaway_cancel(PDO $bd, string $user, string $number): array
         if ($closed !== null) {
             return ['error' => $closed];
         }
-        $layaway = pos_layaway_lock($bd, $number);
+        $layaway = pos_layaway_lock($bd, $company_id, $number);
         if (!pos_shift_lock($bd, $shift)) {
             return ['error' => 'El turno ya estaba cerrado.'];
         }

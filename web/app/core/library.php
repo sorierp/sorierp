@@ -289,6 +289,15 @@ function date_sql(string $col): string
     return "STR_TO_DATE($col, '%d/%m/%Y')";
 }
 
+// MariaDB can parse dates whose day does not exist in the month.
+function reconciled_date_sql(string $column, string $movement_column): string
+{
+    $date = date_sql($column);
+    $movement = date_sql($movement_column);
+    return "(CASE WHEN DAYOFMONTH($date) BETWEEN 1 AND DAYOFMONTH(LAST_DAY($date))
+        AND ($movement IS NULL OR $date >= $movement) THEN $date END)";
+}
+
 // Stored codes shown by name, by column type; an unknown code is shown as it is
 const CODE_NAMES = ['tipo_producto' => ['1' => 'Almacén', '2' => 'Servicio'], 'unidad' => ['94' => 'Unidad']];
 

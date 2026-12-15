@@ -15,12 +15,20 @@ function movement_types(PDO $bd, string $kind): array
     return $st->fetchAll();
 }
 
+function movement_warehouses(PDO $bd, string $company_id): array
+{
+    $st = $bd->prepare("SELECT TRIM(T24CodCentro) AS codigo, T24Nombre AS nombre FROM T24CENTROCOSTO
+        WHERE T24CodEmpresa = ? AND T24EsBodega = 'S' ORDER BY T24CodCentro");
+    $st->execute([$company_id]);
+    return $st->fetchAll();
+}
+
 function movement_options(PDO $bd): array
 {
     return [
         'tipos_entrada' => movement_types($bd, 'entrada'),
         'tipos_salida' => movement_types($bd, 'salida'),
-        'bodegas' => $bd->query("SELECT T24CodCentro AS codigo, T24Nombre AS nombre FROM T24CENTROCOSTO WHERE T24EsBodega = 'S' ORDER BY T24CodCentro")->fetchAll(),
+        'bodegas' => movement_warehouses($bd, company_code($bd)),
     ];
 }
 
@@ -37,7 +45,7 @@ function movement_lines(PDO $bd, string $company_id, array $input, string $kind,
     if (!$codes || count($codes) > $max_lines) {
         return ['error' => 'Agregue al menos un ítem.'];
     }
-    $warehouses = array_map('trim', $bd->query("SELECT T24CodCentro FROM T24CENTROCOSTO WHERE T24EsBodega = 'S'")->fetchAll(PDO::FETCH_COLUMN));
+    $warehouses = array_column(movement_warehouses($bd, $company_id), 'codigo');
     $sel = $bd->prepare("SELECT TRIM(c.T603Tipo) AS tipo, c.T603CostoPromedio AS costo_promedio, l.T630CodTipoIVA AS iva_tipo, l.T630ValorIVA AS iva
         FROM T603CONCEPTO c LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada
              AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = '1'
@@ -257,7 +265,7 @@ function transfer_save(PDO $bd, string $typed_by, array $input): array
     }
     $source = field($input['origen'] ?? '');
     $target = field($input['destino'] ?? '');
-    $warehouses = array_map('trim', $bd->query("SELECT T24CodCentro FROM T24CENTROCOSTO WHERE T24EsBodega = 'S'")->fetchAll(PDO::FETCH_COLUMN));
+    $warehouses = array_column(movement_warehouses($bd, $company_id), 'codigo');
     if (!in_array($source, $warehouses, true) || !in_array($target, $warehouses, true) || $source === $target) {
         return ['error' => 'Elija dos bodegas distintas.'];
     }

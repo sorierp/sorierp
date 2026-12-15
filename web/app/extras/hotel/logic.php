@@ -63,15 +63,17 @@ function hotel_prepare(PDO $bd): void
 // Rooms with their state and, if occupied, the main guest and the open folio
 function hotel_panel(PDO $bd): array
 {
-    return $bd->query(
+    $st = $bd->prepare(
         "SELECT h.T806Codigo AS codigo, h.T806Nombre AS nombre, h.T806CodEstado AS estado, h.T806CodTipoHabitacion AS tipo_codigo,
                 t.T800Nombre AS tipo, f.T824NumFolio AS folio, " . contact_name('x') . " AS huesped
          FROM T806HABITACION h
          LEFT JOIN T800TIPOHABITACION t ON t.T800Codigo = h.T806CodTipoHabitacion
          LEFT JOIN T824FOLIO f ON f.T824NumRegistro = h.T806NumRegistro AND f.T824Estado = '1' AND TRIM(h.T806NumRegistro) <> ''
-         LEFT JOIN T12TERCERO x ON x.T12Nit = f.T824CodTercero
+         LEFT JOIN T12TERCERO x ON x.T12CodEmpresa = ? AND x.T12Nit = f.T824CodTercero
          ORDER BY h.T806Nombre"
-    )->fetchAll();
+    );
+    $st->execute([company_code($bd)]);
+    return $st->fetchAll();
 }
 
 // Create a free room
@@ -92,28 +94,40 @@ function hotel_roomcreate(PDO $bd, string $user, array $e): array
     if (hotel_one($bd, 'SELECT 1 FROM T806HABITACION WHERE T806Codigo = ?', [$code]) !== null) {
         return ['error' => 'Ya existe una habitación con ese código.'];
     }
-    $bd->prepare("INSERT INTO T806HABITACION (T806Codigo, T806Nombre, T806Descripcion, T806Foto, T806CodTipoHabitacion, T806CodEstado, T806NumRegistro) VALUES (?, ?, ' ', ' ', ?, '1', ' ')")
-        ->execute([$code, $name, $type]);
-    audit($bd, $user, 'MODULO T806HABITACION', '1');
-    return ['ok' => 'La habitación quedó creada.'];
+    return in_transaction($bd, function () use ($bd, $user, $code, $name, $type): array {
+        $bd->prepare("INSERT INTO T806HABITACION (T806Codigo, T806Nombre, T806Descripcion, T806Foto, T806CodTipoHabitacion, T806CodEstado, T806NumRegistro) VALUES (?, ?, ' ', ' ', ?, '1', ' ')")
+            ->execute([$code, $name, $type]);
+        audit($bd, $user, 'MODULO T806HABITACION', '1');
+        return ['ok' => 'La habitación quedó creada.'];
+    }, 'No se pudo crear la habitación.');
 }
 
 // Change by hand between free, cleaning and maintenance. Booked and occupied change only with the booking and the check-in.
 function hotel_setstate(PDO $bd, string $user, string $room_code, string $state): array
 {
-    $current = hotel_one($bd, 'SELECT T806CodEstado FROM T806HABITACION WHERE T806Codigo = ?', [$room_code]);
-    if ($current === null) {
-        return ['error' => 'La habitación no existe.'];
+    $failure = 'No se pudo cambiar el estado de la habitación.';
+    if (!hotel_lock($bd)) {
+        return ['error' => $failure . ' Intente de nuevo.'];
     }
-    if (!in_array($state, ['1', '4', '5'], true)) {
-        return ['error' => 'Solo se puede cambiar a libre, limpieza o mantenimiento.'];
+    try {
+        return in_transaction($bd, function () use ($bd, $user, $room_code, $state): array {
+            $current = hotel_one($bd, 'SELECT T806CodEstado FROM T806HABITACION WHERE T806Codigo = ? FOR UPDATE', [$room_code]);
+            if ($current === null) {
+                return ['error' => 'La habitación no existe.'];
+            }
+            if (!in_array($state, ['1', '4', '5'], true)) {
+                return ['error' => 'Solo se puede cambiar a libre, limpieza o mantenimiento.'];
+            }
+            if (!in_array($current, ['1', '4', '5'], true)) {
+                return ['error' => 'La habitación está ' . strtolower(HOTEL_STATES[$current][0] ?? 'en otro estado') . '; su estado cambia con la reserva, el ingreso o la salida.'];
+            }
+            $bd->prepare('UPDATE T806HABITACION SET T806CodEstado = ? WHERE T806Codigo = ?')->execute([$state, $room_code]);
+            audit($bd, $user, 'MODULO T806HABITACION', '2');
+            return ['ok' => 'La habitación quedó ' . strtolower(HOTEL_STATES[$state][0]) . '.'];
+        }, $failure);
+    } finally {
+        hotel_unlock($bd);
     }
-    if (!in_array($current, ['1', '4', '5'], true)) {
-        return ['error' => 'La habitación está ' . strtolower(HOTEL_STATES[$current][0] ?? 'en otro estado') . '; su estado cambia con la reserva, el ingreso o la salida.'];
-    }
-    $bd->prepare('UPDATE T806HABITACION SET T806CodEstado = ? WHERE T806Codigo = ?')->execute([$state, $room_code]);
-    audit($bd, $user, 'MODULO T806HABITACION', '2');
-    return ['ok' => 'La habitación quedó ' . strtolower(HOTEL_STATES[$state][0]) . '.'];
 }
 
 // Is the room taken between two dates (arrival included, departure not)? By a valid booking or by a check-in with an open folio.
@@ -124,6 +138,7 @@ function hotel_clash(PDO $bd, string $room_code, DateTimeImmutable $start, DateT
     $r = hotel_one($bd,
         "SELECT r.T822Numero FROM T823RESERVAHABITACION l JOIN T822RESERVA r ON r.T822Numero = l.T823Numero
          WHERE l.T823CodHabitacion = ? AND r.T822Estado = '1' AND r.T822Numero <> ?
+           AND NOT EXISTS (SELECT 1 FROM T808REGISTRO g WHERE g.T808NumReserva = l.T823Numero AND g.T808CodHabitacion = l.T823CodHabitacion)
            AND STR_TO_DATE(r.T822FechaLlegada, '%d/%m/%Y') < ? AND STR_TO_DATE(r.T822FechaSalida, '%d/%m/%Y') > ? LIMIT 1", $p);
     if ($r !== null) {
         return "la reserva $r";
@@ -164,13 +179,15 @@ function hotel_options(PDO $bd): array
 
 function hotel_readbooking(PDO $bd, string $number): ?array
 {
-    $st = $bd->prepare('SELECT r.*, ' . contact_name('t') . ' AS cliente FROM T822RESERVA r LEFT JOIN T12TERCERO t ON t.T12Nit = r.T822CodTercero WHERE r.T822Numero = ?');
-    $st->execute([$number]);
+    $st = $bd->prepare('SELECT r.*, ' . contact_name('t') . ' AS cliente FROM T822RESERVA r LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = COALESCE(NULLIF(TRIM(r.T822Empresa), \'\'), ?) AND t.T12Nit = r.T822CodTercero WHERE r.T822Numero = ?');
+    $st->execute([company_code($bd), $number]);
     $r = $st->fetch();
     if (!$r) {
         return null;
     }
-    $st = $bd->prepare('SELECT l.*, h.T806Nombre AS habitacion, c.T801Nombre AS clase FROM T823RESERVAHABITACION l
+    $st = $bd->prepare('SELECT l.*, h.T806Nombre AS habitacion, c.T801Nombre AS clase,
+            EXISTS (SELECT 1 FROM T808REGISTRO g WHERE g.T808NumReserva = l.T823Numero AND g.T808CodHabitacion = l.T823CodHabitacion) AS tiene_ingreso
+        FROM T823RESERVAHABITACION l
         LEFT JOIN T806HABITACION h ON h.T806Codigo = l.T823CodHabitacion LEFT JOIN T801CLASEHABITACION c ON c.T801Codigo = l.T823CodClaseHabitacion
         WHERE l.T823Numero = ? ORDER BY CAST(l.T823Consecutivo AS UNSIGNED)');
     $st->execute([$number]);
@@ -184,13 +201,14 @@ function hotel_bookings(PDO $bd, string $q = ''): array
     $like = '%' . addcslashes($q, '%_\\') . '%';
     $st = $bd->prepare(
         'SELECT r.T822Numero AS numero, r.T822Estado AS estado, r.T822FechaLlegada AS llegada, r.T822FechaSalida AS salida,
+                EXISTS (SELECT 1 FROM T808REGISTRO g WHERE g.T808NumReserva = r.T822Numero) AS tiene_ingresos,
                 ' . contact_name('t') . ' AS cliente, GROUP_CONCAT(h.T806Nombre SEPARATOR \', \') AS habitaciones
-         FROM T822RESERVA r LEFT JOIN T12TERCERO t ON t.T12Nit = r.T822CodTercero
+         FROM T822RESERVA r LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = COALESCE(NULLIF(TRIM(r.T822Empresa), \'\'), ?) AND t.T12Nit = r.T822CodTercero
          LEFT JOIN T823RESERVAHABITACION l ON l.T823Numero = r.T822Numero LEFT JOIN T806HABITACION h ON h.T806Codigo = l.T823CodHabitacion
          WHERE (? = \'%%\' OR r.T822Numero LIKE ? OR r.T822CodTercero LIKE ? OR ' . contact_name('t') . ' LIKE ?)
          GROUP BY r.T822Numero ORDER BY CAST(r.T822Numero AS UNSIGNED) DESC LIMIT 100'
     );
-    $st->execute([$like, $like, $like, $like]);
+    $st->execute([company_code($bd), $like, $like, $like, $like]);
     return $st->fetchAll();
 }
 
@@ -304,32 +322,32 @@ function hotel_cancelbooking(PDO $bd, string $user, string $number): array
         return ['error' => 'No se pudo anular la reserva. Intente de nuevo.'];
     }
     try {
-        $r = hotel_readbooking($bd, $number);
-        if ($r === null) {
-            return ['error' => 'La reserva no existe.'];
-        }
-        if ($r['T822Estado'] !== '1') {
-            return ['error' => 'Solo se anula una reserva vigente.'];
-        }
-        if (hotel_one($bd, 'SELECT 1 FROM T808REGISTRO WHERE T808NumReserva = ? LIMIT 1', [$number]) !== null) {
-            return ['error' => 'La reserva ya tiene ingresos: no se puede anular.'];
-        }
-        $bd->beginTransaction();
-        $bd->prepare("UPDATE T822RESERVA SET T822Estado = '3' WHERE T822Numero = ?")->execute([$number]);
-        hotel_freebooked($bd, array_column($r['lineas'], 'T823CodHabitacion'));
-        audit($bd, $user, 'MODULO T822RESERVA', '3');
-        $bd->commit();
+        return in_transaction($bd, function () use ($bd, $user, $number): array {
+            $r = hotel_readbooking($bd, $number);
+            if ($r === null) {
+                return ['error' => 'La reserva no existe.'];
+            }
+            if ($r['T822Estado'] !== '1') {
+                return ['error' => 'Solo se anula una reserva vigente.'];
+            }
+            if (hotel_one($bd, 'SELECT 1 FROM T808REGISTRO WHERE T808NumReserva = ? LIMIT 1', [$number]) !== null) {
+                return ['error' => 'La reserva ya tiene ingresos: no se puede anular.'];
+            }
+            $bd->prepare("UPDATE T822RESERVA SET T822Estado = '3' WHERE T822Numero = ?")->execute([$number]);
+            hotel_freebooked($bd, array_column($r['lineas'], 'T823CodHabitacion'));
+            audit($bd, $user, 'MODULO T822RESERVA', '3');
+            return ['ok' => 'La reserva quedó anulada.'];
+        }, 'No se pudo anular la reserva.');
     } finally {
         hotel_unlock($bd);
     }
-    return ['ok' => 'La reserva quedó anulada.'];
 }
 
 // Set to free the booked rooms that have no other valid booking
 function hotel_freebooked(PDO $bd, array $rooms): void
 {
     foreach ($rooms as $h) {
-        if (hotel_one($bd, "SELECT 1 FROM T823RESERVAHABITACION l JOIN T822RESERVA r ON r.T822Numero = l.T823Numero WHERE l.T823CodHabitacion = ? AND r.T822Estado = '1' LIMIT 1", [$h]) === null) {
+        if (hotel_one($bd, "SELECT 1 FROM T823RESERVAHABITACION l JOIN T822RESERVA r ON r.T822Numero = l.T823Numero WHERE l.T823CodHabitacion = ? AND r.T822Estado = '1' AND NOT EXISTS (SELECT 1 FROM T808REGISTRO g WHERE g.T808NumReserva = l.T823Numero AND g.T808CodHabitacion = l.T823CodHabitacion) LIMIT 1", [$h]) === null) {
             $bd->prepare("UPDATE T806HABITACION SET T806CodEstado = '1' WHERE T806Codigo = ? AND T806CodEstado = '2'")->execute([$h]);
         }
     }
@@ -346,14 +364,14 @@ function hotel_checkinfrom(PDO $bd, string $booking, string $room_code): array
     }
     foreach ($r['lineas'] as $l) {
         if ($l['T823CodHabitacion'] === $room_code) {
-            if (hotel_one($bd, 'SELECT 1 FROM T808REGISTRO WHERE T808NumReserva = ? AND T808CodHabitacion = ? LIMIT 1', [$booking, $room_code]) !== null) {
+            if ($l['tiene_ingreso']) {
                 return ['error' => 'Esa habitación de la reserva ya tiene ingreso.'];
             }
             return ['anterior' => [
                 'reserva' => $booking, 'plan' => $r['T822CodPlan'], 'habitacion' => $room_code, 'clase' => $l['T823CodClaseHabitacion'],
                 'adultos' => $l['T823NumAdulto'], 'ninos' => $l['T823NumNino'], 'valor' => $l['T823Valor'],
-                'llegada' => date('d/m/Y'), 'salida' => $r['T822FechaSalida'], 'observacion' => trim($r['T822Observacion']),
-                'huesped' => [trim($r['T822CodTercero'])],
+                'llegada' => date('d/m/Y'), 'salida' => $r['T822FechaSalida'], 'observacion' => trim((string) $r['T822Observacion']),
+                'huesped' => [trim((string) $r['T822CodTercero'])],
             ], 'reserva' => $r];
         }
     }
@@ -485,20 +503,24 @@ function hotel_checkin(PDO $bd, string $user, array $e): array
 // Folio with its check-in data, charges, prepayments and totals. Null if it does not exist.
 function hotel_readfolio(PDO $bd, string $folio, bool $lock = false): ?array
 {
+    $company = company_code($bd);
     $st = $bd->prepare('SELECT f.*, g.T808Valor AS valor_noche, g.T808FechaLlegada AS llegada, g.T808FechaSalida AS salida, g.T808NumAdulto AS adultos, g.T808NumNino AS ninos,
             h.T806Nombre AS habitacion, ' . contact_name('t') . ' AS titular
         FROM T824FOLIO f LEFT JOIN T808REGISTRO g ON g.T808Numero = f.T824NumRegistro LEFT JOIN T806HABITACION h ON h.T806Codigo = f.T824CodHabitacion
-        LEFT JOIN T12TERCERO t ON t.T12Nit = f.T824CodTercero WHERE f.T824NumFolio = ?');
-    $st->execute([$folio]);
+        LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = ? AND t.T12Nit = f.T824CodTercero WHERE f.T824NumFolio = ?');
+    $st->execute([$company, $folio]);
     $f = $st->fetch();
     if (!$f) {
         return null;
     }
-    $st = $bd->prepare('SELECT d.*, c.T603Nombre AS nombre FROM T825FOLIODETALLE d LEFT JOIN T603CONCEPTO c ON c.T603Codigo = d.T825CodConcepto WHERE d.T825NumFolio = ? ORDER BY CAST(d.T825Consecutivo AS UNSIGNED)' . ($lock ? ' FOR UPDATE' : ''));
-    $st->execute([$folio]);
+    $st = $bd->prepare('SELECT d.*, (SELECT c.T603Nombre FROM T603CONCEPTO c
+            WHERE c.T603CodEmpresa = ? AND c.T603Codigo = d.T825CodConcepto
+            ORDER BY c.T603CodTemporada LIMIT 1) AS nombre
+        FROM T825FOLIODETALLE d WHERE d.T825NumFolio = ? ORDER BY CAST(d.T825Consecutivo AS UNSIGNED)' . ($lock ? ' FOR UPDATE' : ''));
+    $st->execute([$company, $folio]);
     $f['lineas'] = $st->fetchAll();
-    $st = $bd->prepare('SELECT * FROM T626ABONO WHERE T626Folio = ? ORDER BY CAST(T626NumAbono AS UNSIGNED)' . ($lock ? ' FOR UPDATE' : ''));
-    $st->execute([$folio]);
+    $st = $bd->prepare('SELECT * FROM T626ABONO WHERE T626CodEmpresa = ? AND T626Folio = ? ORDER BY CAST(T626NumAbono AS UNSIGNED)' . ($lock ? ' FOR UPDATE' : ''));
+    $st->execute([$company, $folio]);
     $f['abonos'] = $st->fetchAll();
     $f['total_cargos'] = array_sum(array_map(static fn($l) => hotel_num($l['T825ValorTotal']), $f['lineas']));
     $f['total_abonos'] = array_sum(array_map(static fn($a) => hotel_num($a['T626Valor']), $f['abonos']));
@@ -507,15 +529,16 @@ function hotel_readfolio(PDO $bd, string $folio, bool $lock = false): ?array
     return $f;
 }
 
-// One charge: price of list 1 (VAT included), or the given value if the concept allows changing it. Returns the amounts or ['error'].
+// One charge: price of the company default list (VAT included), or the given value if the concept allows changing it. Returns the amounts or ['error'].
 function hotel_line(PDO $bd, string $company, string $concept, float $quantity, ?float $value): array
 {
     $st = $bd->prepare(
         "SELECT c.T603ActivaValor AS libre, l.T630Valor AS valor, l.T630ValorIVA AS iva, l.T630CodTipoIVA AS iva_tipo
          FROM T603CONCEPTO c LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada
-              AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = '1'
+              AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
          WHERE c.T603CodEmpresa = ? AND c.T603Codigo = ? AND c.T603Imprimir <> 'N' LIMIT 1");
-    $st->execute([$company, $concept]);
+    $list = doc_line_options($bd, $company)['lista_predeterminada'];
+    $st->execute([$list, $company, $concept]);
     $c = $st->fetch();
     if (!$c) {
         return ['error' => "Concepto no encontrado: $concept"];
@@ -540,12 +563,13 @@ function hotel_line(PDO $bd, string $company, string $concept, float $quantity, 
 function hotel_addcharge(PDO $bd, string $user, string $folio, string $concept, float $quantity, ?float $value, DateTimeImmutable $date, bool $once_per_day = false): array
 {
     $company = company_code($bd);
+    $quantity = round($quantity, 2);
     if ($quantity <= 0 || $quantity > 999) {
         return ['error' => 'Cantidad no válida.'];
     }
-    $l = hotel_line($bd, $company, $concept, $quantity, $value);
-    if (isset($l['error'])) {
-        return $l;
+    $stored_quantity = num_legacy($quantity, 2);
+    if (strlen($stored_quantity) > 5) {
+        return ['error' => 'La cantidad del cargo admite hasta 5 caracteres, por ejemplo 99.99 o 999.'];
     }
     $day = $date->format('d/m/Y');
     $bd->beginTransaction();
@@ -557,7 +581,12 @@ function hotel_addcharge(PDO $bd, string $user, string $folio, string $concept, 
         }
         if ($once_per_day && hotel_one($bd, 'SELECT 1 FROM T825FOLIODETALLE WHERE T825NumFolio = ? AND T825CodConcepto = ? AND T825Fecha = ? LIMIT 1 FOR UPDATE', [$folio, $concept, $day]) !== null) {
             $bd->rollBack();
-            return ['error' => "El folio $folio ya tiene el alojamiento del $day."];
+            return ['ya_cargado' => true, 'error' => "El folio $folio ya tiene el alojamiento del $day."];
+        }
+        $l = hotel_line($bd, $company, $concept, $quantity, $value);
+        if (isset($l['error'])) {
+            $bd->rollBack();
+            return $l;
         }
         // The check-out invoice takes one price per product: a second price would leave the folio impossible to close
         if (hotel_one($bd, 'SELECT 1 FROM T825FOLIODETALLE WHERE T825NumFolio = ? AND T825CodConcepto = ? AND ABS(' . num_sql('T825Valor') . ' - ?) > 0.00001 LIMIT 1',
@@ -566,14 +595,21 @@ function hotel_addcharge(PDO $bd, string $user, string $folio, string $concept, 
             return ['error' => "El folio $folio ya tiene el producto $concept a otro precio. Use otro producto."];
         }
         // Above the document limit the folio could not be invoiced
-        $charged = (float) hotel_one($bd, 'SELECT COALESCE(SUM(' . num_sql('T825ValorTotal') . '), 0) FROM T825FOLIODETALLE WHERE T825NumFolio = ?', [$folio]);
-        if (round($charged + $l['total'], 2) > MONEY_MAX) {
+        $st = $bd->prepare('SELECT COUNT(*) AS lineas, COALESCE(SUM(' . num_sql('T825ValorTotal') . '), 0) AS total
+            FROM T825FOLIODETALLE WHERE T825NumFolio = ?');
+        $st->execute([$folio]);
+        $charges = $st->fetch(PDO::FETCH_ASSOC);
+        if ((int) $charges['lineas'] >= DOCUMENT_MAX_LINES) {
+            $bd->rollBack();
+            return ['error' => "El folio $folio alcanzó el máximo de " . DOCUMENT_MAX_LINES . ' cargos por factura.'];
+        }
+        if (round((float) $charges['total'] + $l['total'], 2) > MONEY_MAX) {
             $bd->rollBack();
             return ['error' => "El folio $folio pasaría de " . MONEY_LIMIT . '.'];
         }
         $n = (string) hotel_one($bd, 'SELECT COALESCE(MAX(CAST(T825Consecutivo AS UNSIGNED)), 0) + 1 FROM T825FOLIODETALLE WHERE T825NumFolio = ? FOR UPDATE', [$folio]);
         $bd->prepare("INSERT INTO T825FOLIODETALLE (T825NumFolio, T825Consecutivo, T825Cantidad, T825CodConcepto, T825Valor, T825ValorIVA, T825Descuento, T825CodCentro, T825Digita, T825CodAmbiente, T825CodZona, T825CodMesa, T825NumCuenta, T825PorcIVA, T825ValorTotal, T825Fecha) VALUES (?, ?, ?, ?, ?, ?, '0', '00', ?, ' ', ' ', ' ', ' ', ?, ?, ?)")
-            ->execute([$folio, $n, num_legacy($quantity, 2), $concept, num_legacy($l['base'], 4), num_legacy($l['iva'], 6), substr($user, 0, 20), num_legacy($l['tarifa'], 2), num_legacy($l['total'], 2), $day]);
+            ->execute([$folio, $n, $stored_quantity, $concept, num_legacy($l['base'], 4), num_legacy($l['iva'], 6), substr($user, 0, 20), num_legacy($l['tarifa'], 2), num_legacy($l['total'], 2), $day]);
         hotel_foliototals($bd, $folio);
         audit($bd, $user, 'MODULO T825FOLIODETALLE', '1');
         $bd->commit();
@@ -609,12 +645,19 @@ function hotel_nightaudit(PDO $bd, string $user, string $concept): array
 {
     $today = new DateTimeImmutable('today');
     $loaded = 0;
+    $skipped = 0;
     $errors = [];
     foreach ($bd->query("SELECT T824NumFolio FROM T824FOLIO WHERE T824Estado = '1'")->fetchAll(PDO::FETCH_COLUMN) as $folio) {
         $r = hotel_chargestay($bd, $user, (string) $folio, $concept, $today);
-        isset($r['ok']) ? $loaded++ : $errors[] = $folio . ': ' . $r['error'];
+        if (isset($r['ok'])) {
+            $loaded++;
+        } elseif (isset($r['ya_cargado'])) {
+            $skipped++;
+        } else {
+            $errors[] = $folio . ': ' . $r['error'];
+        }
     }
-    return ['cargados' => $loaded, 'errores' => $errors];
+    return ['cargados' => $loaded, 'ya_cargados' => $skipped, 'errores' => $errors];
 }
 
 // Prepayment: saved in T626ABONO with the folio and without invoice; at check-out it is crossed with the invoice.
@@ -647,25 +690,34 @@ function hotel_saveprepay(PDO $bd, string $user, string $folio, array $e): array
         return ['error' => 'No se pudo asignar el número. Intente de nuevo.'];
     }
     try {
+        $bd->beginTransaction();
         $period = period_locked($bd, $company, $today);
         if ($period !== null) {
+            $bd->rollBack();
             return ['error' => $period];
+        }
+        $st = $bd->prepare('SELECT T824Estado, T824CodTercero FROM T824FOLIO WHERE T824NumFolio = ? FOR UPDATE');
+        $st->execute([$folio]);
+        $current = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$current || $current['T824Estado'] !== '1') {
+            $bd->rollBack();
+            return ['error' => 'El folio no existe o ya está cerrado.'];
+        }
+        $holder = trim((string) $current['T824CodTercero']);
+        if ($holder === '' || hotel_one($bd, 'SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ?', [$company, $holder]) === null) {
+            $bd->rollBack();
+            return ['error' => 'El titular del folio no está identificado en Terceros.'];
         }
         $num = (string) hotel_one($bd, 'SELECT COALESCE(MAX(CAST(T626NumAbono AS UNSIGNED)), 0) + 1 FROM T626ABONO WHERE T626CodEmpresa = ? AND T626PrefijoAbono = ?', [$company, $prefix]);
         $row = [
             'T626CodEmpresa' => $company, 'T626NumAbono' => $num, 'T626Prefijo' => ' ', 'T626NumFactura' => ' ', 'T626Fecha' => $today->format('d/m/Y'),
-            'T626Valor' => num_legacy($value, 2), 'T626CodBanco' => $account, 'T626NumDoc' => ' ', 'T626CodTercero' => $f['T824CodTercero'],
+            'T626Valor' => num_legacy($value, 2), 'T626CodBanco' => $account, 'T626NumDoc' => ' ', 'T626CodTercero' => $holder,
             'T626Observacion' => $obs === '' ? ' ' : $obs, 'T626TotalDescuentos' => '0', 'T626AgnoFactura' => ' ', 'T626ValorDeudaAnt' => '0',
             'T626ValorPagadoAnt' => '0', 'T626ValorSaloAnt' => '0', 'T626Digita' => substr($user, 0, 20), 'T626FechaVence' => '0',
             'T626Vendedor' => ' ', 'T626FormaPago' => 'ANTICIPO', 'T626Retencion' => '0', 'T626Multa' => '0', 'T626TipoAbono' => '0',
             'T626Folio' => $folio, 'T626RetencionICA' => '0', 'T626RetencionIVA' => '0', 'T626PrefijoAbono' => $prefix, 'T626Cobrador' => ' ',
             'T626Hora' => date('H:i'), 'T626RetencionOtro' => '0', 'T626PorcRetencion' => '0', 'T626Referencia' => ' ',
         ];
-        $bd->beginTransaction();
-        if (hotel_one($bd, 'SELECT T824Estado FROM T824FOLIO WHERE T824NumFolio = ? FOR UPDATE', [$folio]) !== '1') {
-            $bd->rollBack();
-            return ['error' => 'El folio no existe o ya está cerrado.'];
-        }
         $bd->prepare('INSERT INTO T626ABONO (' . implode(', ', array_keys($row)) . ') VALUES (' . implode(', ', array_fill(0, count($row), '?')) . ')')->execute(array_values($row));
         audit($bd, $user, 'ANTICIPO ' . $prefix . '-' . $num . ' FOLIO ' . $folio);
         $bd->commit();
@@ -699,6 +751,17 @@ function hotel_checkoutdata(array $f, array $e): array
     return $input;
 }
 
+function hotel_invoice_vat_error(array $folio, float $invoice_vat): ?string
+{
+    $folio_vat = round(array_sum(array_map(static fn(array $line): float => hotel_num($line['T825ValorIVA']), $folio['lineas'])), 2);
+    $invoice_vat = round($invoice_vat, 2);
+    if ($folio_vat === $invoice_vat) {
+        return null;
+    }
+    return 'El IVA del folio es ' . num_format($folio_vat, 2) . ' COP y el IVA de la factura es '
+        . num_format($invoice_vat, 2) . ' COP. Revise los cargos antes de cerrar.';
+}
+
 // Close the folio with an invoice. Returns ['claves' => invoice] or ['error' => ...]
 function hotel_checkout(PDO $bd, string $user, string $folio, array $e): array
 {
@@ -715,8 +778,11 @@ function hotel_checkout(PDO $bd, string $user, string $folio, array $e): array
     if (isset($v['error'])) {
         return $v;
     }
-    if (abs($v['total'] - round($f['total_cargos'], 2)) > 0.5) {
+    if (round($v['total'], 2) !== round($f['total_cargos'], 2)) {
         return ['error' => 'El total de la factura (' . num_legacy($v['total'], 2) . ') no coincide con el del folio (' . num_legacy(round($f['total_cargos'], 2), 2) . '). Revise que los conceptos del folio permitan el valor cargado.'];
+    }
+    if (($vat_error = hotel_invoice_vat_error($f, $v['total_iva'])) !== null) {
+        return ['error' => $vat_error];
     }
     if ($f['total_abonos'] > 0 && !$v['credito']) {
         return ['error' => 'El folio tiene anticipos: elija una forma de pago a crédito para cruzarlos con la factura.'];
@@ -728,7 +794,7 @@ function hotel_checkout(PDO $bd, string $user, string $folio, array $e): array
 }
 
 // Inside the invoice transaction: the folio closes with its number, prepayments move to the invoice and the room goes to cleaning
-function hotel_invoice(PDO $bd, string $company, string $folio, string $prefix, string $invoice, string $payment, float $total): void
+function hotel_invoice(PDO $bd, string $company, string $folio, string $prefix, string $invoice, string $payment, float $total, float $invoice_vat, bool $credit): void
 {
     // Closing first locks the folio: only one invoice gets it, and the locked reads see the latest charges and prepayments
     $st = $bd->prepare("UPDATE T824FOLIO SET T824Estado = '2', T824NumFactura = ?, T824CodFormaPago = ? WHERE T824NumFolio = ? AND T824Estado = '1'");
@@ -737,10 +803,16 @@ function hotel_invoice(PDO $bd, string $company, string $folio, string $prefix, 
     if ($f === null) {
         throw new DocError('El folio no existe o ya está cerrado.');
     }
-    if (abs($total - round($f['total_cargos'], 2)) > 0.5 || $f['total_abonos'] > $total) {
+    if (round($total, 2) !== round($f['total_cargos'], 2) || $f['total_abonos'] > $total) {
         throw new DocError('El folio cambió mientras se facturaba. Revíselo e intente de nuevo.');
     }
-    $bd->prepare("UPDATE T626ABONO SET T626Prefijo = ?, T626NumFactura = ?, T626AgnoFactura = ? WHERE T626Folio = ? AND TRIM(T626NumFactura) = ''")->execute([$prefix, $invoice, date('Y'), $folio]);
+    if (($vat_error = hotel_invoice_vat_error($f, $invoice_vat)) !== null) {
+        throw new DocError($vat_error);
+    }
+    if ($f['total_abonos'] > 0 && !$credit) {
+        throw new DocError('El folio tiene anticipos: elija una forma de pago a crédito para cruzarlos con la factura.');
+    }
+    $bd->prepare("UPDATE T626ABONO SET T626Prefijo = ?, T626NumFactura = ?, T626AgnoFactura = ? WHERE T626CodEmpresa = ? AND T626Folio = ? AND TRIM(T626NumFactura) = ''")->execute([$prefix, $invoice, date('Y'), $company, $folio]);
     if ($f['total_abonos'] > 0) {
         $bd->prepare('UPDATE T604FACTURA SET T604ValorPagado = ? WHERE T604CodEmpresa = ? AND T604Prefijo = ? AND T604NumFactura = ?')
             ->execute([num_legacy($f['total_abonos'], 2), $company, $prefix, $invoice]);
@@ -753,6 +825,7 @@ function hotel_invoice(PDO $bd, string $company, string $folio, string $prefix, 
 // Rack of one month: what there is per room and day. Cell code: booking, check-in, check-out, cleaning, maintenance.
 function hotel_rack(PDO $bd, DateTimeImmutable $start, int $days = 31): array
 {
+    $company = company_code($bd);
     $finish = $start->modify("+$days days");
     $day = static fn(DateTimeImmutable $d): string => $d->format('Y-m-d');
     $cells = [];
@@ -763,17 +836,18 @@ function hotel_rack(PDO $bd, DateTimeImmutable $start, int $days = 31): array
     };
     $st = $bd->prepare(
         "SELECT l.T823CodHabitacion AS hab, r.T822FechaLlegada AS llegada, r.T822FechaSalida AS salida, r.T822Numero AS numero, " . contact_name('t') . " AS cliente
-         FROM T823RESERVAHABITACION l JOIN T822RESERVA r ON r.T822Numero = l.T823Numero LEFT JOIN T12TERCERO t ON t.T12Nit = r.T822CodTercero
-         WHERE r.T822Estado = '1' AND STR_TO_DATE(r.T822FechaLlegada, '%d/%m/%Y') < ? AND STR_TO_DATE(r.T822FechaSalida, '%d/%m/%Y') > ?");
-    $st->execute([$day($finish), $day($start)]);
+         FROM T823RESERVAHABITACION l JOIN T822RESERVA r ON r.T822Numero = l.T823Numero LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = COALESCE(NULLIF(TRIM(r.T822Empresa), ''), ?) AND t.T12Nit = r.T822CodTercero
+         WHERE r.T822Estado = '1' AND NOT EXISTS (SELECT 1 FROM T808REGISTRO g WHERE g.T808NumReserva = l.T823Numero AND g.T808CodHabitacion = l.T823CodHabitacion)
+           AND STR_TO_DATE(r.T822FechaLlegada, '%d/%m/%Y') < ? AND STR_TO_DATE(r.T822FechaSalida, '%d/%m/%Y') > ?");
+    $st->execute([$company, $day($finish), $day($start)]);
     foreach ($st->fetchAll() as $r) {
         $mark($r['hab'], hotel_date($r['llegada']) ?? $start, hotel_date($r['salida']) ?? $start, 'reserva', 'Reserva ' . $r['numero'] . ' ' . $r['cliente']);
     }
     $st = $bd->prepare(
         "SELECT g.T808CodHabitacion AS hab, g.T808FechaLlegada AS llegada, g.T808FechaSalida AS salida, f.T824NumFolio AS folio, " . contact_name('t') . " AS cliente
-         FROM T808REGISTRO g JOIN T824FOLIO f ON f.T824NumRegistro = g.T808Numero LEFT JOIN T12TERCERO t ON t.T12Nit = f.T824CodTercero
+         FROM T808REGISTRO g JOIN T824FOLIO f ON f.T824NumRegistro = g.T808Numero LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = ? AND t.T12Nit = f.T824CodTercero
          WHERE f.T824Estado = '1' AND STR_TO_DATE(g.T808FechaLlegada, '%d/%m/%Y') < ? AND STR_TO_DATE(g.T808FechaSalida, '%d/%m/%Y') > ?");
-    $st->execute([$day($finish), $day($start)]);
+    $st->execute([$company, $day($finish), $day($start)]);
     foreach ($st->fetchAll() as $r) {
         $d2 = hotel_date($r['salida']) ?? $start;
         $mark($r['hab'], hotel_date($r['llegada']) ?? $start, $d2, 'ingreso', 'Folio ' . $r['folio'] . ' ' . $r['cliente']);

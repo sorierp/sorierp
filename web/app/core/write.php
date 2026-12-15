@@ -66,9 +66,11 @@ function vat_rate(?string $type, ?string $value): float
     return trim((string) $type) === '0' ? max(0.0, (float) $value) : 0.0;
 }
 
-// Items found by code or name, with the price of list 1 (VAT included)
-function find_items(PDO $bd, string $q, string $list = '1', string $warehouse = '', string $category = ''): array
+// Items found by code or name, with the selected or default price (VAT included)
+function find_items(PDO $bd, string $q, string $list = '', string $warehouse = '', string $category = ''): array
 {
+    $company_id = company_code($bd);
+    $list = $list === '' ? doc_line_options($bd, $company_id)['lista_predeterminada'] : $list;
     $like = '%' . addcslashes($q, '%_\\') . '%';
     $st = $bd->prepare(
         "SELECT c.T603Codigo AS codigo, c.T603Nombre AS nombre, c.T603Detalle AS detalle, c.T603ActivaValor AS precio_libre,
@@ -88,7 +90,7 @@ function find_items(PDO $bd, string $q, string $list = '1', string $warehouse = 
         . ($category === '' ? '' : ' AND EXISTS (SELECT 1 FROM SORI_POS_PRODUCTO_CAT pc WHERE pc.Empresa = c.T603CodEmpresa AND pc.Concepto = c.T603Codigo AND pc.Categoria = ?)')
         . ' ORDER BY (c.T603Codigo = ?) DESC, c.T603Nombre LIMIT 20'
     );
-    $st->execute(array_merge([$warehouse, $list, company_code($bd), $like, $like, $like], $category === '' ? [] : [$category], [$q]));
+    $st->execute(array_merge([$warehouse, $list, $company_id, $like, $like, $like], $category === '' ? [] : [$category], [$q]));
     $output = [];
     foreach ($st->fetchAll() as $r) {
         $output[] = [
@@ -120,10 +122,17 @@ function find_contacts(PDO $bd, string $q): array
     return array_map(static fn($r) => ['nit' => trim($r['nit']), 'nombre' => $r['nombre']], $st->fetchAll());
 }
 
-function doc_line_options(PDO $bd): array
+function doc_line_options(PDO $bd, ?string $company_id = null): array
 {
-    $warehouses = $bd->query("SELECT TRIM(T24CodCentro) AS codigo, T24Nombre AS nombre FROM T24CENTROCOSTO WHERE T24EsBodega = 'S' ORDER BY T24CodCentro")->fetchAll();
-    $lists = $bd->query('SELECT DISTINCT TRIM(T630Codigo) AS codigo FROM T630LISTAVALORES ORDER BY CAST(codigo AS UNSIGNED), codigo')->fetchAll();
+    $st = $bd->prepare("SELECT TRIM(T24CodCentro) AS codigo, T24Nombre AS nombre FROM T24CENTROCOSTO
+        WHERE T24CodEmpresa = ? AND T24EsBodega = 'S' ORDER BY T24CodCentro");
+    $company_id ??= company_code($bd);
+    $st->execute([$company_id]);
+    $warehouses = $st->fetchAll();
+    $st = $bd->prepare('SELECT DISTINCT TRIM(T630Codigo) AS codigo FROM T630LISTAVALORES
+        WHERE T630CodEmpresa = ? ORDER BY CAST(codigo AS UNSIGNED), codigo');
+    $st->execute([$company_id]);
+    $lists = $st->fetchAll();
     return [
         'bodegas' => $warehouses,
         'listas' => $lists,
@@ -162,6 +171,8 @@ function decimal_pos(mixed $v, bool $allow_zero = false, int $digits = 9, int $d
 
 // Added before rounding money, so half a cent goes up as it does on screen
 const HALF_CENT = 0.0000001;
+
+const DOCUMENT_MAX_LINES = 200;
 
 // VAT of a line whose price includes it: what the price has left over the stored base, so the line adds up to the price
 function vat_in_price(float $quantity, float $price, float $base, float $rate): float
@@ -231,7 +242,7 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         }
         $input[$list_field] = array_values($input[$list_field]);
     }
-    $line_options = doc_line_options($bd);
+    $line_options = doc_line_options($bd, $company_id);
     $warehouses = array_column($line_options['bodegas'], 'codigo');
     $lists = array_column($line_options['listas'], 'codigo');
     $codes = $input['articulo'];
@@ -245,7 +256,7 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
     if (!$codes) {
         return ['error' => 'Agregue al menos un ítem.'];
     }
-    if (count($codes) > 200) {
+    if (count($codes) > DOCUMENT_MAX_LINES) {
         return ['error' => 'Demasiados ítems.'];
     }
     $line = $bd->prepare(

@@ -4,7 +4,7 @@
 $report_groups = [
     'Ventas y caja' => 'ventas facturas_resumen ventas_forma_pago cierre_caja diario clientes articulos ventas_ciudad ventas_vendedor ventas_tipo ventas_vendedor_tipo utilidad_factura utilidad_cliente utilidad_producto utilidad_vendedor impacto devoluciones_clientes iva_ventas cargue numeracion',
     'Cartera y tesorería' => 'cobros cartera_edades estado_cuenta recaudos recaudos_tesoreria bonos_saldos banco_revision',
-    'Compras y cuentas por pagar' => 'compras_fecha compras_proveedor compras_producto compras_grupo pagos cxp_edades gastos_pagados',
+    'Compras y cuentas por pagar' => 'compras_fecha compras_proveedor compras_producto compras_grupo pagos cxp_edades saldos_proveedores gastos_pagados',
     'Inventario y remisiones' => 'inventario hoja_conteo movimientos entradas_salidas rotacion no_vendidos remisiones_pendientes',
     'Comisiones' => 'comision_contado comision_credito comision_recaudo comision_articulo comision_tecnicos',
     'Contabilidad y presupuesto' => 'plan_cuentas libro mayor prueba balance resultados flujo_efectivo patrimonio situacion comparativo libro_comparativo libro_comparativo_saldos libro_inventario comprobante_resumen presupuesto_ejecucion ingresos_gastos',

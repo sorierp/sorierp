@@ -511,9 +511,11 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
         }
         if (extra_enabled('taller') && field($input['orden_trabajo'] ?? '') !== '') {
             svcorder_invoice($bd, $company_id, field($input['orden_trabajo']), $v['prefijo_documento'] . '-' . $num, $v['fecha'], $v['nit']);
+            svctech_invoice_snapshot($bd, $company_id, field($input['orden_trabajo']), $v['prefijo_documento'], (string) $num,
+                DateTimeImmutable::createFromFormat('!d/m/Y', $v['fecha'])->format('Y-m-d'), $v['articulos']);
         }
         if (extra_enabled('hotel') && field($input['folio_hotel'] ?? '') !== '') {
-            hotel_invoice($bd, $company_id, field($input['folio_hotel']), $v['prefijo_documento'], $num, $v['pago'], (float) $v['total']);
+            hotel_invoice($bd, $company_id, field($input['folio_hotel']), $v['prefijo_documento'], $num, $v['pago'], (float) $v['total'], (float) $v['total_iva'], $credit);
         }
         $bd->commit();
     } catch (DocError $ex) {
@@ -550,6 +552,11 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
     $doc_prefix = field($input['k1'] ?? '');
     $num = field($input['k2'] ?? '');
     try {
+        $pos_enabled = extra_enabled('pos');
+        if ($pos_enabled) {
+            // Drawer totals must include movements committed before we locked the shift.
+            $bd->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        }
         $bd->beginTransaction();
         $st = $bd->prepare('SELECT T604Fecha, T604Cancelado, T604CUFE, T604ValorPagado, T604Retencion, T604ReteIVA, T604ReteICA, T604CodTercero FROM T604FACTURA WHERE T604CodEmpresa = ? AND T604Prefijo = ? AND T604NumFactura = ? FOR UPDATE');
         $st->execute([$company_id, $doc_prefix, $num]);
@@ -578,6 +585,13 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => 'La factura tiene devoluciones y no se puede anular.'];
         }
+        if (extra_enabled('taller')) {
+            $st = $bd->prepare('SELECT Id FROM SORI_TEC_LIQ_LINEA WHERE Empresa = ? AND Prefijo = ? AND Factura = ? LIMIT 1 FOR UPDATE');
+            $st->execute([$company_id, $doc_prefix, $num]);
+            if ($st->fetchColumn() !== false) {
+                throw new DocError('La factura tiene una comisión liquidada: registre una devolución.');
+            }
+        }
         // A closed hotel folio is not reopened: its room may already have another guest
         if (extra_enabled('hotel')) {
             $st = $bd->prepare('SELECT COUNT(*) FROM T824FOLIO WHERE T824NumFactura = ?');
@@ -587,24 +601,7 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
                 return ['error' => 'La factura cerró un folio de hotel y no se puede anular: registre una devolución.'];
             }
         }
-        // The closing report of a POS shift is not rewritten: a sale of a closed shift is returned, not annulled
-        if (extra_enabled('pos')) {
-            $st = $bd->prepare('SELECT Numero FROM SORI_POS_APARTADO WHERE Empresa = ? AND Prefijo = ? AND Factura = ?');
-            $st->execute([$company_id, $doc_prefix, $num]);
-            if ($st->fetchColumn() !== false) {
-                $bd->rollBack();
-                return ['error' => 'La factura salió de un apartado y no se puede anular: registre una devolución.'];
-            }
-            $st = $bd->prepare("SELECT t.Estado FROM SORI_POS_PAGO p JOIN SORI_POS_TURNO t ON t.Empresa = p.Empresa AND t.Numero = p.Turno
-                WHERE p.Empresa = ? AND p.Prefijo = ? AND p.Factura = ? LIMIT 1 FOR UPDATE");
-            $st->execute([$company_id, $doc_prefix, $num]);
-            if ($st->fetchColumn() === 'C') {
-                $bd->rollBack();
-                return ['error' => 'La venta es de un turno cerrado y no se puede anular: registre una devolución.'];
-            }
-            require_once __DIR__ . '/../extras/pos/tips.php';
-            pos_tip_cancel($bd, $doc_prefix, $num);
-        }
+        // Take the accounting period lock before the shift, as customer returns do.
         $d = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $f['T604Fecha']));
         if ($d === false) {
             $bd->rollBack();
@@ -614,6 +611,44 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
         if ($lock_message !== null) {
             $bd->rollBack();
             return ['error' => $lock_message];
+        }
+
+        // The closing report of a POS shift is not rewritten: a sale of a closed shift is returned, not annulled
+        if ($pos_enabled) {
+            $st = $bd->prepare('SELECT Numero FROM SORI_POS_APARTADO WHERE Empresa = ? AND Prefijo = ? AND Factura = ?');
+            $st->execute([$company_id, $doc_prefix, $num]);
+            if ($st->fetchColumn() !== false) {
+                $bd->rollBack();
+                return ['error' => 'La factura salió de un apartado y no se puede anular: registre una devolución.'];
+            }
+            $st = $bd->prepare("SELECT t.Estado, t.Numero, t.Base FROM SORI_POS_PAGO p JOIN SORI_POS_TURNO t ON t.Empresa = p.Empresa AND t.Numero = p.Turno
+                WHERE p.Empresa = ? AND p.Prefijo = ? AND p.Factura = ? LIMIT 1 FOR UPDATE");
+            $st->execute([$company_id, $doc_prefix, $num]);
+            $shift = $st->fetch();
+            if ($shift && $shift['Estado'] === 'C') {
+                $bd->rollBack();
+                return ['error' => 'La venta es de un turno cerrado y no se puede anular: registre una devolución.'];
+            }
+            require_once __DIR__ . '/../extras/pos/tips.php';
+            if ($shift) {
+                $cash = 0.0;
+                foreach (pos_payments($bd, $doc_prefix, $num) as $payment) {
+                    if ($payment['Fuente'] === 'contado') {
+                        $cash += (float) $payment['Valor'];
+                    }
+                }
+                $tip = pos_tip_of($bd, $doc_prefix, $num);
+                if (($tip['Fuente'] ?? '') === 'contado') {
+                    $cash += (float) $tip['Valor'];
+                }
+                if ($cash > 0) {
+                    $expected = pos_shift_expected($bd, $shift);
+                    if ($cash > $expected + 0.005) {
+                        throw new DocError('La anulación supera el efectivo del cajón: ' . num_format($expected, 2) . '.');
+                    }
+                }
+            }
+            pos_tip_cancel($bd, $doc_prefix, $num);
         }
 
         // Stock: the invoice lines, with the cost saved in each one

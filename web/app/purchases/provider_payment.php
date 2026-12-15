@@ -16,19 +16,37 @@ function purchase_balance(PDO $bd, string $company_id, array $purchase): array
     );
     $st->execute([$company_id, $purchase['tipo'], $purchase['numero'], $purchase['documento_anio']]);
     $paid = (float) $st->fetchColumn();
+    $return_date = date_sql('h.T611Fecha');
+    $other_date = date_sql('other.T611Fecha');
+    $legacy = 'NOT EXISTS (SELECT 1 FROM SORI_DEVCOMPRADET ref WHERE ref.Empresa = h.T611CodEmpresa
+        AND ref.AgnoDevolucion = h.T611Agno AND ref.Devolucion = h.T611NumeroDoc)';
     $st = $bd->prepare(
-        "SELECT COALESCE(SUM(" . num_sql('T611ValorTtFactura') . ' - ' . num_sql('T611ValorReteRenta') . ' - ' . num_sql('T611ValorReteIVA') . ' - ' . num_sql('T611ValorReteICA') . "), 0)
+        "SELECT COALESCE(SUM(" . num_sql('T611ValorTtFactura') . ' - ' . num_sql('T611ValorReteRenta') . ' - ' . num_sql('T611ValorReteIVA') . ' - ' . num_sql('T611ValorReteICA') . " - COALESCE(sf.Importe, 0)), 0) AS valor,
+            COALESCE(SUM($legacy AND EXISTS (
+                SELECT 1 FROM T611DOCUMENTO other WHERE other.T611CodEmpresa = h.T611CodEmpresa
+                  AND other.T611TipoTransaccion = h.T611Prefijo AND other.T611NumeroDoc = h.T611NumFactura
+                  AND other.T611CodProveedor = h.T611CodProveedor AND other.T611Agno <> ?
+                  AND COALESCE(other.T611Anular, 'N') <> 'S'
+                  AND COALESCE(NULLIF($return_date, '0000-00-00') >= NULLIF($other_date, '0000-00-00'), 1)
+            )), 0) AS ambiguas
          FROM T611DOCUMENTO h
+         LEFT JOIN SORI_DEVCOMPRAFAVOR sf ON sf.Empresa = h.T611CodEmpresa
+            AND sf.Agno = h.T611Agno AND sf.Devolucion = h.T611NumeroDoc
          WHERE h.T611CodEmpresa = ? AND h.T611TipoTransaccion = '3' AND COALESCE(h.T611Anular, 'N') <> 'S'
            AND h.T611Prefijo = ? AND h.T611NumFactura = ? AND h.T611CodProveedor = ?
-           AND ((COALESCE(NULLIF(" . date_sql('h.T611Fecha') . ", '0000-00-00') >= NULLIF(" . date_sql('?') . ", '0000-00-00'), 1)
-                AND NOT EXISTS (SELECT 1 FROM SORI_DEVCOMPRADET ref WHERE ref.Empresa = h.T611CodEmpresa
-                    AND ref.AgnoDevolucion = h.T611Agno AND ref.Devolucion = h.T611NumeroDoc))
+           AND ((COALESCE(NULLIF($return_date, '0000-00-00') >= NULLIF(" . date_sql('?') . ", '0000-00-00'), 1)
+                AND $legacy)
             OR EXISTS (SELECT 1 FROM SORI_DEVCOMPRADET ref WHERE ref.Empresa = h.T611CodEmpresa
                 AND ref.AgnoDevolucion = h.T611Agno AND ref.Devolucion = h.T611NumeroDoc AND ref.AgnoCompra = ?))"
     );
-    $st->execute([$company_id, $purchase['tipo'], $purchase['numero'], $purchase['proveedor'], $purchase['fecha'], $purchase['documento_anio']]);
-    $returned_amount = (float) $st->fetchColumn();
+    $st->execute([$purchase['documento_anio'], $company_id, $purchase['tipo'], $purchase['numero'], $purchase['proveedor'], $purchase['fecha'],
+        $purchase['documento_anio']]);
+    $returns = $st->fetch();
+    if ((int) $returns['ambiguas'] > 0) {
+        return ['deuda' => $debt, 'pagado' => $paid, 'devuelto' => null, 'balance' => null,
+            'error' => 'La compra tiene devoluciones por conciliar.'];
+    }
+    $returned_amount = (float) $returns['valor'];
     return ['deuda' => $debt, 'pagado' => $paid, 'devuelto' => $returned_amount, 'balance' => $debt - $paid - $returned_amount];
 }
 
@@ -137,6 +155,10 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
             return ['error' => 'La fecha del pago es anterior a la de la compra.'];
         }
         $s = purchase_balance($bd, $company_id, $purchase);
+        if (isset($s['error'])) {
+            $bd->rollBack();
+            return ['error' => $s['error']];
+        }
         if (round($value, 2) > round($s['balance'], 2)) {
             $bd->rollBack();
             return ['error' => 'El pago supera el saldo de la compra.'];

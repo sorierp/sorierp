@@ -82,8 +82,12 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
                 <td><?= e($r['cliente']) ?></td><td><?= e($r['llegada']) ?></td><td><?= e($r['salida']) ?></td><td><?= e((string) $r['habitaciones']) ?></td>
                 <td>
                 <?php if ($writes && $r['estado'] === '1'): ?>
-                    <form method="post" action="/hotel/reservas"><?= $token ?><input type="hidden" name="numero" value="<?= e($r['numero']) ?>">
-                        <button class="btn-small"><?= e('Anular') ?></button></form>
+                    <?php if (!$r['tiene_ingresos']): ?>
+                        <form method="post" action="/hotel/reservas"><?= $token ?><input type="hidden" name="numero" value="<?= e($r['numero']) ?>">
+                            <button class="btn-small"><?= e('Anular') ?></button></form>
+                    <?php else: ?>
+                        <?= e('La reserva ya tiene ingresos y no se puede anular.') ?>
+                    <?php endif; ?>
                     <a class="btn-small" href="/hotel/ingreso?reserva=<?= e(urlencode($r['numero'])) ?>"><?= e('Ingreso') ?></a>
                 <?php endif; ?>
                 </td>
@@ -130,6 +134,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         <p><?= e('Reserva') ?> <?= e($booking['T822Numero']) ?> — <?= e($booking['cliente']) ?>. <?= e('Elija la habitación que ingresa:') ?></p>
         <ul>
         <?php foreach ($booking['lineas'] as $l): ?>
+            <?php if ($l['tiene_ingreso']) { continue; } ?>
             <li><a href="/hotel/ingreso?reserva=<?= e(urlencode($booking['T822Numero'])) ?>&amp;habitacion=<?= e(urlencode($l['T823CodHabitacion'])) ?>"><?= e(trim((string) $l['habitacion'])) ?></a></li>
         <?php endforeach; ?>
         </ul>
@@ -149,11 +154,14 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
             <label class="wide"><?= e('Observaciones') ?><input type="text" name="observacion" value="<?= e($v('observacion')) ?>" maxlength="255"></label>
         </div>
         <h3><?= e('Huéspedes (documento). Todos deben quedar registrados; el primero es el titular.') ?></h3>
-        <div class="form-grid">
-        <?php $hs = (array) ($prior['huesped'] ?? []); for ($i = 0; $i < 6; $i++): ?>
-            <label><?= e('Huésped') ?> <?= $i + 1 ?><input type="text" name="huesped[]" value="<?= e((string) ($hs[$i] ?? '')) ?>" maxlength="15"></label>
+        <div class="form-grid" id="hotel-huespedes">
+        <?php $hs = array_values((array) ($prior['huesped'] ?? [])); $guest_fields = min(198, max(6, count($hs))); ?>
+        <?php for ($i = 0; $i < $guest_fields; $i++): ?>
+            <label><?= e('Huésped') ?> <span><?= $i + 1 ?></span><input type="text" name="huesped[]" value="<?= e((string) ($hs[$i] ?? '')) ?>" maxlength="15"></label>
         <?php endfor; ?>
         </div>
+        <button type="button" class="btn-small" id="hotel-agregar-huesped" hidden><?= e('Agregar huésped') ?></button>
+        <script src="/resources/hotel_guests.js" defer></script>
         <p><?= e('Cada huésped debe existir en') ?> <?php if (perm('terceros', 'grabar')): ?><a href="/modulo/terceros/nuevo"><?= e('Terceros') ?></a><?php else: ?>Terceros<?php endif; ?>.</p>
         <button class="btn-small"><i class="fas fa-save"></i> <?= e('Registrar ingreso') ?></button>
     </form>

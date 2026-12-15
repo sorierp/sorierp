@@ -25,7 +25,7 @@ $yq = '?a=' . urlencode($year);
         <thead><tr><th><?= e('Número') ?></th><th><?= e('Fecha') ?></th><th><?= e('Tercero') ?></th><th><?= e('Observación') ?></th><th><?= e('Valor') ?></th><th><?= e('Estado') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($causes as $c): ?>
-            <tr><td><?= e($c['numero']) ?></td><td><?= e(trim($c['fecha'])) ?></td><td><?= e(trim((string) $c['tercero'])) ?></td><td><?= e(trim($c['observacion'])) ?></td>
+            <tr><td><?= e($c['numero']) ?></td><td><?= e(trim((string) $c['fecha'])) ?></td><td><?= e(trim((string) $c['tercero'])) ?></td><td><?= e(trim((string) $c['observacion'])) ?></td>
                 <td class="num"><?= e($money((float) $c['valor'])) ?></td><td><?= $c['pago'] === null ? e('Pendiente') : e('Pagada (pago ' . $c['pago'] . ')') ?></td>
                 <td><a class="btn-small" href="/gastos/ver?a=<?= e(urlencode($year)) ?>&n=<?= e(urlencode($c['numero'])) ?>"><?= e('Ver') ?></a></td></tr>
         <?php endforeach; ?>
@@ -36,14 +36,20 @@ $yq = '?a=' . urlencode($year);
 <?php elseif ($screen === 'pagos'): ?>
     <h2><?= e('Pagos de gastos') ?> <?= e($year) ?></h2>
     <table class="table">
-        <thead><tr><th><?= e('Número') ?></th><th><?= e('Fecha') ?></th><th><?= e('Tercero') ?></th><th><?= e('Cuenta') ?></th><th><?= e('Causación') ?></th><th><?= e('Valor') ?></th><th><?= e('Estado') ?></th><th></th></tr></thead>
+        <thead><tr><th><?= e('Pago') ?></th><th><?= e('Fecha') ?></th><th><?= e('Tercero') ?></th><th><?= e('Cuenta') ?></th><th><?= e('Causación') ?></th><th><?= e('Valor') ?></th><th><?= e('Estado') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($payments as $p): ?>
-            <tr><td><?= e($p['numero']) ?></td><td><?= e(trim($p['fecha'])) ?></td><td><?= e(trim($p['nit'])) ?></td><td><?= e(trim($p['banco'])) ?></td><td><?= e((string) ($p['causacion'] ?? e('Directo'))) ?></td>
+            <tr><td><?= e($p['referencia']) ?></td><td><?= e(trim((string) $p['fecha'])) ?></td><td><?= e(trim((string) $p['nit'])) ?></td><td><?= e(trim((string) $p['banco'])) ?></td><td><?= e((string) ($p['causacion'] ?? e('Directo'))) ?></td>
                 <td class="num"><?= e($money((float) $p['valor'])) ?></td><td><?= $p['anulado'] === 'S' ? e('Anulado') : e('Vigente') ?></td>
                 <td><?php if ($writes && perm('gastos', 'anular') && $p['anulado'] !== 'S'): ?>
-                    <form method="post" action="/gastos/anular-pago" data-confirmar="<?= e('Pago ' . $p['numero'] . '. ¿Anular este pago? La causación vuelve a quedar pendiente.') ?>"><?= $token ?>
-                        <input type="hidden" name="anio" value="<?= e($year) ?>"><input type="hidden" name="numero" value="<?= e($p['numero']) ?>"><button class="btn-small"><?= e('Anular') ?></button></form>
+                    <?php if ((int) $p['pagos_mismo_numero'] !== 1): ?>
+                        <?= e('Anulación no disponible. Hay varios pagos con el mismo año y número.') ?>
+                    <?php elseif ($p['tipo_documento'] === ''): ?>
+                        <?= e('Anulación no disponible. El pago no tiene tipo de comprobante.') ?>
+                    <?php else: ?>
+                        <form method="post" action="/gastos/anular-pago" data-confirmar="<?= e('Pago ' . $p['referencia'] . '. ¿Anular este pago? La causación vuelve a quedar pendiente.') ?>"><?= $token ?>
+                            <input type="hidden" name="anio" value="<?= e($year) ?>"><input type="hidden" name="numero" value="<?= e($p['numero']) ?>"><button class="btn-small"><?= e('Anular') ?></button></form>
+                    <?php endif; ?>
                 <?php endif; ?></td></tr>
         <?php endforeach; ?>
         <?php if (!$payments): ?><tr><td colspan="8"><?= e('Aún no hay pagos en este año.') ?></td></tr><?php endif; ?>
@@ -73,9 +79,9 @@ $yq = '?a=' . urlencode($year);
 <?php elseif ($screen === 'ver'): ?>
     <h2><?= e('Causación') ?> <?= e($year . '-' . $cause['T125Numero']) ?></h2>
     <table class="table"><tbody>
-        <tr><th><?= e('Fecha') ?></th><td><?= e(trim($cause['T125Fecha'])) ?></td></tr>
-        <tr><th><?= e('Tercero') ?></th><td><?= e(trim($cause['T125Nit']) . ' ' . trim((string) $cause['tercero_nombre'])) ?></td></tr>
-        <tr><th><?= e('Observación') ?></th><td><?= e(trim($cause['T125Observacion'])) ?></td></tr>
+        <tr><th><?= e('Fecha') ?></th><td><?= e(trim((string) $cause['T125Fecha'])) ?></td></tr>
+        <tr><th><?= e('Tercero') ?></th><td><?= e(trim((string) $cause['T125Nit']) . ' ' . trim((string) $cause['tercero_nombre'])) ?></td></tr>
+        <tr><th><?= e('Observación') ?></th><td><?= e(trim((string) $cause['T125Observacion'])) ?></td></tr>
         <tr><th><?= e('Valor') ?></th><td><?= e($money((float) $cause['T125Valor'])) ?></td></tr>
         <tr><th><?= e('IVA descontable') ?></th><td><?= e($money((float) $cause['T125IVA'])) ?></td></tr>
         <?php foreach ($cause['retenciones'] as $w): ?><tr><th><?= e((string) $w['nombre']) ?><?= (float) $w['asumido'] > 0 ? e(' (asumida)') : '' ?></th><td><?= (float) $w['asumido'] > 0 ? '' : '-' ?><?= e($money((float) $w['valor'])) ?></td></tr><?php endforeach; ?>
@@ -85,7 +91,7 @@ $yq = '?a=' . urlencode($year);
     </tbody></table>
     <h3><?= e('Conceptos') ?></h3>
     <table class="table"><thead><tr><th><?= e('Concepto') ?></th><th><?= e('Centro') ?></th><th><?= e('Valor') ?></th></tr></thead><tbody>
-        <?php foreach ($cause['lineas'] as $l): ?><tr><td><?= e(trim($l['T126CodCpto']) . ' ' . trim((string) $l['nombre'])) ?></td><td><?= e(trim($l['T126CodCentro'])) ?></td><td class="num"><?= e($money((float) $l['T126Valor'])) ?></td></tr><?php endforeach; ?>
+        <?php foreach ($cause['lineas'] as $l): ?><tr><td><?= e(trim($l['T126CodCpto']) . ' ' . trim((string) $l['nombre'])) ?></td><td><?= e(trim((string) $l['T126CodCentro'])) ?></td><td class="num"><?= e($money((float) $l['T126Valor'])) ?></td></tr><?php endforeach; ?>
     </tbody></table>
     <?php if ($writes && $cause['pago'] === null): ?>
         <p><a class="btn-principal" href="/gastos/pagar?a=<?= e(urlencode($year)) ?>&n=<?= e(urlencode($cause['T125Numero'])) ?>"><?= e('Pagar esta causación') ?></a></p>

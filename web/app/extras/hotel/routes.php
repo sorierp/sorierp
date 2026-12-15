@@ -29,9 +29,14 @@ switch ($screen) {
                 'crear' => hotel_roomcreate($bd, $u['usuario'], $_POST),
                 'nocturna' => (static function () use ($bd, $u): array {
                     $r = hotel_nightaudit($bd, $u['usuario'], field($_POST['concepto'] ?? ''));
-                    return $r['cargados'] > 0 || !$r['errores']
-                        ? ['ok' => 'Alojamiento cargado a ' . $r['cargados'] . ' folio(s).' . ($r['errores'] ? ' Sin cargar: ' . implode('; ', $r['errores']) : '')]
-                        : ['error' => implode('; ', $r['errores'])];
+                    $message = 'Alojamiento cargado a ' . $r['cargados'] . ' folio(s).';
+                    if ($r['ya_cargados'] > 0) {
+                        $message .= ' Folios que ya tenían el alojamiento: ' . $r['ya_cargados'] . '.';
+                    }
+                    if ($r['errores']) {
+                        $message .= ' Sin cargar: ' . implode(' | ', $r['errores']);
+                    }
+                    return ['ok' => $message];
                 })(),
                 default => ['error' => 'Acción no válida.'],
             };
