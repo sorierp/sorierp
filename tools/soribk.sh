@@ -74,6 +74,7 @@ UH_UINT='^(0|[1-9][0-9]*)$'
 sori_env="/etc/sori/sori.env"
 installed_path="/var/www/sori/tools/$(basename "$0")"
 restore_tmp=""
+apache_mark="/run/soribk.apache2"
 # Entries a backup may hold; anything else stops the restore
 restore_allowed='^(etc/sori/.*|etc/cron\.d/sori|etc/apache2/sites-(available|enabled)/sori\.conf|var/www/sori/.*|var/tmp/soribk\.[A-Za-z0-9]+/(sori(_[a-z][a-z0-9]{1,29})?\.sql)?)$'
 
@@ -81,8 +82,6 @@ restore_allowed='^(etc/sori/.*|etc/cron\.d/sori|etc/apache2/sites-(available|ena
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
-# Monthly is the floor, not a recommendation: it exists so an untouched
-# system still has a recent copy. Run it by hand before any change.
 # CRON_D
 # Replace one task; retain other project tasks and serialize writers.
 cron_d_set() (
@@ -120,6 +119,8 @@ cron_d_set() (
     fi
 )
 
+# Monthly is the floor, not a recommendation: it exists so an untouched
+# system still has a recent copy. Run it by hand before any change.
 register_cron() {
     # Deploy itself first: the cron entry must point to a path that exists,
     # whether it ran from the repository or from its final location.
@@ -148,6 +149,23 @@ register_cron() {
 deregister_cron() {
     cron_d_set "$installed_path" "" || { log "ERROR: cannot write the project cron -abort"; return 1; }
     log "INFO: soribk backup cron removed, archives kept"
+}
+
+# Keep only the last 3 backups. --restore calls it at the end, so a failed
+# restore never loses the chosen backup.
+prune_backups() {
+    if [[ "$(readlink -m -- "$backup_dir")" != "$backup_dir" ]]; then
+        log "ERROR: BACKUP_DIR must be $backup_dir -abort"
+        exit 1
+    fi
+    backup_pattern=".*/soribk_[0-9]{8}_[0-9]{6}[.]zip"
+    retention_ok=1
+    find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
+        \( ! -type f -o ! -regex "$backup_pattern" \) -exec rm -rf -- {} + || retention_ok=0
+    find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
+        -type f -regex "$backup_pattern" -print0 |
+        sort -z | head -z -n -3 | xargs -0 -r rm -f -- || retention_ok=0
+    (( retention_ok )) || log "WARNING: backup retention incomplete -alert"
 }
 
 do_backup() {
@@ -207,6 +225,11 @@ do_backup() {
     # Build under a .part name so zip always starts from nothing, and so a failed
     # run can only ever delete its own work. The archive takes its final name once
     # zip has succeeded, which also keeps the retention glob from seeing a partial.
+    while [[ -e "$backup_zip" || -L "$backup_zip" \
+          || -e "${backup_zip}.part" || -L "${backup_zip}.part" ]]; do
+        sleep 1
+        backup_zip="${backup_dir}/soribk_$(date +%Y%m%d_%H%M%S).zip"
+    done
     backup_part="${backup_zip}.part"
     trap 'rm -f -- "$backup_part"; rm -rf -- "$dump_dir" "$restore_tmp"; log "ERROR: backup interrupted -abort"; exit 130' INT
     if (
@@ -223,9 +246,9 @@ do_backup() {
                 cat -- "$zip_output" >&2
                 rm -f -- "$zip_output"
             ' EXIT
-            zip -r -q -y "$backup_part" "${backup_list[@]}" >"$zip_output" 2>&1
+            zip -MM -r -q -y "$backup_part" "${backup_list[@]}" >"$zip_output" 2>&1
         else
-            zip -r -q -y "$backup_part" "${backup_list[@]}"
+            zip -MM -r -q -y "$backup_part" "${backup_list[@]}"
         fi
     ); then
         trap - INT
@@ -236,20 +259,6 @@ do_backup() {
             exit 1
         fi
         log "INFO: backup written to $(basename "$backup_zip")"
-
-        if [[ "$(readlink -m -- "$backup_dir")" != "$backup_dir" ]]; then
-            log "ERROR: BACKUP_DIR must be $backup_dir -abort"
-            exit 1
-        fi
-        # keep only the last 3
-        backup_pattern=".*/soribk_[0-9]{8}_[0-9]{6}[.]zip"
-        retention_ok=1
-        find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
-            \( ! -type f -o ! -regex "$backup_pattern" \) -exec rm -rf -- {} + || retention_ok=0
-        find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
-            -type f -regex "$backup_pattern" -print0 |
-            sort -z | head -z -n -3 | xargs -0 -r rm -f -- || retention_ok=0
-        (( retention_ok )) || log "WARNING: backup retention incomplete -alert"
     else
         zip_status=$?
         trap - INT
@@ -262,10 +271,17 @@ do_backup() {
 # Restore one backup chosen from the list. A new backup is made first.
 do_restore() {
     local copies=() copy_name stamp choice confirm entry i status
-    local apache_was_active=0 dump_entries=()
+    local apache_was_active=0 dump_entries=() db_pass_sql
+    local excludes=('var/tmp/*')
 
     if [[ ! -t 0 ]]; then
         log "ERROR: restore needs an interactive terminal -abort"
+        exit 1
+    fi
+    (umask 077; : >> /var/lock/sori.lock)
+    exec 204>>/var/lock/sori.lock
+    if ! flock -n 204; then
+        log "ERROR: sori.sh is running; try again later -abort"
         exit 1
     fi
     mapfile -t copies < <(find "$backup_dir" -mindepth 1 -maxdepth 1 -type f -regextype posix-extended \
@@ -282,7 +298,10 @@ do_restore() {
         echo "$((i + 1))) ${copy_name:7:4}-${copy_name:11:2}-${copy_name:13:2} ${copy_name:16:2}:${copy_name:18:2}:${copy_name:20:2}"
     done
     while true; do
-        read -r -p "Select backup [Enter cancels]: " choice
+        read -r -p "Select backup [Enter cancels]: " choice || {
+            log "ERROR: cannot read backup selection -abort"
+            exit 1
+        }
         if [ -z "$choice" ]; then
             log "INFO: restore cancelled"
             log "INFO: soribk done"
@@ -317,10 +336,26 @@ do_restore() {
             log "ERROR: [2/2] the restore was not started -abort"
             exit 1
         fi
+        if [[ "$entry" == "${installed_path#/}" && -f "$installed_path" ]]; then
+            excludes+=("$entry")
+        fi
         [[ "$entry" == var/tmp/*.sql ]] && dump_entries+=("$entry")
     done
     if (( ${#dump_entries[@]} == 0 )); then
         log "ERROR: no dump in $copy_name -abort"
+        exit 1
+    fi
+    # With another BACKUP_DIR the next backups and updates would abort
+    if ! (
+        unset BACKUP_DIR DB_PASS
+        umask 077
+        unzip -p "${restore_tmp}/copy.zip" "${sori_env#/}" > "${restore_tmp}/sori.env" || exit 1
+        load_env "${restore_tmp}/sori.env" 'BACKUP_DIR|DB_PASS'
+        [[ -n ${DB_PASS:-} ]] || exit 1
+        [ "${BACKUP_DIR:-}" = "$backup_dir" ]
+    ) >/dev/null 2>&1; then
+        log "ERROR: [1/2] invalid sori.env in the backup"
+        log "ERROR: [2/2] the restore was not started -abort"
         exit 1
     fi
 
@@ -329,7 +364,10 @@ do_restore() {
     echo "entry and ${#dump_entries[@]} database(s) with the backup of $stamp."
     echo "Everything done after that date is lost."
     echo "A new backup is made first."
-    read -r -p "Type RESTORE to continue: " confirm
+    read -r -p "Type RESTORE to continue: " confirm || {
+        log "ERROR: cannot read confirmation -abort"
+        exit 1
+    }
     if [ "$confirm" != "RESTORE" ]; then
         log "INFO: restore cancelled"
         log "INFO: soribk done"
@@ -338,14 +376,18 @@ do_restore() {
 
     do_backup
 
+    # The mark outlives a failed restore, so the next one starts apache2 again
+    [ -e "$apache_mark" ] && apache_was_active=1
     if systemctl is-active --quiet apache2; then
         apache_was_active=1
+        touch "$apache_mark" 2>/dev/null || true
         if ! systemctl stop apache2 || systemctl is-active --quiet apache2; then
             log "ERROR: cannot stop apache2 -abort"
             exit 1
         fi
     fi
-    if ! unzip -X -o -q "${restore_tmp}/copy.zip" -x 'var/tmp/*' -d /; then
+    if ! unzip -X -o -q "${restore_tmp}/copy.zip" \
+        -x "${excludes[@]}" -d /; then
         log "ERROR: [1/2] cannot restore $copy_name"
         log "ERROR: [2/2] apache2 is stopped; run --restore again -abort"
         exit 1
@@ -357,6 +399,17 @@ do_restore() {
             exit 1
         fi
     done
+    # A reinstall gives the database user a new password: set the restored one
+    load_env "$sori_env" DB_PASS || true
+    db_pass_sql="${DB_PASS:-}"
+    db_pass_sql="${db_pass_sql//\\/\\\\}"
+    db_pass_sql="${db_pass_sql//\'/\'\'}"
+    if [ -z "$db_pass_sql" ] \
+       || ! mariadb <<< "ALTER USER 'sori'@'localhost' IDENTIFIED BY '$db_pass_sql';" 2>/dev/null; then
+        log "ERROR: [1/2] cannot set the restored database password"
+        log "ERROR: [2/2] apache2 is stopped; run --restore again -abort"
+        exit 1
+    fi
     if ! a2ensite sori >/dev/null 2>&1; then
         log "ERROR: [1/2] cannot enable the site sori"
         log "ERROR: [2/2] apache2 is stopped; run --restore again -abort"
@@ -366,6 +419,8 @@ do_restore() {
         log "ERROR: cannot start apache2 -abort"
         exit 1
     fi
+    rm -f -- "$apache_mark"
+    prune_backups
     log "INFO: restored the backup of $stamp"
 }
 
@@ -376,6 +431,8 @@ do_restore() {
 # PERMS
 # Owner and mode of every .env this script reads
 env_specs=("$sori_env root:www-data 640")
+# --restore must work when this file is missing or damaged
+if [ "${1:-}" = "--restore" ]; then env_specs=(); fi
 for env_spec in "${env_specs[@]}"; do
     read -r env_path env_owner_want env_perms_want <<< "$env_spec"
     if [ ! -f "$env_path" ]; then
@@ -404,8 +461,13 @@ if ! source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/sori_env.sh" 2>/dev
     exit 1
 fi
 env_keys='BACKUP_DIR'
+unset BACKUP_DIR
 # LOAD
-load_env "$sori_env" "$env_keys" || { log "ERROR: cannot load sori.env -abort"; exit 1; }
+if [ "${1:-}" = "--restore" ]; then
+    BACKUP_DIR="/etc/bak/sori"
+else
+    load_env "$sori_env" "$env_keys" || { log "ERROR: cannot load sori.env -abort"; exit 1; }
+fi
 
 backup_dir="/etc/bak/sori"
 if [[ "${BACKUP_DIR:-}" != "$backup_dir" ]] \
@@ -415,7 +477,10 @@ if [[ "${BACKUP_DIR:-}" != "$backup_dir" ]] \
 fi
 backup_zip="${backup_dir}/soribk_$(date +%Y%m%d_%H%M%S).zip"
 
-# Start
+# ------------------------------------------------------------------------------
+# ACTIONS
+# ------------------------------------------------------------------------------
+
 case "${1:-}" in
     --install)
         log "INFO: soribk start..."
@@ -451,6 +516,7 @@ esac
 # ------------------------------------------------------------------------------
 
 do_backup
+prune_backups
 
 # ------------------------------------------------------------------------------
 # END
