@@ -68,7 +68,11 @@ document.querySelectorAll('input[data-suggest]').forEach(function (input) {
             if (mine !== asked) {
                 return;
             }
-            fetch(url + (url.indexOf('?') === -1 ? '?' : '&') + 'q=' + encodeURIComponent(q), { credentials: 'same-origin' })
+            var request = url + (url.indexOf('?') === -1 ? '?' : '&') + 'q=' + encodeURIComponent(q);
+            if (url.startsWith('/api/sugerir-lista?')) {
+                request += '&filtros=' + encodeURIComponent(new URLSearchParams(new FormData(form)).toString());
+            }
+            fetch(request, { credentials: 'same-origin' })
                 .then(function (r) { return r.ok ? r.json() : []; })
                 .then(function (groups) {
                     if (mine === asked) {
@@ -78,6 +82,16 @@ document.querySelectorAll('input[data-suggest]').forEach(function (input) {
                 .catch(function () { if (mine === asked) { close(); } });
         }, 200);
     });
+
+    if (url.startsWith('/api/sugerir-lista?')) {
+        ['input', 'change'].forEach(function (event) {
+            form.addEventListener(event, function (ev) {
+                if (ev.target !== input) {
+                    close();
+                }
+            });
+        });
+    }
 
     input.addEventListener('keydown', function (ev) {
         if (ev.key === 'Escape') {

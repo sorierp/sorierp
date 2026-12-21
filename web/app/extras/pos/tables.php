@@ -40,6 +40,7 @@ function pos_table_lines(PDO $bd, string $json): ?array
     foreach ($sent as $l) {
         if (!is_array($l) || !is_string($l['codigo'] ?? null) || !is_numeric($l['cantidad'] ?? null) || !is_numeric($l['precio'] ?? null)
             || !is_numeric($l['descuento'] ?? null) || !is_string($l['lista'] ?? null) || text_len($l['lista']) > 10
+            || !is_finite((float) $l['cantidad']) || !is_finite((float) $l['precio']) || !is_finite((float) $l['descuento'])
             || $l['cantidad'] <= 0 || $l['cantidad'] > 999999 || $l['precio'] < 0 || $l['descuento'] < 0) {
             return null;
         }
@@ -95,7 +96,7 @@ function pos_table_save(PDO $bd, string $user, string $table, int $version, arra
         if (!$lines && !$sent) {
             $bd->prepare('DELETE FROM SORI_POS_PEDIDO WHERE Empresa = ? AND Mesa = ?')->execute([$company_id, $table]);
         } else {
-            $values = [json_encode($lines, JSON_UNESCAPED_UNICODE), json_encode((object) $sent, JSON_UNESCAPED_UNICODE), $customer, $seller, $user, $company_id, $table];
+            $values = [json_encode($lines, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), json_encode((object) $sent, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $customer, $seller, $user, $company_id, $table];
             $bd->prepare($order === null
                 ? 'INSERT INTO SORI_POS_PEDIDO (Lineas, Cocina, Cliente, Vendedor, Usuario, Empresa, Mesa) VALUES (?, ?, ?, ?, ?, ?, ?)'
                 : 'UPDATE SORI_POS_PEDIDO SET Lineas = ?, Cocina = ?, Cliente = ?, Vendedor = ?, Usuario = ?, Version = Version + 1 WHERE Empresa = ? AND Mesa = ?')->execute($values);

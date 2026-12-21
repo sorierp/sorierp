@@ -27,7 +27,14 @@ function creditnote_lines(PDO $bd, string $company_id, string $doc_prefix, strin
                    JOIN T611DOCUMENTO h ON h.T611CodEmpresa = m.T612CodEmpresa AND h.T611Agno = m.T612Agno
                         AND h.T611TipoTransaccion = m.T612TipoTransaccion AND h.T611NumeroDoc = m.T612NumeroDoc
                   WHERE h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S' AND h.T611CodEmpresa = d.T605CodEmpresa
-                    AND h.T611Prefijo = d.T605Prefijo AND h.T611NumFactura = d.T605NumFactura AND m.T612CodArticulo = d.T605CodConcepto) AS devuelto
+                    AND h.T611Prefijo = d.T605Prefijo AND h.T611NumFactura = d.T605NumFactura AND m.T612CodArticulo = d.T605CodConcepto) AS devuelto,
+                (SELECT COALESCE(SUM(" . num_sql('m.T612Cantidad') . "), 0) FROM T612MOVIMIENTO m
+                   JOIN T611DOCUMENTO h ON h.T611CodEmpresa = m.T612CodEmpresa AND h.T611Agno = m.T612Agno
+                        AND h.T611TipoTransaccion = m.T612TipoTransaccion AND h.T611NumeroDoc = m.T612NumeroDoc
+                  WHERE h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S' AND h.T611CodEmpresa = d.T605CodEmpresa
+                    AND h.T611Prefijo = d.T605Prefijo AND h.T611NumFactura = d.T605NumFactura AND m.T612CodArticulo = d.T605CodConcepto
+                    AND " . num_sql('m.T612ValorVenta') . " = " . num_sql('d.T605Valor') . "
+                    AND COALESCE(NULLIF(TRIM(m.T612CodCentro), ''), '00') = COALESCE(NULLIF(TRIM(d.T605CodCentro), ''), '00')) AS devuelto_grupo
          FROM T605FACTURADETALLE d WHERE d.T605CodEmpresa = ? AND d.T605Prefijo = ? AND d.T605NumFactura = ?
          ORDER BY CAST(d.T605Consecutivo AS UNSIGNED)"
     );
@@ -168,6 +175,7 @@ function creditnote_balance_code(PDO $bd, string $company_id, string $customer):
 function creditnote_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
+    $audit_user = $typed_by;
     $typed_by = substr($typed_by, 0, 20);
     $doc_prefix = field($input['prefijo'] ?? '');
     $invoice_num = field($input['numero'] ?? '');
@@ -437,7 +445,7 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
         if (extra_enabled('taller')) {
             svctech_credit_adjustments($bd, $company_id, $doc_prefix, $invoice_num, $year, $num, $d->format('Y-m-d'), $lines);
         }
-        audit($bd, $typed_by, 'DEVOLUCION CLIENTE ' . $num . ' FACTURA ' . $doc_prefix . '-' . $invoice_num);
+        audit($bd, $audit_user, 'DEVOLUCION CLIENTE ' . $num . ' FACTURA ' . $doc_prefix . '-' . $invoice_num);
         $bd->commit();
     } catch (DocError $ex) {
         if ($bd->inTransaction()) {

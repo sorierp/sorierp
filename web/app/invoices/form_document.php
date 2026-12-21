@@ -5,7 +5,7 @@
 $o = $prior ?? [];
 $from_remission = field($o['remision'] ?? '') !== '';
 $row_count = max(1, count((array) ($o['articulo'] ?? [])));
-$registry_row = static function (string $item_code, string $quantity, string $val, string $desc, string $warehouse, string $list, string $link = '', string $rate = '0', string $name = '', string $base = '', string $unit_discount = '') use ($options, $module): void {
+$registry_row = static function (string $item_code, string $quantity, string $val, string $desc, string $warehouse, string $list, string $link = '', string $rate = '0', string $name = '', string $base = '', string $unit_vat = '', string $unit_discount = '') use ($options, $module): void {
     $can_change_warehouse = $link === '' && perm($module['id'], 'bodega');
     $can_change_list = $link === '' && perm($module['id'], 'lista');
     if ($link === '') {
@@ -13,7 +13,7 @@ $registry_row = static function (string $item_code, string $quantity, string $va
         $list = $can_change_list && $list !== '' ? $list : $options['lista_predeterminada'];
     }
     ?>
-            <tr class="registry"<?= $link !== '' ? ' data-remission-base="' . e($base) . '" data-remission-discount="' . e($unit_discount) . '" data-iva="' . e($rate) . '"' : '' ?>>
+            <tr class="registry"<?= $link !== '' ? ' data-remission-base="' . e($base) . '" data-remission-vat="' . e($unit_vat) . '" data-remission-discount="' . e($unit_discount) . '" data-iva="' . e($rate) . '"' : '' ?>>
                 <td><input type="text" name="articulo[]" aria-label="<?= e('Código, nombre o código de barras del artículo') ?>" value="<?= e($item_code) ?>" maxlength="20" autocomplete="off" class="f-code"<?= $link !== '' ? ' readonly' : '' ?>>
                     <?php if ($link === ''): ?>
                         <div class="f-suggestions" hidden>
@@ -163,7 +163,7 @@ $registry_row = static function (string $item_code, string $quantity, string $va
             <?php for ($i = 0; $i < $row_count; $i++) {
                 $registry_row((string) ($o['articulo'][$i] ?? ''), (string) ($o['cantidad'][$i] ?? '1'), (string) ($o['valor'][$i] ?? ''), (string) ($o['descuento'][$i] ?? '0'),
                     (string) ($o['bodega'][$i] ?? $options['bodega_predeterminada']), (string) ($o['lista'][$i] ?? $options['lista_predeterminada']), (string) ($o['remision_linea'][$i] ?? ''),
-                    (string) ($o['remision_iva'][$i] ?? '0'), (string) ($o['remision_nombre'][$i] ?? ''), (string) ($o['remision_base'][$i] ?? ''), (string) ($o['remision_descuento_unitario'][$i] ?? ''));
+                    (string) ($o['remision_iva'][$i] ?? '0'), (string) ($o['remision_nombre'][$i] ?? ''), (string) ($o['remision_base'][$i] ?? ''), (string) ($o['remision_iva_unitario'][$i] ?? ''), (string) ($o['remision_descuento_unitario'][$i] ?? ''));
             } ?>
             </tbody>
         </table>

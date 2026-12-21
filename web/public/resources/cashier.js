@@ -9,7 +9,8 @@
     }
     var total = parseFloat(formulario.dataset.total) || 0;
     recibido.addEventListener('input', function () {
-        var valor = parseFloat(recibido.value);
+        var amount = parseFloat(recibido.value);
+        var valor = Math.round((amount + amount * Number.EPSILON) * 100) / 100;
         if (isNaN(valor)) {
             cambio.textContent = '—';
         } else if (valor + 0.00001 < total) {

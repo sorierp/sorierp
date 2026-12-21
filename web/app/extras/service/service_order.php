@@ -57,9 +57,6 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
         if ($concept === '') {
             continue;
         }
-        if (!$una('SELECT 1 FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Codigo = ?', [$company_id, $concept])) {
-            return ['error' => "El concepto $concept no existe."];
-        }
         $quantity = decimal_pos($input['cantidad'][$i] ?? '');
         $value = money_pos($input['valor'][$i] ?? '', true);
         $discount = money_pos($input['descuento'][$i] ?? '0', true);
@@ -70,11 +67,15 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
             return ['error' => "La cantidad del concepto $concept admite hasta 5 caracteres, por ejemplo 99.99 o 12345."];
         }
         // The invoice takes the list price of an item that does not allow changing it
-        $st = $bd->prepare("SELECT c.T603ActivaValor AS libre, l.T630Valor AS valor FROM T603CONCEPTO c
+        $st = $bd->prepare("SELECT c.T603Codigo AS codigo, c.T603ActivaValor AS libre, l.T630Valor AS valor FROM T603CONCEPTO c
             LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
             WHERE c.T603CodEmpresa = ? AND c.T603Codigo = ? LIMIT 1");
         $st->execute([doc_line_options($bd)['lista_predeterminada'], $company_id, $concept]);
         $item = $st->fetch();
+        if (!$item) {
+            return ['error' => "El concepto $concept no existe."];
+        }
+        $concept = $item['codigo'];
         if ($item['libre'] !== 'S' && abs($value - (float) $item['valor']) > 0.005) {
             return ['error' => "El concepto $concept no permite cambiar el valor: su precio es " . num_format((float) $item['valor'], 2) . '.'];
         }

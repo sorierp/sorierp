@@ -1,5 +1,5 @@
 <?php
-// FILE: app/purchases/form_price_request.php
+// FILE: app/purchases/form_pricerequest.php
 $items = is_array($prior['items'] ?? null) ? $prior['items'] : [];
 ?>
 <div class="area-content">

@@ -50,7 +50,6 @@ function product_read(PDO $bd, string $company_id, string $code): ?array
 function product_save(PDO $bd, string $typed_by, array $input, bool $fresh_item): array
 {
     $company_id = company_code($bd);
-    $typed_by = substr($typed_by, 0, 20);
     $c = static fn(string $k): string => field($input[$k] ?? '');
     $row_exists = static function (string $sql, array $p) use ($bd): bool {
         $st = $bd->prepare($sql);
@@ -224,7 +223,7 @@ function price_change(PDO $bd, string $typed_by, array $input, bool $apply): arr
                 throw new DocError('Un precio cambió mientras se aplicaba. No cambió ningún precio. Revise la vista de nuevo.');
             }
         }
-        audit($bd, substr($typed_by, 0, 20), 'PRECIOS LISTA ' . $list . ' ' . ($percent > 0 ? '+' : '') . $percent . '%');
+        audit($bd, $typed_by, 'PRECIOS LISTA ' . $list . ' ' . ($percent > 0 ? '+' : '') . $percent . '%');
         return ['ok' => 'Cambiaron ' . count($changes) . ' precios de la lista ' . $list . '.'];
     }, 'No se pudieron cambiar los precios.');
 }

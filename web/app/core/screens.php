@@ -51,6 +51,12 @@ function accounting_screen(string $suffix): array
 $of_type = static fn(string $type) =>
     "EXISTS (SELECT 1 FROM T13TERCEROPORTIPO y WHERE y.T13CodEmpresa = t.T12CodEmpresa AND y.T13Nit = t.T12Nit AND y.T13CodTipoTer = '$type')";
 
+// Some legacy format names contain UTF-8 accents decoded as Windows-1252.
+$format_name = 'x.T53Nombre';
+foreach (['Ã©' => 'é', "Ã\u{00AD}" => 'í', 'Ã³' => 'ó', 'Ãš' => 'Ú'] as $legacy => $accent) {
+    $format_name = "REPLACE($format_name, '$legacy', '$accent')";
+}
+
 // Column of the latest numbering resolution of the prefix of row 'x' in the DIAN view
 $last_resolution = static fn(string $col) =>
     "(SELECT r.$col FROM T704RANGOFACTURA r WHERE r.T704CodPrefijo = x.T629Codigo ORDER BY "
@@ -581,7 +587,7 @@ return [
         'cols' => [
             ['Año', 'x.T53Agno'],
             ['Código', 'x.T53Codigo'],
-            ['Nombre', 'x.T53Nombre'],
+            ['Nombre', $format_name],
             ['Columnas', "IF(TRIM(x.T53Detalle) = '', 0, LENGTH(x.T53Detalle) - LENGTH(REPLACE(x.T53Detalle, ';', '')) + 1)"],
         ],
         'nota' => 'Formatos de información exógena de la DIAN, con las columnas del archivo que cada uno genera.',
@@ -616,7 +622,7 @@ return [
                 'ndom' => 'Retención a no domiciliados',
             ],
         ],
-        'busqueda' => ['x.T53Codigo', 'x.T53Nombre'],
+        'busqueda' => ['x.T53Codigo', $format_name],
         'orden' => 'x.T53Agno DESC, x.T53Codigo',
         'titulo' => 'Formato {T53Codigo} {T53Agno}',
     ],

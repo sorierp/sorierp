@@ -43,19 +43,28 @@
         });
     }
 
+    function decimal(input) {
+        var value = parseFloat(input.value) || 0;
+        return Math.round((value + Number.EPSILON * value) * 100) / 100;
+    }
+
     function totales() {
         var total = 0;
         var iva = 0;
         articulos.querySelectorAll('.registry').forEach(function (registro) {
-            var cantidad = parseFloat(registro.querySelector('.f-qty').value) || 0;
+            var cantidad = decimal(registro.querySelector('.f-qty'));
             var valor = parseFloat(registro.querySelector('.f-value').value) || 0;
-            var desc = parseFloat(registro.querySelector('.f-disc').value) || 0;
+            if (!registro.querySelector('.f-value').readOnly) {
+                valor = decimal(registro.querySelector('.f-value'));
+            }
+            var desc = decimal(registro.querySelector('.f-disc'));
             var tarifa = parseFloat(registro.dataset.iva) || 0;
             var bruto = cantidad * valor;
-            var ivaLinea = bruto - bruto / (1 + tarifa / 100);
+            var base = Math.round(valor / (1 + tarifa / 100) * 10000) / 10000;
+            var ivaLinea = tarifa > 0 ? Math.round((bruto - cantidad * base) * 1e6) / 1e6 : 0;
             if (registro.dataset.remissionBase !== undefined) {
                 var baseRemision = cantidad * Number(registro.dataset.remissionBase);
-                ivaLinea = Math.round(baseRemision * tarifa) / 100;
+                ivaLinea = Math.round(Number(registro.dataset.remissionVat) * cantidad * 1e6) / 1e6;
                 bruto = baseRemision + ivaLinea;
                 desc = Math.round(Number(registro.dataset.remissionDiscount) * cantidad * 100) / 100;
                 registro.querySelector('.f-disc').value = desc;
@@ -67,7 +76,7 @@
             registro.querySelector('.f-vat').textContent = formato(tarifa);
         });
         document.getElementById('t-iva').textContent = formato(iva);
-        document.getElementById('t-total').textContent = formato(Math.round(total * 100) / 100);
+        document.getElementById('t-total').textContent = formato(Math.round((total + 1e-7) * 100) / 100);
     }
 
     var consultas = new WeakMap();

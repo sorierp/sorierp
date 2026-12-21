@@ -43,6 +43,6 @@ function company_save(PDO $bd, string $company_id, string $typed_by, array $inpu
             return ['error' => 'No se pudo guardar. Los datos no cambiaron.'];
         }
     }
-    audit($bd, substr($typed_by, 0, 20), 'Datos de la empresa actualizados');
+    audit($bd, $typed_by, 'Datos de la empresa actualizados');
     return ['ok' => true];
 }

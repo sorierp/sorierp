@@ -40,6 +40,7 @@ switch ($screen) {
             $data['prior'] = $_POST;
         }
         $cause_year = (expense_date(field($_POST['fecha'] ?? '')) ?? new DateTimeImmutable('today'))->format('Y');
+        $data['year'] = $cause_year;
         $data += ['concepts' => array_values(array_filter(expense_concepts($bd, $cause_year), static fn($c) => $c['causa'] === 'S' && ($c['cuentas']['cause'] ?? false))), 'taxes' => expense_taxes($bd, $cause_year)];
         break;
 
@@ -72,6 +73,9 @@ switch ($screen) {
             $data['prior'] = $_POST;
         }
         $pay_year = (expense_date(field($_POST['fecha'] ?? '')) ?? new DateTimeImmutable('today'))->format('Y');
+        if ($cause === null) {
+            $data['year'] = $pay_year;
+        }
         $data += ['cause' => $cause, 'banks' => expense_banks($bd, $pay_year),
             'concepts' => array_values(array_filter(expense_concepts($bd, $pay_year), static fn($c) => $c['cuentas'] !== null && !$c['cuentas']['cause']))];
         break;

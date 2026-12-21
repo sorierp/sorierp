@@ -36,7 +36,7 @@ function price_request_save(PDO $bd, string $user, array $input): array
     if (!is_array($items) || count($items) > 50) {
         return ['error' => 'Ingrese entre 1 y 50 ítems.'];
     }
-    $products = $bd->prepare('SELECT 1 FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Codigo = ? LIMIT 1');
+    $products = $bd->prepare('SELECT T603Codigo FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Codigo = ? LIMIT 1');
     $lines = [];
     $base = 0.0;
     $vat = 0.0;
@@ -53,21 +53,30 @@ function price_request_save(PDO $bd, string $user, array $input): array
             continue;
         }
         $products->execute([$company, $code]);
+        $code = $products->fetchColumn();
         $units = decimal_pos($quantity);
         $value = money_pos($estimate === '' ? '0' : $estimate, true);
         $tax_rate = decimal_pos($rate === '' ? '0' : $rate, true);
-        if (!$products->fetchColumn() || $units === null || $units > 99999 || $value === null || $tax_rate === null || $tax_rate > 100) {
+        if ($code === false || $units === null || $units > 99999 || $value === null || $tax_rate === null || $tax_rate > 100) {
             return ['error' => 'Revise el artículo, la cantidad, el valor estimado y el IVA.'];
         }
         foreach ($quotes as $index => $quote) {
-            if ($quote !== '' && ($suppliers[$index + 1] === '' || money_pos($quote, true) === null)) {
+            if ($quote === '') {
+                continue;
+            }
+            $price = money_pos($quote, true);
+            if ($suppliers[$index + 1] === '' || $price === null) {
                 return ['error' => 'Indique un proveedor y un precio válido para cada alternativa.'];
             }
+            $quotes[$index] = num_legacy($price, 2);
         }
         $subtotal = round($units * $value, 4);
         $tax = round($subtotal * $tax_rate / 100, 2);
         $base += $subtotal;
         $vat += $tax;
+        if (round($base + $vat, 2) > MONEY_MAX) {
+            return ['error' => 'El total del documento supera ' . MONEY_LIMIT . '.'];
+        }
         $line = [$code, num_legacy($units, 4), num_legacy($value, 4), num_legacy($tax, 2), num_legacy($tax_rate, 4), ...$quotes];
         $lines[] = $line;
     }
@@ -75,10 +84,6 @@ function price_request_save(PDO $bd, string $user, array $input): array
         return ['error' => 'Ingrese entre 1 y 50 ítems.'];
     }
     $totals = [num_legacy($base, 4), num_legacy($vat, 2), num_legacy($base + $vat, 4)];
-    if (round($base + $vat, 2) > MONEY_MAX) {
-        return ['error' => 'El total del documento supera ' . MONEY_LIMIT . '.'];
-    }
-
     $year = $day->format('Y');
     $lock = number_lock($bd, 'solicitud', $company, $year);
     if ($lock === null) {
@@ -105,7 +110,7 @@ function price_request_save(PDO $bd, string $user, array $input): array
             foreach ($lines as $index => $line) {
                 $st->execute([$company, $year, $number, (string) ($index + 1), ...$line]);
             }
-            audit($bd, substr($user, 0, 20), "SOLICITUD $year-$number");
+            audit($bd, $user, "SOLICITUD $year-$number");
             return ['claves' => ['k0' => $company, 'k1' => $year, 'k2' => $number]];
         }, 'No se pudo guardar la solicitud.');
     } finally {

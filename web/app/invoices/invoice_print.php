@@ -7,6 +7,7 @@ $client = $data['cliente'];
 $res = $data['resolucion'];
 $n = static fn($v): float => (float) (trim((string) $v) === '' ? 0 : $v);
 $money = static fn(float $v): string => num_format($v, 2);
+$precise = static fn(float $v, int $minimum): string => num_format($v, abs($v - round($v, $minimum)) > 0.00000001 ? 4 : $minimum);
 $total = $n($f['T604Total']);
 $subtotal = 0.0;
 foreach ($data['lineas'] as $l) {
@@ -15,6 +16,7 @@ foreach ($data['lineas'] as $l) {
 $cancelled = ($f['T604Cancelado'] ?? 'N') === 'S';
 $due = invoice_due($f);
 $change = invoice_change($due, $received);
+$cash = invoice_pos_cash($data);
 ?>
 <!DOCTYPE html>
 <html lang="es-CO">
@@ -50,7 +52,13 @@ $change = invoice_change($due, $received);
         <dt><?= e('NIT / CC') ?></dt><dd><?= e(trim((string) $client['T12Nit'])) ?></dd>
         <?php if ($client['direccion'] !== ''): ?><dt><?= e('Dirección') ?></dt><dd><?= e($client['direccion']) ?></dd><?php endif; ?>
         <?php if ($client['telefono'] !== ''): ?><dt><?= e('Teléfono') ?></dt><dd><?= e($client['telefono']) ?></dd><?php endif; ?>
-        <dt><?= e('Forma de pago') ?></dt><dd><?= e((string) $f['forma_pago_nombre']) ?></dd>
+        <dt><?= e('Forma de pago') ?></dt><dd><?php if (!empty($data['pagos_pos'])): ?>
+            <?php foreach ($data['pagos_pos'] as $payment): ?>
+                <?= e(POS_LABELS[$payment['Fuente']] ?? $payment['Fuente']) ?> · <?= e($money((float) $payment['Valor'])) ?><br>
+            <?php endforeach; ?>
+        <?php else: ?>
+            <?= e((string) $f['forma_pago_nombre']) ?><?php if ($n($f['T604TotalFormaPago2']) > 0 && trim((string) $f['T604CodFormaPago2']) !== ''): ?> · <?= e($money($n($f['T604TotalFormaPago1']))) ?><br><?= e(trim((string) $f['forma_pago2_nombre']) ?: trim((string) $f['T604CodFormaPago2'])) ?> · <?= e($money($n($f['T604TotalFormaPago2']))) ?><?php endif; ?>
+        <?php endif; ?></dd>
         <?php if (trim((string) $f['T604FechaVence']) !== '' && trim((string) $f['T604FechaVence']) !== trim((string) $f['T604Fecha'])): ?><dt><?= e('Vence') ?></dt><dd><?= e(trim((string) $f['T604FechaVence'])) ?></dd><?php endif; ?>
         <?php if ((string) $f['vendedor_nombre'] !== ''): ?><dt><?= e('Vendedor') ?></dt><dd><?= e((string) $f['vendedor_nombre']) ?></dd><?php endif; ?>
     </dl>
@@ -60,8 +68,8 @@ $change = invoice_change($due, $received);
         <?php foreach ($data['lineas'] as $l): $line_total = $n($l['cantidad']) * $n($l['valor']) + $n($l['iva']) - $n($l['descuento']); ?>
             <tr>
                 <td><?= e(trim((string) $l['codigo'])) ?></td><td><?= e((string) $l['nombre']) ?></td>
-                <td class="num"><?= e(num_format($n($l['cantidad']), 2)) ?></td><td class="num"><?= e($money($n($l['valor']))) ?></td>
-                <td class="num"><?= e(num_format($n($l['tarifa']), 0)) ?></td><td class="num"><?= e($money($line_total)) ?></td>
+                <td class="num"><?= e($precise($n($l['cantidad']), 2)) ?></td><td class="num"><?= e($precise($n($l['valor']), 2)) ?></td>
+                <td class="num"><?= e($precise($n($l['tarifa']), 0)) ?></td><td class="num"><?= e($money($line_total)) ?></td>
             </tr>
         <?php endforeach; ?>
         </tbody>
@@ -74,8 +82,16 @@ $change = invoice_change($due, $received);
             <dt><?= e($withholding_label) ?></dt><dd><?= e($money($n($f[$withholding_field]))) ?></dd>
         <?php endif; endforeach; ?>
         <dt class="total"><?= e('Total') ?></dt><dd class="total"><?= e($money($total)) ?></dd>
+        <?php if ($n($f['bono_pagado']) > 0): ?><dt><?= e('Bono aplicado') ?></dt><dd><?= e($money($n($f['bono_pagado']))) ?></dd><?php endif; ?>
         <?php if ($due < $total): ?><dt><?= e('A pagar') ?></dt><dd><?= e($money($due)) ?></dd><?php endif; ?>
-        <?php if ($received !== null): ?>
+        <?php $tip = $data['propina_pos'] ?? null; if ($tip && $n($tip['Valor']) > 0): ?>
+            <dt><?= e('Propina voluntaria (' . (POS_LABELS[$tip['Fuente']] ?? $tip['Fuente']) . ')') ?></dt><dd><?= e($money($n($tip['Valor']))) ?></dd>
+            <dt><?= e('A pagar con propina') ?></dt><dd><?= e($money($due + $n($tip['Valor']))) ?></dd>
+        <?php endif; ?>
+        <?php if ($cash !== null): ?>
+            <dt><?= e('Recibido en efectivo') ?></dt><dd><?= e($money($cash['received'])) ?></dd>
+            <dt><?= e('Cambio') ?></dt><dd><?= e($money($cash['change'])) ?></dd>
+        <?php elseif (empty($data['pagos_pos']) && $received !== null): ?>
             <dt><?= e('Recibido') ?></dt><dd><?= e($money($received)) ?></dd>
             <?php if ($change !== null): ?><dt><?= e('Cambio') ?></dt><dd><?= e($money($change)) ?></dd><?php endif; ?>
         <?php endif; ?>

@@ -66,14 +66,17 @@ if ($invoice) {
             <div class="table-wrap">
             <table class="content-table">
                 <thead><tr>
-                    <th><?= e('Ítem') ?></th><th><?= e('Vendido') ?></th><th><?= e('Devuelto') ?></th><th><?= e('Cantidad a devolver') ?></th>
+                    <th><?= e('Ítem') ?></th><th><?= e('Bodega') ?></th><th><?= e('Valor sin IVA') ?></th>
+                    <th><?= e('Vendido') ?></th><th><?= e('Devuelto por bodega y valor') ?></th><th><?= e('Cantidad a devolver') ?></th>
                 </tr></thead>
                 <tbody>
                 <?php foreach ($lines as $l): ?>
                     <tr>
                         <td><?= e(trim((string) $l['codigo_articulo']) . ' ' . trim((string) $l['nombre'])) ?></td>
+                        <td><?= e($l['bodega'] === '' ? '00' : $l['bodega']) ?></td>
+                        <td><?= e(num_format((float) $l['valor'], 4)) ?></td>
                         <td><?= e(value_format((string) (float) $l['cantidad'], 'dinero')) ?></td>
-                        <td><?= e(value_format((string) (float) $l['devuelto'], 'dinero')) ?></td>
+                        <td><?= e(value_format((string) (float) $l['devuelto_grupo'], 'dinero')) ?></td>
                         <td><input type="number" name="cantidad[<?= e(trim((string) $l['linea_no'])) ?>]" value="<?= e((string) ($o['cantidad'][trim((string) $l['linea_no'])] ?? '')) ?>" min="0" step="any"></td>
                     </tr>
                 <?php endforeach; ?>

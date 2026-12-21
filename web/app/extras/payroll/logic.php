@@ -112,7 +112,7 @@ function payroll_saveperiod(PDO $bd, string $user, array $e): array
                 T138LiquidaNavidad, T138LiquidaServicios, T138LiquidaVacaciones, T138LiquidaDefinitiva, T138Bloqueado)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 ->execute([$company, $code, $full_name, $start, $finish, $periodic, $kinds['navidad'], $kinds['servicios'], $kinds['vacaciones'], $kinds['definitiva'], $locked]);
-            audit($bd, substr($user, 0, 20), 'NOMINA PERIODO ' . $code, '1');
+            audit($bd, $user, 'NOMINA PERIODO ' . $code, '1');
             return ['ok' => 'El período ' . $code . ' quedó creado.', 'codigo' => $code];
         }
         $current = payroll_readperiod($bd, $code);
@@ -128,7 +128,7 @@ function payroll_saveperiod(PDO $bd, string $user, array $e): array
         $bd->prepare('UPDATE T138PERIODO SET T138Nombre = ?, T138FechaIni = ?, T138FechaFin = ?, T138LiquidaPeriodico = ?, T138LiquidaNavidad = ?,
                       T138LiquidaServicios = ?, T138LiquidaVacaciones = ?, T138LiquidaDefinitiva = ?, T138Bloqueado = ? WHERE T138CodEmpresa = ? AND T138Codigo = ?')
             ->execute([$full_name, $start, $finish, $periodic, $kinds['navidad'], $kinds['servicios'], $kinds['vacaciones'], $kinds['definitiva'], $locked, $company, $code]);
-        audit($bd, substr($user, 0, 20), 'NOMINA PERIODO ' . $code);
+        audit($bd, $user, 'NOMINA PERIODO ' . $code);
         return ['ok' => 'El período ' . $code . ' quedó guardado.', 'codigo' => $code];
     } finally {
         payroll_unlock($bd);
@@ -173,7 +173,7 @@ function payroll_genperiods(PDO $bd, string $user, string $year, string $type): 
         foreach ($rows as $i => [$full_name, $d1, $d2]) {
             $ins->execute([$company, (string) ($next + $i), $full_name, $d1->format('d/m/Y'), $d2->format('d/m/Y')]);
         }
-        audit($bd, substr($user, 0, 20), 'NOMINA PERIODOS ' . $year, '1');
+        audit($bd, $user, 'NOMINA PERIODOS ' . $year, '1');
         $bd->commit();
         return ['ok' => 'Se crearon ' . count($rows) . ' períodos de ' . $year . ' (códigos ' . $next . ' a ' . ($next + count($rows) - 1) . ').'];
     } catch (Throwable $ex) {
@@ -351,9 +351,10 @@ function payroll_evalformula(array $a, callable $value, ?callable $sum = null): 
         case 'if':
             $x = $ev($a[2]);
             $y = $ev($a[3]);
+            $comparison = abs($x - $y) < 0.000001 ? 0 : ($x <=> $y);
             $ok = match ($a[1]) {
-                '>' => $x > $y, '<' => $x < $y, '=' => abs($x - $y) < 0.000001,
-                '>=' => $x >= $y, '<=' => $x <= $y, default => abs($x - $y) >= 0.000001,
+                '>' => $comparison > 0, '<' => $comparison < 0, '=' => $comparison === 0,
+                '>=' => $comparison >= 0, '<=' => $comparison <= 0, default => $comparison !== 0,
             };
             return $ev($ok ? $a[4] : $a[5]);
         default:
@@ -485,14 +486,14 @@ function payroll_saveitem(PDO $bd, string $user, array $e): array
                 T137LiquidaNavidad, T137LiquidaVacaciones, T137LiquidaDefinitiva, T137LiquidaServicios, T137CertIngresos, T137NominaElec, T137CodEmpresa, T137Codigo)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '-1', '-1', ?, ?)")
                 ->execute([...$fields, $company, $code]);
-            audit($bd, substr($user, 0, 20), 'NOMINA CONCEPTO ' . $code, '1');
+            audit($bd, $user, 'NOMINA CONCEPTO ' . $code, '1');
         } else {
             $bd->prepare('UPDATE T137CONCEPTONOMINA SET T137Nombre = ?, T137Tipo = ?, T137Valor = ?, T137Formula = ?, T137Devengado = ?, T137Deducido = ?,
                 T137NitBeneficiario = ?, T137LiquidaPeriodico = ?, T137Otro = ?, T137Imprimir = ?, T137DiaLiquidacion = ?, T137UnicaFecha = ?,
                 T137Reporte = ?, T137Ugpp = ?, T137Planilla = ?, T137LiquidaNavidad = ?, T137LiquidaVacaciones = ?, T137LiquidaDefinitiva = ?, T137LiquidaServicios = ?
                 WHERE T137CodEmpresa = ? AND T137Codigo = ?')
                 ->execute([...$fields, $company, $map[payroll_code($code)]['T137Codigo']]);
-            audit($bd, substr($user, 0, 20), 'NOMINA CONCEPTO ' . $code);
+            audit($bd, $user, 'NOMINA CONCEPTO ' . $code);
         }
         return ['ok' => 'El concepto ' . $code . ' quedó guardado.', 'codigo' => $code];
     } finally {
@@ -511,6 +512,16 @@ function payroll_staff(PDO $bd, string $tax_id = ''): array
     $st = $bd->prepare($sql);
     $st->execute($tax_id === '' ? [company_code($bd)] : [company_code($bd), $tax_id]);
     return $st->fetchAll();
+}
+
+// Is the employee settled in the period? Not if hired after it ends or retired before it starts (retiring inside it still settles).
+// A retirement date of 01/01/1900 means "none".
+function payroll_inperiod(array $f, DateTimeImmutable $start, DateTimeImmutable $finish): bool
+{
+    $since = payroll_date(trim((string) $f['T136FechaIngreso']));
+    $left = payroll_date(trim((string) $f['T136FechaRetiro']));
+    $retired = $left !== null && $left->format('d/m/Y') !== PAYROLL_NODATE && $left < $start;
+    return !$retired && ($since === null || $since <= $finish);
 }
 
 // Does a concept apply to the period? It must be marked for a kind of settlement the period runs (periodic, Christmas bonus,
@@ -665,11 +676,9 @@ function payroll_settle(PDO $bd, string $user, string $code, string $tax_id): ar
         if (!$staff) {
             return ['error' => $tax_id === '' ? 'No hay funcionarios activos.' : 'El funcionario no existe o no está activo.'];
         }
-        // Someone hired after the period ends is not paid for it; what was settled for them before is removed
-        $hired = array_filter($staff, static function (array $f) use ($finish): bool {
-            $since = payroll_date(trim((string) $f['T136FechaIngreso']));
-            return $since === null || $since <= $finish;
-        });
+        // Someone hired after the period ends, or retired before it starts, is not paid for it; what was settled for them before is removed.
+        // A retirement on 01/01/1900 means "none". Retiring inside the period still settles.
+        $hired = array_filter($staff, static fn(array $f): bool => payroll_inperiod($f, $start, $finish));
         $later = count($staff) - count($hired);
         $map = payroll_items($bd);
         $periodics = array_filter($map, static fn(array $c): bool => payroll_itemapplies($c, $p, $start, $finish));
@@ -745,10 +754,10 @@ function payroll_settle(PDO $bd, string $user, string $code, string $tax_id): ar
         foreach ($rows as $row) {
             $ins->execute($row);
         }
-        audit($bd, substr($user, 0, 20), 'NOMINA LIQUIDACION ' . $p['T138Codigo']);
+        audit($bd, $user, 'NOMINA LIQUIDACION ' . $p['T138Codigo']);
         $bd->commit();
         return ['ok' => 'Se liquidó el período ' . $p['T138Codigo'] . ': ' . count($hired) . ' funcionario(s), ' . count($rows) . ' línea(s).'
-            . ($later ? ' Fuera por ingresar después del período: ' . $later . '.' : '')];
+            . ($later ? ' Fuera por ingresar después o retirarse antes del período: ' . $later . '.' : '')];
     } catch (Throwable $ex) {
         if ($bd->inTransaction()) {
             $bd->rollBack();
@@ -893,7 +902,7 @@ function payroll_saveaccounts(PDO $bd, string $user, string $year, string $conce
                 $row['account'], $row['tax_id'] ?: ' ', $details[$row['id']] ?? trim((string) $c['T137Nombre']),
                 $row['side'] === 'debito' ? $expression : '0', $row['side'] === 'credito' ? $expression : '0']);
         }
-        audit($bd, substr($user, 0, 20), 'NOMINA CONTABLE ' . $year . '-' . $c['T137Codigo']);
+        audit($bd, $user, 'NOMINA CONTABLE ' . $year . '-' . $c['T137Codigo']);
         $bd->commit();
     } catch (Throwable $ex) {
         $bd->rollBack();
@@ -949,6 +958,7 @@ function payroll_post(PDO $bd, string $user, string $code): array
         $without = [];
         $total = 0;
         $params = [];
+        $staff = [];
         foreach ($settle as $l) {
             $code_text = payroll_code($l['T140CodConcepto']);
             $params[$code_text] ??= payroll_readaccounts($bd, $year, (string) ($map[$code_text]['T137Codigo'] ?? $code_text));
@@ -986,6 +996,13 @@ function payroll_post(PDO $bd, string $user, string $code): array
                     $var === '' => '',
                     default => trim((string) $l['T140NitBeneficiario']),
                 };
+                if (isset(PAYROLL_PAYEES[$var]) && $var !== trim((string) ($map[$code_text]['T137NitBeneficiario'] ?? ''))) {
+                    $staff[$l['T140Nit']] ??= payroll_readstaff($bd, $l['T140Nit']) ?? [];
+                    $tax_id = trim((string) ($staff[$l['T140Nit']][PAYROLL_PAYEES[$var][1]] ?? ''));
+                    if ($tax_id === '') {
+                        throw new PayrollError('Al funcionario ' . $l['T140Nit'] . ' le falta asignar ' . strtolower(PAYROLL_PAYEES[$var][0]) . '.');
+                    }
+                }
                 $account->execute([$company, $year, $acct_code]);
                 $flag = $account->fetchColumn();
                 if ($flag === false) {
@@ -1015,7 +1032,7 @@ function payroll_post(PDO $bd, string $user, string $code): array
                 'center' => ' ', 'detail' => text_cut($detail, 100)];
         }
         post_document($bd, $company, $year, PAYROLL_DOCTYPE, $number, $date, 'NOMINA', text_cut('Causación nómina ' . trim((string) $p['T138Nombre']), 255), num_legacy($total / 100, 2), $rows, 1);
-        audit($bd, substr($user, 0, 20), 'NOMINA CONTABILIZA ' . $year . '-' . PAYROLL_DOCTYPE . '-' . $number);
+        audit($bd, $user, 'NOMINA CONTABILIZA ' . $year . '-' . PAYROLL_DOCTYPE . '-' . $number);
         $bd->commit();
         return ['ok' => 'Contabilizado el documento ' . PAYROLL_DOCTYPE . '-' . $number . ' de ' . $year . ' por ' . number_format($total / 100, 2, ',', '.') . '.'
             . ($without ? ' Sin parametrización contable (no se contabilizaron): ' . implode(', ', $without) . '.' : '')];
@@ -1151,11 +1168,11 @@ function payroll_savestaff(PDO $bd, string $user, array $e, bool $fresh_item): a
         }
         $bd->prepare('INSERT INTO T136HOJAVIDA (' . implode(', ', array_keys($row)) . ') VALUES (' . implode(', ', array_fill(0, count($row), '?')) . ')')
             ->execute(array_values($row));
-        audit($bd, substr($user, 0, 20), 'NOMINA FUNCIONARIO ' . $tax_id, '1');
+        audit($bd, $user, 'NOMINA FUNCIONARIO ' . $tax_id, '1');
     } else {
         $bd->prepare('UPDATE T136HOJAVIDA SET ' . implode(' = ?, ', array_keys($fields)) . ' = ? WHERE T136CodEmpresa = ? AND T136Nit = ?')
             ->execute([...array_values($fields), $company, $tax_id]);
-        audit($bd, substr($user, 0, 20), 'NOMINA FUNCIONARIO ' . $tax_id);
+        audit($bd, $user, 'NOMINA FUNCIONARIO ' . $tax_id);
     }
     return ['ok' => 'El funcionario ' . $tax_id . ' quedó guardado.', 'nit' => $tax_id];
 }
@@ -1191,15 +1208,18 @@ function payroll_savefixed(PDO $bd, string $user, string $tax_id, string $concep
         return ['error' => 'El valor debe ser cero o desde 0,01.'];
     }
     $value = $value === null ? null : num_legacy(decimal_pos($value, true), 2);
-    $bd->prepare('DELETE FROM T143CONFIGURAFUNCIONARIO WHERE T143CodEmpresa = ? AND T143Nit = ? AND T143CodConcepto = ?')->execute([$company, $tax_id, $c['T137Codigo']]);
-    if ($value === null) {
-        audit($bd, substr($user, 0, 20), 'NOMINA CONFIGURACION ' . $tax_id . '-' . $c['T137Codigo'], '3');
-        return ['ok' => 'La configuración fija quedó quitada.'];
-    }
-    $bd->prepare("INSERT INTO T143CONFIGURAFUNCIONARIO (T143CodEmpresa, T143Nit, T143CodConcepto, T143Valor, T143Cuotas) VALUES (?, ?, ?, ?, '0')")
-        ->execute([$company, $tax_id, $c['T137Codigo'], $value]);
-    audit($bd, substr($user, 0, 20), 'NOMINA CONFIGURACION ' . $tax_id . '-' . $c['T137Codigo']);
-    return ['ok' => 'La configuración fija quedó guardada.'];
+    // Delete and insert go together: if the insert fails the old setting stays
+    return in_transaction($bd, function () use ($bd, $user, $company, $tax_id, $c, $value) {
+        $bd->prepare('DELETE FROM T143CONFIGURAFUNCIONARIO WHERE T143CodEmpresa = ? AND T143Nit = ? AND T143CodConcepto = ?')->execute([$company, $tax_id, $c['T137Codigo']]);
+        if ($value === null) {
+            audit($bd, $user, 'NOMINA CONFIGURACION ' . $tax_id . '-' . $c['T137Codigo'], '3');
+            return ['ok' => 'La configuración fija quedó quitada.'];
+        }
+        $bd->prepare("INSERT INTO T143CONFIGURAFUNCIONARIO (T143CodEmpresa, T143Nit, T143CodConcepto, T143Valor, T143Cuotas) VALUES (?, ?, ?, ?, '0')")
+            ->execute([$company, $tax_id, $c['T137Codigo'], $value]);
+        audit($bd, $user, 'NOMINA CONFIGURACION ' . $tax_id . '-' . $c['T137Codigo']);
+        return ['ok' => 'La configuración fija quedó guardada.'];
+    }, 'No se pudo guardar la configuración.');
 }
 
 // Novelties of a period (T139), with employee and concept names
@@ -1250,12 +1270,12 @@ function payroll_savenovelty(PDO $bd, string $user, string $period_row, string $
             $bd->prepare('DELETE FROM T139NOVEDAD WHERE T139CodEmpresa = ? AND T139Nit = ? AND T139CodPeriodo = ? AND T139CodConcepto = ?')
                 ->execute([$company, $tax_id, $p['T138Codigo'], $c['T137Codigo']]);
             if ($value === null) {
-                audit($bd, substr($user, 0, 20), 'NOMINA NOVEDAD ' . $p['T138Codigo'] . '-' . $tax_id . '-' . $c['T137Codigo'], '3');
+                audit($bd, $user, 'NOMINA NOVEDAD ' . $p['T138Codigo'] . '-' . $tax_id . '-' . $c['T137Codigo'], '3');
                 return ['ok' => 'La novedad quedó quitada. Vuelva a liquidar para aplicarla.'];
             }
             $bd->prepare('INSERT INTO T139NOVEDAD (T139CodEmpresa, T139Nit, T139CodPeriodo, T139CodConcepto, T139Valor, T139Observacion) VALUES (?, ?, ?, ?, ?, ?)')
                 ->execute([$company, $tax_id, $p['T138Codigo'], $c['T137Codigo'], $value, $obs]);
-            audit($bd, substr($user, 0, 20), 'NOMINA NOVEDAD ' . $p['T138Codigo'] . '-' . $tax_id . '-' . $c['T137Codigo']);
+            audit($bd, $user, 'NOMINA NOVEDAD ' . $p['T138Codigo'] . '-' . $tax_id . '-' . $c['T137Codigo']);
             return ['ok' => 'La novedad quedó guardada. Vuelva a liquidar para aplicarla.'];
         }, 'No se pudo guardar la novedad.');
     } finally {

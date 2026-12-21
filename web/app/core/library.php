@@ -48,7 +48,7 @@ function env(): array
     }
     $environment = [];
     foreach ($lines as $line) {
-        if ($line === '' || $line[0] === '#') {
+        if (preg_match('/^[[:space:]]*(?:#|$)/D', $line)) {
             continue;
         }
         if (!preg_match('/^([A-Z][A-Z0-9_]*)=(.*)$/', $line, $m)
@@ -228,7 +228,7 @@ function login(string $user, string $clave): ?string
     $st->execute([$user]);
     $row = $st->fetch();
     // Check against a dummy password when the user does not exist, to equalize timing
-    $pass_hash = $row['clave_hash'] ?? '$2y$10$mmQNATPIXh/msWUnvSlKBu90zEJwbFJDiWk02rSWpXMj.P2bckjca';
+    $pass_hash = $row['clave_hash'] ?? '$argon2id$v=19$m=65536,t=4,p=1$TzZUeHJsVlk5cGEwZWJvWQ$0aJ1+IIhmzQHrMYE2g756/O6t2fhPwTquVDOmASvxFk';
     $ok = password_verify($clave, $pass_hash) && $row;
     if ($ok && $row['cliente_id'] !== null && !(int) $row['cliente_activo']) {
         $ok = false;
@@ -265,6 +265,20 @@ function session_require(): array
         redirect('/ingresar');
     }
     return $u;
+}
+
+// Imported payments may lack a tax ID. Use the linked causes only if they all agree.
+function expense_payment_nit_sql(): string
+{
+    return "COALESCE(NULLIF(TRIM(g.T129Nit), ''), (
+        SELECT CASE WHEN COUNT(*) = COUNT(NULLIF(TRIM(h.T125Nit), ''))
+                     AND COUNT(DISTINCT TRIM(h.T125Nit)) = 1 THEN MIN(TRIM(h.T125Nit)) END
+        FROM T130PAGOCAUSACION p LEFT JOIN T125CAUSACION h
+          ON h.T125CodEmpresa = p.T130CodEmpresa AND h.T125Agno = p.T130AgnoCausacion
+         AND h.T125Numero = p.T130NumCausacion AND h.T125Prefijo = p.T130PrefijoCausa
+        WHERE p.T130CodEmpresa = g.T129CodEmpresa AND p.T130Agno = g.T129Agno
+          AND p.T130Numero = g.T129Numero AND p.T130Prefijo = g.T129TipoDoc
+    ))";
 }
 
 // SQL expression with the full name of a third party, from an alias of T12TERCERO
@@ -318,6 +332,71 @@ function num_format(float|int $n, int $decimals = 0): string
     return number_format($n, $decimals, ',', '.');
 }
 
+function list_conditions(array $screen, bool $is_invoice, string $q, array $input): array
+{
+    $sort_options = $is_invoice ? invoice_list_order() : [];
+    $conditions = [];
+    $args = [];
+    if ($is_invoice && preg_match('/^([a-z0-9]{1,5})-([0-9]{1,10})$/iD', $q, $invoice_reference)) {
+        $conditions[] = 'f.T604Prefijo = ? AND f.T604NumFactura = ?';
+        $args = [$invoice_reference[1], $invoice_reference[2]];
+    } elseif ($q !== '' && $screen['busqueda']) {
+        $like = '%' . addcslashes($q, '%_\\') . '%';
+        $conditions[] = '(' . implode(' OR ', array_map(static fn($e) => "$e LIKE ?", $screen['busqueda'])) . ')';
+        $args = array_fill(0, count($screen['busqueda']), $like);
+    }
+    // Optional filter chosen from a fixed list; its SQL comes from the view definition
+    $filter = $screen['filtro'] ?? null;
+    $f = is_string($input['f'] ?? null) ? $input['f'] : '';
+    if ($filter && isset($filter['opciones_lista'][$f])) {
+        $conditions[] = $filter['opciones_lista'][$f][1];
+    } else {
+        $f = '';
+    }
+    $dates = [];
+    $date_error = false;
+    if ($is_invoice) {
+        foreach (['desde' => '>=', 'hasta' => '<='] as $key => $operator) {
+            $value = $input[$key] ?? '';
+            if ($value === '') {
+                continue;
+            }
+            if (!is_string($value) || !report_date($value)) {
+                $date_error = true;
+                continue;
+            }
+            $dates[$key] = $value;
+            $conditions[] = $sort_options['fecha'] . " $operator ?";
+            $args[] = $value;
+        }
+        $date_error = $date_error || (isset($dates['desde'], $dates['hasta']) && $dates['desde'] > $dates['hasta']);
+        if ($date_error) {
+            $conditions[] = '1 = 0';
+        }
+    }
+    $extra = [];
+    if ($is_invoice) {
+        $invoice_filters = [
+            'tercero' => 'f.T604CodTercero = ?',
+            'forma' => 'f.T604CodFormaPago = ?',
+            'vendedor' => 'f.T604Vendedor = ?',
+            'min' => $sort_options['total'] . ' >= ?',
+            'max' => $sort_options['total'] . ' <= ?',
+        ];
+        foreach ($invoice_filters as $key => $condition) {
+            $value = $input[$key] ?? '';
+            if (!is_string($value) || $value === '' || (($key === 'min' || $key === 'max') && !is_numeric($value))) {
+                continue;
+            }
+            $extra[$key] = $value;
+            $conditions[] = $condition;
+            $args[] = $value;
+        }
+    }
+    $where = $conditions ? 'WHERE ' . implode(' AND ', $conditions) : '';
+    return [$where, $args, $f, $dates, $extra, $date_error];
+}
+
 function invoice_list_order(): array
 {
     return [
@@ -352,11 +431,11 @@ function contact_suggest(): string
     return '<datalist id="lista-tercero"></datalist><script src="/resources/suggest.js?v=' . (int) @filemtime(__DIR__ . '/../../public/resources/suggest.js') . '"></script>';
 }
 
-function view(string $name, array $vars = []): void
+function view(string $template_path, array $vars = []): void
 {
     extract($vars, EXTR_SKIP);
     ob_start();
-    require __DIR__ . '/../' . $name . '.php';
+    require __DIR__ . '/../' . $template_path . '.php';
     $content = ob_get_clean();
     require __DIR__ . '/design.php';
 }

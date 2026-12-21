@@ -4,7 +4,7 @@
 $pk = $screen['pk'];
 $vals = [];
 foreach ($pk as $i => $_) {
-    $vals[] = (string) ($_GET["k$i"] ?? '');
+    $vals[] = is_scalar($_GET["k$i"] ?? '') ? (string) ($_GET["k$i"] ?? '') : '';
 }
 
 $sel = ["{$screen['alias']}.*"];
@@ -24,21 +24,23 @@ $all_rows = isset($_GET['todas_filas']);
 $row_limit = setting('DETAIL_ROWS', 500);
 $back_url = '/modulo/' . $module['id'];
 $is_invoice = $module['id'] === 'facturas';
+$page = $_GET['p'] ?? '';
+$search = $_GET['q'] ?? '';
+$state = $_GET['f'] ?? '';
+$back_filters = [
+    'p' => is_string($page) && ctype_digit($page) && (int) $page > 1 ? (int) $page : null,
+    'q' => is_string($search) && $search !== '' ? $search : null,
+    'f' => is_string($state) && isset($screen['filtro']['opciones_lista'][$state]) ? $state : null,
+];
 if ($is_invoice) {
-    $page = $_GET['p'] ?? '';
-    $search = $_GET['q'] ?? '';
     $sort = $_GET['orden'] ?? '';
     $direction = $_GET['dir'] ?? '';
     $size = $_GET['por'] ?? '';
     $from = $_GET['desde'] ?? '';
     $to = $_GET['hasta'] ?? '';
-    $state = $_GET['f'] ?? '';
-    $back_filters = [
-        'p' => is_string($page) && ctype_digit($page) && (int) $page > 1 ? (int) $page : null,
-        'q' => is_string($search) && $search !== '' ? $search : null,
+    $back_filters += [
         'desde' => is_string($from) && report_date($from) ? $from : null,
         'hasta' => is_string($to) && report_date($to) ? $to : null,
-        'f' => is_string($state) && isset($screen['filtro']['opciones_lista'][$state]) ? $state : null,
         'orden' => is_string($sort) && isset(invoice_list_order()[$sort]) ? $sort : null,
         'dir' => in_array($direction, ['asc', 'desc'], true) ? $direction : null,
         'por' => in_array($size, ['25', '50', '100'], true) ? $size : null,
@@ -49,15 +51,8 @@ if ($is_invoice) {
             $back_filters[$key] = $value;
         }
     }
-} elseif ($module['id'] === 'productos') {
-    $page = $_GET['p'] ?? '';
-    $search = $_GET['q'] ?? '';
-    $back_filters = [
-        'p' => is_string($page) && ctype_digit($page) && (int) $page > 1 ? (int) $page : null,
-        'q' => is_string($search) && $search !== '' ? $search : null,
-    ];
 }
-$back_query = http_build_query($back_filters ?? []);
+$back_query = http_build_query($back_filters);
 if ($back_query !== '') {
     $back_url .= '?' . $back_query;
 }
@@ -220,7 +215,7 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $
         <p><a class="btn-small" href="/modulo/facturas/nuevo?cotizacion=<?= e(rawurlencode((string) $vals[1] . '-' . (string) $vals[2])) ?>"><i class="fas fa-file-invoice"></i> <?= e('Facturar esta cotización') ?></a></p>
     <?php endif; ?>
 
-    <?php $delete_cfg = $screen['eliminar_cfg'] ?? null; if ($delete_cfg && perm($module['id'], 'grabar')): ?>
+    <?php $delete_cfg = $screen['eliminar_cfg'] ?? null; if ($delete_cfg && perm($module['id'], 'borrar')): ?>
         <form method="post" action="<?= e($delete_cfg['ruta']) ?>" data-confirmar="<?= e($delete_cfg['confirmar']) ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
             <?php foreach (array_keys($pk) as $i): ?>

@@ -31,7 +31,7 @@ if ($route === '/pos/mesa' && $method === 'GET') {
 
 if ($route === '/pos/buscar' && $method === 'GET') {
     $options = doc_line_options($bd);
-    $q = trim((string) ($_GET['q'] ?? ''));
+    $q = field($_GET['q'] ?? '');
     // Another price list only for who may choose it on an invoice
     $list = field($_GET['lista'] ?? '');
     if (!perm('facturas', 'lista') || !in_array($list, array_column($options['listas'], 'codigo'), true)) {
@@ -76,7 +76,7 @@ if ($route === '/pos/logo' && $method === 'GET') {
 // The customer of the sale: the name of the exact document typed, and suggestions while typing
 if ($route === '/pos/cliente' && $method === 'GET') {
     $writes || fail(403, 'Prohibido');
-    $q = trim((string) ($_GET['q'] ?? ''));
+    $q = field($_GET['q'] ?? '');
     $st = $bd->prepare('SELECT ' . contact_name('t') . ' FROM T12TERCERO t WHERE t.T12CodEmpresa = ? AND t.T12Nit = ?');
     $st->execute([company_code($bd), $q]);
     $name = $st->fetchColumn();
@@ -174,6 +174,7 @@ if ($post) {
         case '/pos/categorias':
             $action = field($_POST['accion'] ?? '');
             $category = field($_POST['categoria'] ?? '');
+            !in_array($action, ['vaciar', 'borrar'], true) || perm('pos', 'borrar') || fail(403, 'Prohibido');
             $r = match ($action) {
                 'crear' => pos_category_create($bd, $cashier, field($_POST['nombre'] ?? '')),
                 'vaciar' => pos_category_clear($bd, $cashier, $category, false),

@@ -41,7 +41,7 @@ function payroll_advance_config_save(PDO $bd, string $user, string $type, string
     }
     $bd->prepare('REPLACE INTO SORI_NOMINA_VALE_CONFIG (Empresa, TipoDoc, Cuenta, Concepto) VALUES (?, ?, ?, ?)')
         ->execute([company_code($bd), $type, $account, $concept]);
-    audit($bd, substr($user, 0, 20), 'NOMINA VALE CONFIGURACION');
+    audit($bd, $user, 'NOMINA VALE CONFIGURACION');
     return ['ok' => 'La configuración de los vales quedó guardada.'];
 }
 
@@ -129,8 +129,7 @@ function payroll_advance_create(PDO $bd, string $user, array $e): array
             throw new PayrollError('El concepto de los vales no se liquida en ese período.');
         }
         $staff = payroll_staff($bd, $tax_id)[0] ?? null;
-        $since = $staff ? payroll_date(trim((string) $staff['T136FechaIngreso'])) : null;
-        if ($tax_id === '' || $staff === null || ($since !== null && $since > $finish) || payroll_payee($concept, $staff) === null) {
+        if ($tax_id === '' || $staff === null || !payroll_inperiod($staff, $start, $finish) || payroll_payee($concept, $staff) === null) {
             throw new PayrollError('El funcionario no se liquida en ese período.');
         }
         $concept_code = (string) $concept['T137Codigo'];
@@ -161,10 +160,10 @@ function payroll_advance_create(PDO $bd, string $user, array $e): array
         ], 1);
         $bd->prepare("INSERT INTO SORI_NOMINA_VALE (Empresa, Numero, Fecha, Nit, Periodo, Concepto, Valor, Motivo, Agno, TipoDoc, Documento, Anulado, Usuario)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'N', ?)")
-            ->execute([$company, $number, $date, $tax_id, $p['T138Codigo'], $concept_code, $text, $reason, $year, $type, $document, substr($user, 0, 20)]);
+            ->execute([$company, $number, $date, $tax_id, $p['T138Codigo'], $concept_code, $text, $reason, $year, $type, $document, $user]);
         $total = payroll_advance_novelty($bd, $p['T138Codigo'], $tax_id, $concept_code) + $value;
         payroll_advance_set_novelty($bd, $p['T138Codigo'], $tax_id, $concept_code, $total);
-        audit($bd, substr($user, 0, 20), 'NOMINA VALE ' . $number);
+        audit($bd, $user, 'NOMINA VALE ' . $number);
         $bd->commit();
         return ['ok' => 'Vale ' . $number . ' guardado. Descuento del período: ' . number_format($total, 2, ',', '.') . '. Vuelva a liquidar para aplicarlo.', 'numero' => $number];
     } catch (PayrollError | DocError $ex) {
@@ -204,7 +203,7 @@ function payroll_advance_annul(PDO $bd, string $user, string $number): array
         $bd->prepare("UPDATE SORI_NOMINA_VALE SET Anulado = 'S' WHERE Empresa = ? AND Numero = ?")->execute([$company, $number]);
         $total = payroll_advance_novelty($bd, $p['T138Codigo'], $v['Nit'], $v['Concepto']) - (float) $v['Valor'];
         payroll_advance_set_novelty($bd, $p['T138Codigo'], $v['Nit'], $v['Concepto'], $total);
-        audit($bd, substr($user, 0, 20), 'ANULACION NOMINA VALE ' . $number, '3');
+        audit($bd, $user, 'ANULACION NOMINA VALE ' . $number, '3');
         $bd->commit();
         return ['ok' => 'El vale ' . $number . ' quedó anulado. Vuelva a liquidar el período.'];
     } catch (PayrollError $ex) {
@@ -242,10 +241,15 @@ function payroll_advance_holds(PDO $bd, string $period, string $tax_id, string $
 function payroll_advance_pending(PDO $bd, string $period): bool
 {
     $company = company_code($bd);
+    $p = payroll_readperiod($bd, $period);
+    $start = $p ? payroll_date(trim((string) $p['T138FechaIni'])) : null;
+    $finish = $p ? payroll_date(trim((string) $p['T138FechaFin'])) : null;
     $st = $bd->prepare('SELECT DISTINCT Nit, Concepto FROM SORI_NOMINA_VALE WHERE Empresa = ? AND Periodo = ?');
     $st->execute([$company, $period]);
     foreach ($st->fetchAll() as $v) {
-        if (!payroll_staff($bd, $v['Nit'])) {
+        $f = payroll_staff($bd, $v['Nit'])[0] ?? null;
+        // Someone the settlement leaves out cannot have a pending voucher
+        if ($f === null || ($start !== null && $finish !== null && !payroll_inperiod($f, $start, $finish))) {
             continue;
         }
         $novelty = payroll_num((string) payroll_one($bd, 'SELECT T139Valor FROM T139NOVEDAD WHERE T139CodEmpresa = ? AND T139CodPeriodo = ? AND T139Nit = ? AND T139CodConcepto = ?',

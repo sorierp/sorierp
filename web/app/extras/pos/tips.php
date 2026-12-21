@@ -77,13 +77,6 @@ function pos_tip_cancel(PDO $bd, string $prefix, string $number): void
     $bd->prepare('DELETE FROM SORI_POS_PROPINA WHERE Empresa = ? AND Prefijo = ? AND Factura = ?')->execute([$company_id, $prefix, $number]);
 }
 
-function pos_tip_of(PDO $bd, string $prefix, string $number): ?array
-{
-    $st = $bd->prepare('SELECT Fuente, Valor FROM SORI_POS_PROPINA WHERE Empresa = ? AND Prefijo = ? AND Factura = ?');
-    $st->execute([company_code($bd), $prefix, $number]);
-    return $st->fetch() ?: null;
-}
-
 // Tips of a shift: cash and other sources
 function pos_shift_tips(PDO $bd, string $shift): array
 {

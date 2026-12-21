@@ -63,7 +63,7 @@ function pos_layaway_movement(PDO $bd, string $user, array $layaway, array $shif
     $st->execute([company_code($bd), $layaway['Numero']]);
     $bd->prepare('INSERT INTO SORI_POS_ABONO (Empresa, Apartado, Consecutivo, Turno, Fecha, Hora, Fuente, Valor, Agno, TipoDoc, Documento, Usuario) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         ->execute([company_code($bd), $layaway['Numero'], (string) $st->fetchColumn(), $shift['Numero'], date('d/m/Y'), date('H:i:s'), $source,
-            num_legacy($value, 2), $year, $type, $document, substr($user, 0, 20)]);
+            num_legacy($value, 2), $year, $type, $document, $user]);
 }
 
 function pos_layaway_paid(PDO $bd, string $number): float
@@ -160,7 +160,7 @@ function pos_layaway_create(PDO $bd, string $user, array $items, string $custome
         $number = (string) $st->fetchColumn();
         $layaway = ['Numero' => $number, 'Cliente' => $v['nit'], 'Cuenta' => $account];
         $bd->prepare("INSERT INTO SORI_POS_APARTADO (Empresa, Numero, Fecha, Hora, Cliente, Vendedor, Total, Cuenta, Estado, Usuario) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'A', ?)")
-            ->execute([$company_id, $number, date('d/m/Y'), date('H:i:s'), $v['nit'], $seller, num_legacy($total, 2), $account, substr($user, 0, 20)]);
+            ->execute([$company_id, $number, date('d/m/Y'), date('H:i:s'), $v['nit'], $seller, num_legacy($total, 2), $account, $user]);
         $row = $bd->prepare('INSERT INTO SORI_POS_APARTADO_LINEA (Empresa, Numero, Consecutivo, Concepto, Bodega, Lista, Cantidad, Precio, Descuento) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($v['articulos'] as $i => $it) {
             $row->execute([$company_id, $number, (string) ($i + 1), $it['codigo_articulo'], $it['bodega'], $it['lista'],

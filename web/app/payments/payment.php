@@ -81,6 +81,7 @@ function payment_post(PDO $bd, string $company_id, string $tax_id, array $f, str
 function payment_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
+    $audit_user = $typed_by;
     $typed_by = substr($typed_by, 0, 20);
     $doc_prefix = field($input['prefijo'] ?? '');
     $invoice_num = field($input['numero'] ?? '');
@@ -109,9 +110,8 @@ function payment_save(PDO $bd, string $typed_by, array $input): array
     if ($d > new DateTimeImmutable('today')) {
         return ['error' => 'La fecha no puede ser futura.'];
     }
-    $raw_value = field($input['valor'] ?? '');
-    $value = preg_match('/^\d{1,12}(\.\d+)?$/D', $raw_value) ? round((float) $raw_value, 2) : 0.0;
-    if ($value < 0.01) {
+    $value = money_pos(field($input['valor'] ?? ''));
+    if ($value === null) {
         return ['error' => 'Valor no válido.'];
     }
 
@@ -180,7 +180,7 @@ function payment_save(PDO $bd, string $typed_by, array $input): array
             ->execute([num_legacy((float) trim((string) $f['pagado']) + $value, 2), $company_id, $doc_prefix, $invoice_num]);
 
         $notice = $online ? payment_post($bd, $company_id, $f['tercero'], $f, $num, $payment_prefix, $account, $d, $value) : null;
-        audit($bd, $typed_by, 'ABONO ' . $payment_prefix . '-' . $num . ' FACTURA ' . $doc_prefix . '-' . $invoice_num);
+        audit($bd, $audit_user, 'ABONO ' . $payment_prefix . '-' . $num . ' FACTURA ' . $doc_prefix . '-' . $invoice_num);
         $bd->commit();
     } catch (DocError $ex) {
         if ($bd->inTransaction()) {

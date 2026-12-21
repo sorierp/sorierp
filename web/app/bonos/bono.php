@@ -53,8 +53,9 @@ function bonus_issue(PDO $bd, string $user, array $input): array
         return ['error' => 'El valor del bono supera ' . MONEY_LIMIT . '.'];
     }
     $value = num_legacy($cents / 100, 2);
+    $audit_user = $user;
     $user = substr($user, 0, 20);
-    return in_transaction($bd, function () use ($bd, $user, $company, $day, $year, $date, $customer, $type, $bank, $liability, $center, $value): array {
+    return in_transaction($bd, function () use ($bd, $user, $audit_user, $company, $day, $year, $date, $customer, $type, $bank, $liability, $center, $value): array {
         $closed = period_locked($bd, $company, $day);
         if ($closed !== null) {
             return ['error' => $closed];
@@ -74,7 +75,7 @@ function bonus_issue(PDO $bd, string $user, array $input): array
             ['cta' => $bank, 'debit' => $value, 'credit' => '0', 'nit' => $customer, 'center' => $center],
             ['cta' => $liability, 'debit' => '0', 'credit' => $value, 'nit' => $customer, 'center' => $center],
         ]);
-        audit($bd, $user, "BONO $number ASIENTO $year-$type-$number");
+        audit($bd, $audit_user, "BONO $number ASIENTO $year-$type-$number");
         return ['claves' => ['k0' => $company, 'k1' => $number]];
     }, 'No se pudo emitir el bono.');
 }

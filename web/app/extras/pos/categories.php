@@ -20,7 +20,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         <?php foreach ($categories as $c): ?>
             <tr>
                 <td><?= e($c['Nombre']) ?></td><td class="num"><?= e((string) $c['productos']) ?></td>
-                <td><?php if ($writes): ?>
+                <td><?php if ($writes && perm('pos', 'borrar')): ?>
                     <form method="post" action="/pos/categorias"><?= $token ?><input type="hidden" name="categoria" value="<?= e($c['Codigo']) ?>">
                         <button type="submit" name="accion" value="vaciar" class="btn-small" data-confirmar="<?= e('¿Quitar todos los productos de esta categoría?') ?>"><?= e('Vaciar') ?></button>
                         <button type="submit" name="accion" value="borrar" class="btn-small" data-confirmar="<?= e('¿Borrar la categoría y quitar sus productos?') ?>"><?= e('Borrar') ?></button>

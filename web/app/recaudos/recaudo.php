@@ -105,7 +105,7 @@ function recaudo_save(PDO $bd, string $user, array $input): array
             $line->execute([$company,$year,$type,$number,$code,$value]);
         }
         post_document($bd, $company, $year, $type, $number, $day, 'RECAUDO', $note ?: 'Recaudo directo', $total_value, $lines);
-        audit($bd, substr($user, 0, 20), "RECAUDO $year-$type-$number");
+        audit($bd, $user, "RECAUDO $year-$type-$number");
         return ['claves' => ['k0' => $company, 'k1' => $year, 'k2' => $type, 'k3' => $number]];
     }, 'No se pudo guardar el recaudo.');
 }

@@ -26,7 +26,7 @@ while (count($conditions) < min(QUERY_MAXCONDS, count($definition['condiciones']
         <ul>
         <?php foreach ($saved_list as $g): ?>
             <li><a href="/consultador?id=<?= (int) $g['id'] ?>"><?= e($g['nombre']) ?></a> <span class="dim"><?= e($g['usuario'] . ' · ' . $g['creado']) ?></span>
-                <?php if (perm('consultador', 'grabar')): ?>
+                <?php if (perm('consultador', 'borrar')): ?>
                 <form method="post" action="/consultador" class="online" data-confirmar="<?= e('¿Eliminar esta consulta guardada?') ?>">
                     <input type="hidden" name="csrf" value="<?= e(csrf()) ?>"><input type="hidden" name="accion" value="eliminar"><input type="hidden" name="id" value="<?= (int) $g['id'] ?>">
                     <button type="submit" class="btn-small"><?= e('Eliminar') ?></button>

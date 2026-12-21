@@ -22,15 +22,15 @@ function recipe_add(PDO $bd, string $typed_by, string $code, array $input): arra
     $item = field($input['insumo'] ?? '');
     $qty = decimal_pos(field($input['cantidad'] ?? ''));
     $note = field($input['observacion'] ?? '');
-    $exists = static function (string $c) use ($bd, $company_id): bool {
-        $st = $bd->prepare('SELECT 1 FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Codigo = ? LIMIT 1');
-        $st->execute([$company_id, $c]);
-        return (bool) $st->fetchColumn();
-    };
-    if (!$exists($code)) {
+    $lookup = $bd->prepare('SELECT T603Codigo FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Codigo = ? LIMIT 1');
+    $lookup->execute([$company_id, $code]);
+    $code = $lookup->fetchColumn();
+    if ($code === false) {
         return ['error' => 'Producto no encontrado.'];
     }
-    if ($item === '' || !$exists($item)) {
+    $lookup->execute([$company_id, $item]);
+    $item = $lookup->fetchColumn();
+    if ($item === false || $item === '') {
         return ['error' => 'El insumo no existe. Escriba el código de un producto.'];
     }
     if ($item === $code) {

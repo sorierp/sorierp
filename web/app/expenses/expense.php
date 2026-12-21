@@ -134,7 +134,7 @@ function expense_saveconcept(PDO $bd, string $user, string $year, array $e): arr
         foreach ($rows as [$type, $order, $account, $debit, $credit]) {
             $ins->execute([$company, $year, EXPENSE_GROUP, $type, $code, $order, $account, $debit, $credit]);
         }
-        audit($bd, substr($user, 0, 20), 'CONCEPTO GASTO ' . $year . '-' . $code);
+        audit($bd, $user, 'CONCEPTO GASTO ' . $year . '-' . $code);
         $bd->commit();
     } catch (Throwable $ex) {
         $bd->rollBack();
@@ -188,7 +188,7 @@ function expense_savetax(PDO $bd, string $user, string $year, array $e): array
         $bd->prepare("INSERT INTO T128PARAMETRIZACION (T128CodEmpresa, T128Agno, T128CodGrupo, T128CodTipo, T128CodConcepto, T128SubCodConcepto, T128Consecutivo,
             T128CodCta, T128CodCentro, T128Nit, T128Detalle, T128ValorDebito, T128ValorCredito, T128NomCta, T128NomCentro, T128NomNit, T128CruceDescuento, T128CruceIVA)
             VALUES (?, ?, ?, '1', ?, ' ', '1', ?, '00', ' ', ' ', ?, ?, ' ', ' ', ' ', 'N', 'N')")->execute([$company, $year, EXPENSE_TAX_GROUP, $code, $account, $debit, $credit]);
-        audit($bd, substr($user, 0, 20), 'CUENTA IMPUESTO GASTO ' . $year . '-' . $code);
+        audit($bd, $user, 'CUENTA IMPUESTO GASTO ' . $year . '-' . $code);
         return ['ok' => 'La cuenta quedó guardada.'];
     }, 'No se pudo guardar la cuenta.');
 }
@@ -273,7 +273,6 @@ function expense_center(PDO $bd, string $company, array $e): ?string
 function expense_cause(PDO $bd, string $user, array $e): array
 {
     $company = company_code($bd);
-    $user = substr($user, 0, 20);
     [$d, $error] = expense_checkbase($bd, $company, $e, true);
     if ($error !== null) {
         return ['error' => $error];
@@ -411,6 +410,7 @@ function expense_read(PDO $bd, string $year, string $number, bool $lock = false)
 function expense_pay(PDO $bd, string $user, array $e): array
 {
     $company = company_code($bd);
+    $audit_user = $user;
     $user = substr($user, 0, 20);
     $cause_year = field($e['anio'] ?? '');
     $cause_number = field($e['numero'] ?? '');
@@ -486,9 +486,12 @@ function expense_pay(PDO $bd, string $user, array $e): array
                 throw new DocError('El concepto de la causación ya no tiene las cuentas configuradas.');
             }
             $cause_prefix = $cause['T125Prefijo'];
-            $value = (float) $cause['T125ValorNeto'];
-            if ($value <= 0) {
+            $value = round((float) $cause['T125ValorNeto'], 2);
+            if ($value < 0.01) {
                 throw new DocError('El neto de la causación debe ser mayor que cero para registrar el pago.');
+            }
+            if ($value > MONEY_MAX) {
+                throw new DocError('El total del documento supera ' . MONEY_LIMIT . '.');
             }
             $tax_id = trim((string) $cause['T125Nit']);
             if ($tax_id === '') {
@@ -521,7 +524,7 @@ function expense_pay(PDO $bd, string $user, array $e): array
         }
         expense_post($bd, $company, $year, EXPENSE_PAY_DOC, $number, $d->format('d/m/Y'), $detail,
             [[$debit_account, $value, 0.0, $tax_id, $center], [$bank, 0.0, $value, $tax_id, $center]]);
-        audit($bd, $user, 'PAGO GASTO ' . $year . '-' . $number);
+        audit($bd, $audit_user, 'PAGO GASTO ' . $year . '-' . $number);
         $bd->commit();
     } catch (DocError $ex) {
         $bd->inTransaction() && $bd->rollBack();
@@ -559,7 +562,7 @@ function expense_cancel_cause(PDO $bd, string $user, string $year, string $numbe
         $bd->prepare('DELETE FROM T126CAUSACIONCONCEPTO WHERE T126CodEmpresa = ? AND T126Agno = ? AND T126Numero = ? AND T126Prefijo = ? AND T126TipoCausacion = ?')->execute($key);
         $bd->prepare('DELETE FROM T125CAUSACION WHERE T125CodEmpresa = ? AND T125Agno = ? AND T125Numero = ? AND T125Prefijo = ? AND T125TipoCausacion = ?')->execute($key);
         expense_unpost($bd, $company, $year, EXPENSE_CAUSE_DOC, $number);
-        audit($bd, substr($user, 0, 20), 'ANULACION CAUSACION ' . $year . '-' . $number, '3');
+        audit($bd, $user, 'ANULACION CAUSACION ' . $year . '-' . $number, '3');
         return ['ok' => 'La causación quedó anulada.'];
     }, 'No se pudo anular la causación.');
 }
@@ -596,7 +599,7 @@ function expense_cancel_payment(PDO $bd, string $user, string $year, string $num
         $bd->prepare('DELETE FROM T130PAGOCAUSACION WHERE T130CodEmpresa = ? AND T130Agno = ? AND T130Numero = ? AND T130Prefijo = ?')
             ->execute([...$key, $type]);
         expense_unpost($bd, $company, $year, $type, $number);
-        audit($bd, substr($user, 0, 20), 'ANULACION PAGO GASTO ' . $year . '-' . $number, '3');
+        audit($bd, $user, 'ANULACION PAGO GASTO ' . $year . '-' . $number, '3');
         return ['ok' => 'El pago quedó anulado.'];
     }, 'No se pudo anular el pago.');
 }
@@ -621,7 +624,7 @@ function expense_payments(PDO $bd, string $year): array
             COUNT(*) OVER (PARTITION BY g.T129Numero) AS pagos_mismo_numero,
             TRIM(g.T129TipoDoc) AS tipo_documento,
             CONCAT_WS(\'-\', g.T129Agno, NULLIF(TRIM(g.T129TipoDoc), \'\'), g.T129Numero) AS referencia,
-            g.T129Fecha AS fecha, g.T129Nit AS nit, g.T129CuentaBanco AS banco, ' . num_sql('g.T129ValorNeto') . " AS valor, g.T129Anulado AS anulado,
+            g.T129Fecha AS fecha, ' . expense_payment_nit_sql() . ' AS nit, g.T129CuentaBanco AS banco, ' . num_sql('g.T129ValorNeto') . " AS valor, g.T129Anulado AS anulado,
             COALESCE(NULLIF(TRIM(g.T129Observacion), ''), '') AS observacion,
             COALESCE(
                 (SELECT GROUP_CONCAT(CONCAT(p.T130AgnoCausacion, '-', p.T130NumCausacion)

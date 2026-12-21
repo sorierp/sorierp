@@ -594,15 +594,26 @@ function hotel_addcharge(PDO $bd, string $user, string $folio, string $concept, 
             $bd->rollBack();
             return ['error' => "El folio $folio ya tiene el producto $concept a otro precio. Use otro producto."];
         }
+        $previous_quantity = (float) hotel_one($bd, 'SELECT COALESCE(SUM(' . num_sql('T825Cantidad') . '), 0) FROM T825FOLIODETALLE
+            WHERE T825NumFolio = ? AND T825CodConcepto = ?', [$folio, $concept]);
+        if (strlen(num_legacy(round($previous_quantity + $quantity, 2), 2)) > 5) {
+            $bd->rollBack();
+            return ['error' => "La cantidad acumulada del producto $concept supera los 5 caracteres de la factura."];
+        }
         // Above the document limit the folio could not be invoiced
-        $st = $bd->prepare('SELECT COUNT(*) AS lineas, COALESCE(SUM(' . num_sql('T825ValorTotal') . '), 0) AS total
-            FROM T825FOLIODETALLE WHERE T825NumFolio = ?');
+        $st = $bd->prepare('SELECT COUNT(*) AS lineas, COALESCE(SUM(' . num_sql('T825ValorTotal') . '), 0) AS total,
+            COALESCE(SUM(' . num_sql('T825Cantidad') . ' * ' . num_sql('T825Valor') . "
+                + CAST(COALESCE(NULLIF(TRIM(T825ValorIVA), ''), '0') AS DECIMAL(24,6))), 0) AS bruto
+            FROM T825FOLIODETALLE WHERE T825NumFolio = ?");
         $st->execute([$folio]);
         $charges = $st->fetch(PDO::FETCH_ASSOC);
         if ((int) $charges['lineas'] >= DOCUMENT_MAX_LINES) {
             $bd->rollBack();
             return ['error' => "El folio $folio alcanzó el máximo de " . DOCUMENT_MAX_LINES . ' cargos por factura.'];
         }
+        $previous_total = round((float) $charges['bruto'] + HALF_CENT, 2);
+        $folio_total = round((float) $charges['bruto'] + $quantity * $l['base'] + $l['iva'] + HALF_CENT, 2);
+        $l['total'] = round($folio_total - $previous_total, 2);
         if (round((float) $charges['total'] + $l['total'], 2) > MONEY_MAX) {
             $bd->rollBack();
             return ['error' => "El folio $folio pasaría de " . MONEY_LIMIT . '.'];
@@ -831,7 +842,13 @@ function hotel_rack(PDO $bd, DateTimeImmutable $start, int $days = 31): array
     $cells = [];
     $mark = static function (string $room, DateTimeImmutable $d1, DateTimeImmutable $d2, string $type, string $text) use (&$cells, $start, $finish, $day): void {
         for ($d = max($d1, $start); $d < min($d2, $finish); $d = $d->modify('+1 day')) {
-            $cells[$room][$day($d)] = [$type, $text];
+            $key = $day($d);
+            $existing = $cells[$room][$key] ?? null;
+            if ($type === 'checkout' && $existing !== null && in_array($existing[0], ['reserva', 'ingreso'], true)) {
+                $cells[$room][$key] = ['checkout-' . $existing[0], $text . ' · ' . $existing[1]];
+            } else {
+                $cells[$room][$key] = [$type, $text];
+            }
         }
     };
     $st = $bd->prepare(
@@ -846,11 +863,15 @@ function hotel_rack(PDO $bd, DateTimeImmutable $start, int $days = 31): array
     $st = $bd->prepare(
         "SELECT g.T808CodHabitacion AS hab, g.T808FechaLlegada AS llegada, g.T808FechaSalida AS salida, f.T824NumFolio AS folio, " . contact_name('t') . " AS cliente
          FROM T808REGISTRO g JOIN T824FOLIO f ON f.T824NumRegistro = g.T808Numero LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = ? AND t.T12Nit = f.T824CodTercero
-         WHERE f.T824Estado = '1' AND STR_TO_DATE(g.T808FechaLlegada, '%d/%m/%Y') < ? AND STR_TO_DATE(g.T808FechaSalida, '%d/%m/%Y') > ?");
+         WHERE f.T824Estado = '1' AND STR_TO_DATE(g.T808FechaLlegada, '%d/%m/%Y') < ? AND STR_TO_DATE(g.T808FechaSalida, '%d/%m/%Y') >= ?");
     $st->execute([$company, $day($finish), $day($start)]);
-    foreach ($st->fetchAll() as $r) {
+    $folios = $st->fetchAll();
+    foreach ($folios as $r) {
         $d2 = hotel_date($r['salida']) ?? $start;
         $mark($r['hab'], hotel_date($r['llegada']) ?? $start, $d2, 'ingreso', 'Folio ' . $r['folio'] . ' ' . $r['cliente']);
+    }
+    foreach ($folios as $r) {
+        $d2 = hotel_date($r['salida']) ?? $start;
         $mark($r['hab'], $d2, $d2->modify('+1 day'), 'checkout', 'Salida de ' . $r['cliente']);
     }
     // Cleaning and maintenance hold for today

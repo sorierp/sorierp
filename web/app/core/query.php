@@ -78,12 +78,12 @@ function query_build(array $schema, array $def): array
     if (count($def['condiciones']) > QUERY_MAXCONDS) {
         return ['error' => 'Demasiadas condiciones.'];
     }
-    $added = false;
+    $grouped = false;
     foreach ($def['campos'] as $c) {
         if (!isset(QUERY_FUNCS[$c['funcion']]) || !in_array($c['orden'], ['', 'asc', 'desc'], true)) {
             return ['error' => 'Función u orden no válidos.'];
         }
-        $added = $added || in_array($c['funcion'], ['suma', 'promedio', 'minimo', 'maximo', 'cuenta'], true);
+        $grouped = $grouped || in_array($c['funcion'], ['agrupar', 'suma', 'promedio', 'minimo', 'maximo', 'cuenta'], true);
     }
     $select = [];
     $titles = [];
@@ -105,7 +105,7 @@ function query_build(array $schema, array $def): array
         };
         $select[] = $expression;
         $titles[] = $c['titulo'] !== '' ? text_cut($c['titulo'], 60) : $c['campo'];
-        if ($added && !in_array($c['funcion'], ['suma', 'promedio', 'minimo', 'maximo', 'cuenta'], true)) {
+        if ($grouped && !in_array($c['funcion'], ['suma', 'promedio', 'minimo', 'maximo', 'cuenta'], true)) {
             $group[] = (string) ($i + 1);
         }
         if ($c['orden'] !== '') {
@@ -211,9 +211,10 @@ function query_save(int $client_id, string $user, string $name, array $def): ?st
 function query_csv(array $titles, array $rows): string
 {
     $flow = fopen('php://temp', 'w+');
-    fputcsv($flow, $titles, ',', '"', '\\');
+    $safe_cell = static fn($v) => $v === null ? '' : (is_string($v) && (preg_match('/^[=+@\t\r\n]/', $v) || ($v !== '' && $v[0] === '-' && !is_numeric($v))) ? "'" . $v : $v);
+    fputcsv($flow, array_map($safe_cell, $titles), ',', '"', '');
     foreach ($rows as $row) {
-        fputcsv($flow, array_map(static fn($v) => $v === null ? '' : (is_string($v) && (preg_match('/^[=+@\t\r]/', $v) || ($v !== '' && $v[0] === '-' && !is_numeric($v))) ? "'" . $v : $v), $row), ',', '"', '\\');
+        fputcsv($flow, array_map($safe_cell, $row), ',', '"', '');
     }
     rewind($flow);
     return "\xEF\xBB\xBF" . stream_get_contents($flow);

@@ -187,7 +187,7 @@ function user_create(int $client_id, string $user, string $name, string $clave, 
     db()->beginTransaction();
     try {
         db()->prepare('INSERT INTO sori_usuarios (cliente_id, usuario, nombre, clave_hash, rol) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$client_id, $user, $name, password_hash($clave, PASSWORD_DEFAULT), $role]);
+            ->execute([$client_id, $user, $name, password_hash($clave, PASSWORD_ARGON2ID), $role]);
         $id = (int) db()->lastInsertId();
         $ins = db()->prepare('INSERT INTO sori_usuario_grupos (usuario_id, grupo_id) VALUES (?, ?)');
         foreach (array_unique(array_map('intval', $groups)) as $group_id) {
@@ -230,7 +230,7 @@ function user_update(int $client_id, int $user_id, int $own_id, string $name, st
     db()->beginTransaction();
     db()->prepare('UPDATE sori_usuarios SET nombre = ?, rol = ?, activo = ? WHERE cliente_id = ? AND id = ?')->execute([$name, $role, $activo ? 1 : 0, $client_id, $user_id]);
     if ($clave !== '') {
-        db()->prepare('UPDATE sori_usuarios SET clave_hash = ? WHERE cliente_id = ? AND id = ?')->execute([password_hash($clave, PASSWORD_DEFAULT), $client_id, $user_id]);
+        db()->prepare('UPDATE sori_usuarios SET clave_hash = ? WHERE cliente_id = ? AND id = ?')->execute([password_hash($clave, PASSWORD_ARGON2ID), $client_id, $user_id]);
     }
     db()->prepare('DELETE FROM sori_usuario_grupos WHERE usuario_id = ?')->execute([$user_id]);
     $ins = db()->prepare('INSERT INTO sori_usuario_grupos (usuario_id, grupo_id) VALUES (?, ?)');

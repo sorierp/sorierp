@@ -34,7 +34,6 @@ function remission_read(PDO $bd, string $company_id, string $number, bool $lock 
 function remission_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
-    $typed_by = substr($typed_by, 0, 20);
     // The common line checks are shared with the invoice; a delivery note has no prefix or payment method of its own
     $input['prefijo'] = (string) $bd->query('SELECT T629Codigo FROM T629PREFIJO ORDER BY CAST(T629Codigo AS UNSIGNED) LIMIT 1')->fetchColumn();
     $input['pago'] = (string) $bd->query('SELECT T616Codigo FROM T616TIPOFORMAPAGO ORDER BY CAST(T616Codigo AS UNSIGNED) LIMIT 1')->fetchColumn();
@@ -102,7 +101,6 @@ function remission_items(array $lines, array $quantities): array
 function remission_cancel(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
-    $typed_by = substr($typed_by, 0, 20);
     $num = field($input['k1'] ?? '');
     try {
         $bd->beginTransaction();
@@ -143,7 +141,6 @@ function remission_cancel(PDO $bd, string $typed_by, array $input): array
 function remission_return(PDO $bd, string $typed_by, string $num, array $input): array
 {
     $company_id = company_code($bd);
-    $typed_by = substr($typed_by, 0, 20);
     $asked = [];
     foreach ((array) ($input['devolver'] ?? []) as $consec => $q) {
         $q = decimal_pos(field($q) === '' ? '0' : field($q), true);
@@ -242,7 +239,7 @@ function remission_forinvoice(PDO $bd, string|array $selection): array
     $tax_id = null;
     $form = ['remision' => implode(',', $numbers), 'detalle' => count($numbers) === 1 ? 'Remisión ' . $numbers[0] : 'Remisiones de cliente',
         'articulo' => [], 'cantidad' => [], 'valor' => [], 'descuento' => [], 'bodega' => [], 'remision_linea' => [],
-        'remision_iva' => [], 'remision_nombre' => [], 'remision_base' => [], 'remision_descuento_unitario' => []];
+        'remision_iva' => [], 'remision_nombre' => [], 'remision_base' => [], 'remision_iva_unitario' => [], 'remision_descuento_unitario' => []];
     foreach ($numbers as $number) {
         $r = remission_read($bd, $company, $number);
         if ($r === null || $r['Anulada'] === 'S') {
@@ -268,6 +265,7 @@ function remission_forinvoice(PDO $bd, string|array $selection): array
             $form['remision_linea'][] = $number . ':' . $l['Consecutivo'];
             $form['remision_iva'][] = num_legacy($rate, 2);
             $form['remision_base'][] = (string) $l['Valor'];
+            $form['remision_iva_unitario'][] = (string) ((float) $l['ValorIVA'] / (float) $l['Cantidad']);
             $form['remision_descuento_unitario'][] = (string) ((float) $l['Descuento'] / (float) $l['Cantidad']);
             $form['remision_nombre'][] = (string) $l['Nombre'];
         }
@@ -337,7 +335,7 @@ function remission_apply(PDO $bd, array &$v, array $input): ?string
             return str_replace('{n}', (string) ($i + 1), 'La cantidad del ítem {n} supera lo que falta por facturar de la remisión.');
         }
         $base = (float) $l['Valor'];
-        $price = number_format($base, 2, '.', '');
+        $price = number_format($base, 4, '.', '');
         if (($prices[$it['codigo_articulo']] ??= $price) !== $price) {
             return 'El producto ' . $it['codigo_articulo'] . ' tiene precios distintos en las remisiones. Factúrelas por separado.';
         }

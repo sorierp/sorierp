@@ -82,10 +82,10 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
                 <td><?= e($r['cliente']) ?></td><td><?= e($r['llegada']) ?></td><td><?= e($r['salida']) ?></td><td><?= e((string) $r['habitaciones']) ?></td>
                 <td>
                 <?php if ($writes && $r['estado'] === '1'): ?>
-                    <?php if (!$r['tiene_ingresos']): ?>
+                    <?php if (!$r['tiene_ingresos'] && perm('hotel', 'anular')): ?>
                         <form method="post" action="/hotel/reservas"><?= $token ?><input type="hidden" name="numero" value="<?= e($r['numero']) ?>">
                             <button class="btn-small"><?= e('Anular') ?></button></form>
-                    <?php else: ?>
+                    <?php elseif ($r['tiene_ingresos']): ?>
                         <?= e('La reserva ya tiene ingresos y no se puede anular.') ?>
                     <?php endif; ?>
                     <a class="btn-small" href="/hotel/ingreso?reserva=<?= e(urlencode($r['numero'])) ?>"><?= e('Ingreso') ?></a>

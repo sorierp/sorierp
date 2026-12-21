@@ -8,7 +8,7 @@ $route = '/modulo/' . $module['id'] . ($edit ? '/editar' : '/nuevo');
 ?>
 <div class="area-content">
     <a class="btn-small" href="/modulo/<?= e($module['id']) ?>"><?= e('← Volver a') ?> <?= e($module['nombre']) ?></a>
-    <h2><i class="fas <?= e($module['icono']) ?>"></i> <?= e(($edit ? 'Editar ' : 'Nuevo ') . $def['titulo']) ?></h2>
+    <h2><i class="fas <?= e($module['icono']) ?>"></i> <?= e(($edit ? 'Editar ' : 'Crear ') . $def['titulo']) ?></h2>
     <?php if ($error): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
 
     <form method="post" action="<?= e($route) ?>">

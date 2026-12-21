@@ -52,7 +52,7 @@ function pos_receipt_mail_html(array $data, array $payments, bool $with_logo, st
     $html .= '</table>';
     $html .= $line('Son: ' . invoice_total_words($total, (string) ($invoice['T604Moneda'] ?? '')), 'margin-top:6px;');
     if (!empty($tip)) {
-        $html .= '<table width="100%" cellspacing="0" cellpadding="0">' . $row('Propina voluntaria', $money($n($tip['Valor'])))
+        $html .= '<table width="100%" cellspacing="0" cellpadding="0">' . $row('Propina voluntaria (' . (POS_LABELS[$tip['Fuente']] ?? $tip['Fuente']) . ')', $money($n($tip['Valor'])))
             . $row('Total a pagar', $money($total + $n($tip['Valor'])), 'font-weight:bold;') . '</table>';
     }
 

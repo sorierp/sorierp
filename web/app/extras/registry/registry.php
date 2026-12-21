@@ -105,9 +105,20 @@ function registry_save(PDO $bd, string $user, string $module, array $input, bool
             }
         }
     }
+    if ($module === 'mantenimiento' && trim($row['T683FechaEntrega']) !== '') {
+        $start = DateTimeImmutable::createFromFormat('!d/m/Y', $row['T683Fecha']);
+        $delivery = DateTimeImmutable::createFromFormat('!d/m/Y', $row['T683FechaEntrega']);
+        if ($delivery < $start) {
+            return ['error' => 'La fecha de entrega no puede ser anterior a la fecha de la orden.'];
+        }
+    }
     if (isset($def['suma'])) {
         [$total, $a, $b] = $def['suma'];
-        $row[$total] = num_legacy((float) $row[$a] + (float) $row[$b], 2);
+        $amount = round((float) $row[$a] + (float) $row[$b], 2);
+        if ($amount > MONEY_MAX) {
+            return ['error' => 'El total de la orden supera ' . MONEY_LIMIT . '.'];
+        }
+        $row[$total] = num_legacy($amount, 2);
     }
     $keys = registry_keys($def);
     // A new number is computed and saved under the same lock, so two people do not take the same one

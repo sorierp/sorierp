@@ -39,7 +39,7 @@ TXT;
 
 // A normal migration copies every table. Only --anonymize skips these: the users and passwords
 // of the previous program, the audit log and the report work tables hold names or secrets.
-const ANON_SKIP = ['CUSUARIO', 'CAUDITORIA', 'CGRUPOSXUSUARIO'];
+const ANON_SKIP = ['CUSUARIO', 'CAUDITORIA', 'CGRUPOSXUSUARIO', 'SORI_CONCILIACION'];
 const ANON_SKIPRE = '/^(RPT_|TOTALES_UPD$)/';
 // These catalogs can contain repeated copies of the same Access record.
 const EXACT_DUPLICATE_CATALOGS = ['CIDEAVERSION', 'CUSUARIO', 'T53FORMATOEXOGENA'];
@@ -51,7 +51,7 @@ const BLOB_TYPES = ['blob', 'tinyblob', 'mediumblob', 'longblob', 'binary', 'var
 // Columns that hold the document of a third party (NIT or similar) and keep its relations
 const ID_RE = '/(Nit|CodTercero|CodProveedor|CodCliente|Tercero|TerceroAdic|TerceroRemite|TerceroDestino|NitBeneficiario|Infractor|Documento)$/i';
 // Columns with the previous program user who typed a record
-const USER_RE = '/Digita$/i';
+const USER_RE = '/(Digita|Usuario|Cajero)$/i';
 const NO_ID_RE = '/(Clase|Tipo|Califica)/i';
 // Columns that are blanked with --anonymize
 const BLANK_RE = '/(NomOtroTercero|ObservaOtroTercero|NomNit|NombreCheque|Telefono|Celular|EMail|Correo|Fax|Foto|Huella|Logotipo)/i';
@@ -96,6 +96,29 @@ function run_lines(array $cmd): array
     return $text === '' ? [] : explode("\n", rtrim($text, "\n"));
 }
 
+// Check the company in the source before creating or replacing its database.
+function mdb_has_company(string $mdb, string $company): bool
+{
+    $p = proc_open(['mdb-export', '-D', '%Y-%m-%d', '-T', '%Y-%m-%d %H:%M:%S', '-b', 'hex', $mdb, 'T10EMPRESA'],
+        [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    if (!is_resource($p)) {
+        stop('cannot read companies from the Access database');
+    }
+    $cols = fgetcsv($pipes[1], 0, ',', '"', '');
+    $index = is_array($cols) ? array_search('T10CodEmpresa', $cols, true) : false;
+    $found = false;
+    while (($row = fgetcsv($pipes[1], 0, ',', '"', '')) !== false) {
+        if ($index !== false && count($row) === count($cols) && $row[$index] === $company) {
+            $found = true;
+        }
+    }
+    fclose($pipes[1]);
+    if (proc_close($p) !== 0 || $index === false) {
+        stop('cannot read companies from the Access database');
+    }
+    return $found;
+}
+
 function admin_pdo(?string $dbname): PDO
 {
     $c = env();
@@ -129,6 +152,12 @@ function anon_num(string $v): int
 function anon_id(string $v): string
 {
     return (string) (1000000000 + anon_num($v) % 8999999999);
+}
+
+function anon_user(string $v): string
+{
+    global $exit_row;
+    return 'USR' . substr(hash('sha256', $exit_row . $v), 0, 16);
 }
 
 // $largos: maximum length of each text column. Columns shorter than an id hold flags.
@@ -195,6 +224,7 @@ function anon_row(string $table, array $cols, array $row, string $client_name, a
     }
 
     // Generic rules
+    $sori_table = str_starts_with($table, 'SORI_');
     foreach ($cols as $i => $c) {
         // Ids are computed from the original value: ids that differ only by spaces stay different
         $v = $row[$i];
@@ -204,8 +234,13 @@ function anon_row(string $table, array $cols, array $row, string $client_name, a
         if (preg_match(BLANK_RE, $c)) {
             $row[$i] = '';
         } elseif (preg_match(USER_RE, $c)) {
-            $row[$i] = 'USR' . substr((string) anon_num($v), 0, 3);
-        } elseif (preg_match(ID_RE, $c) && !preg_match(NO_ID_RE, $c) && ($lengths[$c] ?? 0) >= 10) {
+            $row[$i] = anon_user($v);
+        } elseif ($sori_table && $c === 'Persona') {
+            $row[$i] = 'PERSONA ' . substr((string) anon_num($v), 0, 6);
+        } elseif ($sori_table && $c === 'Documento') {
+            // The SORI accounting document number is a foreign key, not a third-party ID.
+            continue;
+        } elseif ((preg_match(ID_RE, $c) || ($sori_table && $c === 'Cliente')) && !preg_match(NO_ID_RE, $c) && ($lengths[$c] ?? 0) >= 10) {
             $row[$i] = anon_id($v);
         }
     }
@@ -216,47 +251,81 @@ function anon_row(string $table, array $cols, array $row, string $client_name, a
 // Agil: masters and sales invoices
 // ----------------------------------------------------------------------------
 
+// Read and validate the header before loading any records.
+function dbf_header($f, string $path): array
+{
+    $h = fread($f, 32);
+    if ($h === false || strlen($h) !== 32) {
+        throw new RuntimeException("Incomplete DBF header: $path");
+    }
+    $count = unpack('V', substr($h, 4, 4))[1];
+    $header_len = unpack('v', substr($h, 8, 2))[1];
+    $row_len = unpack('v', substr($h, 10, 2))[1];
+    $size = fstat($f)['size'];
+    if ($header_len < 33 || $row_len < 1 || $size < $header_len + $count * $row_len) {
+        throw new RuntimeException("Incomplete DBF records: $path");
+    }
+    $fields = [];
+    $pos = 1;
+    while (ftell($f) < $header_len) {
+        $first = fread($f, 1);
+        if ($first === "\r") {
+            return [$count, $header_len, $row_len, $fields];
+        }
+        if ($first === false || $first === '' || ftell($f) + 31 > $header_len) {
+            break;
+        }
+        $d = $first . fread($f, 31);
+        if (strlen($d) !== 32) {
+            break;
+        }
+        $len = ord($d[16]);
+        if ($len === 0 || $pos + $len > $row_len) {
+            throw new RuntimeException("Invalid DBF field width: $path");
+        }
+        $fields[] = [strtolower(rtrim(substr($d, 0, 11), "\0")), $d[11], $len, $pos];
+        $pos += $len;
+    }
+    throw new RuntimeException("Incomplete DBF field descriptors: $path");
+}
+
 // Rows of a FoxPro table as arrays of text (lowercase column names). Deleted rows are skipped.
 function dbf_rows(string $path): Generator
 {
     $f = fopen($path, 'rb');
-    $h = fread($f, 32);
-    $count = unpack('V', substr($h, 4, 4))[1];
-    $header_len = unpack('v', substr($h, 8, 2))[1];
-    $row_len = unpack('v', substr($h, 10, 2))[1];
-    $fields = [];
-    $pos = 1;
-    while (($d = fread($f, 32)) !== false && strlen($d) === 32 && $d[0] !== "\r") {
-        $len = ord($d[16]);
-        $fields[] = [strtolower(rtrim(substr($d, 0, 11), "\0")), $d[11], $len, $pos];
-        $pos += $len;
+    if ($f === false) {
+        throw new RuntimeException("Cannot open DBF: $path");
     }
-    fseek($f, $header_len);
-    for ($i = 0; $i < $count; $i++) {
-        $rec = fread($f, $row_len);
-        if (strlen($rec) < $row_len) {
-            break;
+    try {
+        [$count, $header_len, $row_len, $fields] = dbf_header($f, $path);
+        fseek($f, $header_len);
+        for ($i = 0; $i < $count; $i++) {
+            $rec = fread($f, $row_len);
+            if ($rec === false || strlen($rec) < $row_len) {
+                throw new RuntimeException("Incomplete DBF record: $path");
+            }
+            if ($rec[0] === '*') {
+                continue;
+            }
+            $row = [];
+            foreach ($fields as [$name, $type, $len, $at]) {
+                $raw = substr($rec, $at, $len);
+                $row[$name] = match ($type) {
+                    'C' => trim((string) iconv('CP1252', 'UTF-8//TRANSLIT//IGNORE', rtrim($raw, " \0"))),
+                    'N', 'F' => trim($raw),
+                    'Y' => (string) (unpack('q', $raw)[1] / 10000),
+                    'D' => strlen(trim($raw)) === 8 && trim($raw) !== '00000000' ? substr($raw, 6, 2) . '/' . substr($raw, 4, 2) . '/' . substr($raw, 0, 4) : '',
+                    'L' => in_array($raw, ['T', 't', 'Y', 'y'], true) ? '1' : '0',
+                    'I' => (string) unpack('l', $raw)[1],
+                    'T' => ($jd = unpack('l', substr($raw, 0, 4))[1]) > 2440588 ? gmdate('d/m/Y', ($jd - 2440588) * 86400) : '',
+                    default => '',
+                };
+            }
+            yield $row;
         }
-        if ($rec[0] === '*') {
-            continue;
-        }
-        $row = [];
-        foreach ($fields as [$name, $type, $len, $at]) {
-            $raw = substr($rec, $at, $len);
-            $row[$name] = match ($type) {
-                'C' => trim((string) iconv('CP1252', 'UTF-8//TRANSLIT//IGNORE', rtrim($raw, " \0"))),
-                'N', 'F' => trim($raw),
-                'Y' => (string) (unpack('q', $raw)[1] / 10000),
-                'D' => strlen(trim($raw)) === 8 && trim($raw) !== '00000000' ? substr($raw, 6, 2) . '/' . substr($raw, 4, 2) . '/' . substr($raw, 0, 4) : '',
-                'L' => in_array($raw, ['T', 't', 'Y', 'y'], true) ? '1' : '0',
-                'I' => (string) unpack('l', $raw)[1],
-                'T' => ($jd = unpack('l', substr($raw, 0, 4))[1]) > 2440588 ? gmdate('d/m/Y', ($jd - 2440588) * 86400) : '',
-                default => '',
-            };
-        }
-        yield $row;
+    } finally {
+        fclose($f);
     }
-    fclose($f);
 }
 
 // Insert a row; every column the caller does not give is a blank, as the previous program stores it
@@ -323,20 +392,44 @@ function join_invoice_lines(PDO $pdo): array
         if (count($rows) < 2) {
             continue;
         }
+        $price = money((string) $rows[0]['T605Valor']);
+        foreach ($rows as $row) {
+            if (money((string) $row['T605Valor']) !== $price) {
+                $left++;
+                continue 2;
+            }
+        }
         $total = static fn(string $column): float => array_sum(array_map(static fn(array $r): float => money((string) $r[$column]), $rows));
-        $quantity = round($total('T605Cantidad'), 2);
+        $quantity = $total('T605Cantidad');
         $text = fit($quantity, 5, 2);
         // The quantity column holds 5 characters: a sum that does not fit exactly keeps its lines
         if ($text === null || abs((float) $text - $quantity) > 0.00001) {
             $left++;
             continue;
         }
-        $cost = $quantity == 0.0 ? money((string) $rows[0]['T605ValorCosto'])
-            : array_sum(array_map(static fn(array $r): float => money((string) $r['T605Cantidad']) * money((string) $r['T605ValorCosto']), $rows)) / $quantity;
+        $total_cost = array_sum(array_map(static fn(array $r): float => money((string) $r['T605Cantidad']) * money((string) $r['T605ValorCosto']), $rows));
+        $cost = $quantity == 0.0 ? money((string) $rows[0]['T605ValorCosto']) : $total_cost / $quantity;
+        $stored_cost = fit($cost, 15, 6);
+        // The weighted unit cost must preserve the cost of the original lines.
+        if ($stored_cost === null || abs((float) $stored_cost * $quantity - $total_cost) > 0.00000001) {
+            $left++;
+            continue;
+        }
         $notes = implode('; ', array_unique(array_filter(array_map(static fn(array $r): string => trim((string) $r['T605Observacion']), $rows), 'strlen')));
-        $values = [$text, fit($cost, 15), $notes === '' ? ' ' : $notes];
+        $values = [$text, $stored_cost, $notes === '' ? ' ' : $notes];
         foreach ($sums as $column) {
-            $values[] = trim((string) $rows[0][$column]) === '' && $total($column) == 0.0 ? $rows[0][$column] : fit($total($column), $column === 'T605ValorPagado' ? 20 : 15);
+            $sum = $total($column);
+            $stored = fit($sum, $column === 'T605ValorPagado' ? 20 : 15, 6);
+            if ($stored === null || abs((float) $stored - $sum) > 0.00000001) {
+                $left++;
+                continue 2;
+            }
+            $values[] = trim((string) $rows[0][$column]) === '' && $sum == 0.0 ? $rows[0][$column] : $stored;
+        }
+        // Keep original lines if the merged amounts or observation cannot be stored.
+        if (in_array(null, $values, true) || strlen($notes) > 65535) {
+            $left++;
+            continue;
         }
         $id = static fn(array $r): array => [$r['T605CodEmpresa'], $r['T605Prefijo'], $r['T605NumFactura'], $r['T605Consecutivo'], $r['T605Digita']];
         $update->execute([...$values, ...$id($rows[0])]);
@@ -1249,14 +1342,47 @@ if (is_file($source) && preg_match('/\.mdb$/i', $source)) {
     stop('the source is not a .mdb file or a folder');
 }
 $template = $from === 'agil';
+if ($template && $anon) {
+    stop('--anonymize is only supported for Access databases');
+}
 if ($template) {
     $agil_files = array_map(static fn($f) => find_ci($agil_dir, "$f.DBF") ?? "$agil_dir/$f.DBF", ['TERCEROS', 'PRODUCTOS', 'PRODEXIS', 'PRODPRECIOS', 'VENDEDOR', 'BODEGAS']);
     foreach ($agil_data === null ? [] : ['VENTAS', 'VENTASDET', 'VENTASPAG', 'PREFIJOS'] as $f) {
         $agil_files[] = find_ci($agil_data, "$f.DBF") ?? "$agil_data/$f.DBF";
     }
+    // Purchases use the detail file whenever the header file is present.
+    if ($agil_data !== null && find_ci($agil_data, 'COMPRAS.DBF') !== null) {
+        $agil_files[] = find_ci($agil_data, 'COMPDET.DBF') ?? "$agil_data/COMPDET.DBF";
+    }
     foreach ($agil_files as $f) {
         if (!is_file($f)) {
             stop("missing $f");
+        }
+    }
+    $optional = [find_ci($agil_dir, 'PRODPRESEN.DBF')];
+    if ($agil_data !== null) {
+        foreach (['PRODBARRA', 'CXCMOVI', 'CXPMOVI', 'COMPRAS', 'DEVOLVTA', 'DEVTADET',
+                  'DEVOLCOM', 'DEVCOMDET', 'COTIREMI', 'COTREMDET', 'PAGFORMA'] as $file) {
+            $optional[] = find_ci($agil_data, "$file.DBF");
+        }
+        foreach (glob(dirname($agil_data) . '/[Dd][Tt][0-9][0-9][0-9][0-9]') ?: [] as $folder) {
+            foreach (['CNTDOCUS', 'CNTDOCUDET', 'PLANCTAS', 'TIPCMPRBT'] as $file) {
+                $optional[] = find_ci($folder, "$file.DBF");
+            }
+        }
+    }
+    foreach (array_merge($agil_files, array_filter($optional)) as $f) {
+        // Check files used by the import before creating or replacing the destination database.
+        $handle = fopen($f, 'rb');
+        if ($handle === false) {
+            stop("cannot read $f");
+        }
+        try {
+            dbf_header($handle, $f);
+        } catch (RuntimeException $ex) {
+            stop($ex->getMessage());
+        } finally {
+            fclose($handle);
         }
     }
     out('Source: Agil (' . $agil_dir . ($agil_data === null ? ', without sales invoices' : ', sales from ' . $agil_data) . ')');
@@ -1274,7 +1400,7 @@ if (!preg_match('/^[0-9]{1,5}$/', $company)) {
     stop('invalid company code');
 }
 $agil_company = [];
-if ($template && !$anon) {
+if ($template) {
     $company_file = find_ci($source, 'EMPRESA.DBF') ?? find_ci(dirname($agil_dir), 'EMPRESA.DBF');
     foreach ($company_file === null ? [] : dbf_rows($company_file) as $row) {
         $code = $row['empcod'];
@@ -1291,6 +1417,9 @@ if (!is_file($mdb) || !is_readable($mdb)) {
     stop('cannot read the database file');
 }
 $mdb_tablas = run_lines(['mdb-tables', '-1', $mdb]);
+if (!$template && (!in_array('T10EMPRESA', $mdb_tablas, true) || !mdb_has_company($mdb, $company))) {
+    stop("company $company was not found in the Access database");
+}
 $group_without_key = false;
 if (!$template && in_array('T54GRUPOEXOGENA', $mdb_tablas, true)) {
     need_cmd('mdb-schema');
@@ -1372,14 +1501,22 @@ foreach ($mdb_tablas as $table) {
     }
     $types = [];
     $lengths = [];
-    $st = $pdo->prepare('SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH AS len FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?');
+    $nullable = [];
+    $sori_table = str_starts_with($table, 'SORI_');
+    $null_marker = $sori_table ? bin2hex(random_bytes(16)) : '';
+    $st = $pdo->prepare('SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH AS len, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?');
     $st->execute([$dbname, $table]);
     foreach ($st->fetchAll() as $c) {
         $types[$c['COLUMN_NAME']] = $c['DATA_TYPE'];
         $lengths[$c['COLUMN_NAME']] = (int) $c['len'];
+        $nullable[$c['COLUMN_NAME']] = $c['IS_NULLABLE'] === 'YES';
     }
 
-    $p = proc_open(['mdb-export', '-D', '%Y-%m-%d', '-T', '%Y-%m-%d %H:%M:%S', '-b', 'hex', $mdb, $table],
+    $export = ['mdb-export', '-D', '%Y-%m-%d', '-T', '%Y-%m-%d %H:%M:%S', '-b', 'hex'];
+    if ($sori_table) {
+        array_push($export, '-0', $null_marker);
+    }
+    $p = proc_open([...$export, $mdb, $table],
         [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
     if (!is_resource($p)) {
         $failures[$table] = 'cannot start mdb-export';
@@ -1415,7 +1552,7 @@ foreach ($mdb_tablas as $table) {
     $text = array_map(static fn($c) => in_array($types[$c] ?? 'varchar', ['varchar', 'char', 'text', 'longtext', 'mediumtext', 'tinytext'], true), $cols);
     $company_id = null;
     foreach ($cols as $i => $c) {
-        if (preg_match('/CodEmpresa$/i', $c)) {
+        if (preg_match('/CodEmpresa$/i', $c) || ($sori_table && $c === 'Empresa')) {
             $company_id = $i;
             break;
         }
@@ -1459,11 +1596,20 @@ foreach ($mdb_tablas as $table) {
             if ($company_id !== null && $row[$company_id] !== $company) {
                 continue;
             }
+            $nulls = [];
+            if ($sori_table) {
+                foreach ($row as $i => $v) {
+                    if ($v === $null_marker) {
+                        $nulls[$i] = $nullable[$cols[$i]];
+                        $row[$i] = '';
+                    }
+                }
+            }
             if ($anon) {
                 $row = anon_row($table, $cols, $row, $name, $lengths);
             }
             foreach ($row as $i => $v) {
-                if ($v === '' && !$text[$i]) {
+                if (($nulls[$i] ?? false) || ($v === '' && !$text[$i])) {
                     $row[$i] = null;
                 }
             }
@@ -1582,7 +1728,7 @@ if ((int) $st->fetchColumn() === 0) {
         $clave .= $alphabet[random_int(0, strlen($alphabet) - 1)];
     }
     $ctlpdo->prepare("INSERT INTO sori_usuarios (cliente_id, usuario, nombre, clave_hash, rol) VALUES (?, ?, ?, ?, 'admin')")
-        ->execute([$client_id, $client_code, $name, password_hash($clave, PASSWORD_DEFAULT)]);
+        ->execute([$client_id, $client_code, $name, password_hash($clave, PASSWORD_ARGON2ID)]);
     out('');
     out("Client user:     $client_code");
     out("Password:        $clave");

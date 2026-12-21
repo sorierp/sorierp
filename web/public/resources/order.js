@@ -6,7 +6,6 @@
     var cliente = document.getElementById('tercero');
     var conceptos = document.getElementById('lista-concepto');
     var terceros = document.getElementById('lista-tercero');
-    var precios = {};
     if (!agregar || !cuerpo) {
         return;
     }
@@ -39,14 +38,13 @@
         var q = ev.target.value.trim();
         if (ev.target.name === 'concepto[]' && q.length >= 2) {
             buscar('articulo', q).then(function (r) {
-                r.forEach(function (x) { precios[x.codigo] = x.precio; });
                 if (ev.target.value.trim() !== q || document.activeElement !== ev.target) { return; }
                 sugerir(conceptos, r, 'codigo');
             });
         }
     });
 
-    // When a concept is chosen, the value is filled with the list price if empty
+    // Use the current list price for fixed-price items, or fill an empty value
     cuerpo.addEventListener('change', function (ev) {
         if (ev.target.name !== 'concepto[]') {
             return;
@@ -54,8 +52,15 @@
         var fila = ev.target.closest('tr');
         var valor = fila.querySelector('[name="valor[]"]');
         var cantidad = fila.querySelector('[name="cantidad[]"]');
-        if (precios[ev.target.value] !== undefined && valor.value === '') {
-            valor.value = precios[ev.target.value];
+        var codigo = ev.target.value.trim();
+        if (codigo !== '') {
+            buscar('articulo', codigo).then(function (resultados) {
+                if (ev.target.value.trim() !== codigo) { return; }
+                var articulo = resultados.find(function (x) { return x.codigo === codigo; });
+                if (articulo && (!articulo.precio_libre || valor.value === '')) {
+                    valor.value = articulo.precio;
+                }
+            });
         }
         if (cantidad.value === '') {
             cantidad.value = '1';

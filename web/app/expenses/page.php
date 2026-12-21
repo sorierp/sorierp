@@ -25,11 +25,11 @@ $yq = '?a=' . urlencode($year);
         <thead><tr><th><?= e('Número') ?></th><th><?= e('Fecha') ?></th><th><?= e('Tercero') ?></th><th><?= e('Observación') ?></th><th><?= e('Valor') ?></th><th><?= e('Estado') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($causes as $c): ?>
-            <tr><td><?= e($c['numero']) ?></td><td><?= e(trim((string) $c['fecha'])) ?></td><td><?= e(trim((string) $c['tercero'])) ?></td><td><?= e(trim((string) $c['observacion'])) ?></td>
+            <tr><td><?= e($c['numero']) ?></td><td><?= e(trim((string) $c['fecha'])) ?></td><td><?= e(trim((string) $c['tercero']) ?: trim((string) $c['nit'])) ?></td><td><?= e(trim((string) $c['observacion'])) ?></td>
                 <td class="num"><?= e($money((float) $c['valor'])) ?></td><td><?= $c['pago'] === null ? e('Pendiente') : e('Pagada (pago ' . $c['pago'] . ')') ?></td>
                 <td><a class="btn-small" href="/gastos/ver?a=<?= e(urlencode($year)) ?>&n=<?= e(urlencode($c['numero'])) ?>"><?= e('Ver') ?></a></td></tr>
         <?php endforeach; ?>
-        <?php if (!$causes): ?><tr><td colspan="7"><?= e('Aún no hay causaciones en este año.') ?></td></tr><?php endif; ?>
+        <?php if (!$causes): ?><tr><td colspan="7"><?= e($filter === 'pendientes' ? 'No hay causaciones pendientes de pago en este año.' : 'Aún no hay causaciones en este año.') ?></td></tr><?php endif; ?>
         </tbody>
     </table>
 
@@ -39,7 +39,7 @@ $yq = '?a=' . urlencode($year);
         <thead><tr><th><?= e('Pago') ?></th><th><?= e('Fecha') ?></th><th><?= e('Tercero') ?></th><th><?= e('Cuenta') ?></th><th><?= e('Causación') ?></th><th><?= e('Valor') ?></th><th><?= e('Estado') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($payments as $p): ?>
-            <tr><td><?= e($p['referencia']) ?></td><td><?= e(trim((string) $p['fecha'])) ?></td><td><?= e(trim((string) $p['nit'])) ?></td><td><?= e(trim((string) $p['banco'])) ?></td><td><?= e((string) ($p['causacion'] ?? e('Directo'))) ?></td>
+            <tr><td><?= e($p['referencia']) ?></td><td><?= e(trim((string) $p['fecha'])) ?></td><td><?= e(trim((string) $p['nit']) ?: 'Sin registrar') ?></td><td><?= e(trim((string) $p['banco'])) ?></td><td><?= e((string) ($p['causacion'] ?? e('Directo'))) ?></td>
                 <td class="num"><?= e($money((float) $p['valor'])) ?></td><td><?= $p['anulado'] === 'S' ? e('Anulado') : e('Vigente') ?></td>
                 <td><?php if ($writes && perm('gastos', 'anular') && $p['anulado'] !== 'S'): ?>
                     <?php if ((int) $p['pagos_mismo_numero'] !== 1): ?>
@@ -58,7 +58,9 @@ $yq = '?a=' . urlencode($year);
 
 <?php elseif ($screen === 'causar'): ?>
     <h2><?= e('Nueva causación') ?></h2>
-    <?php if (!$concepts): ?><p class="notice"><?= e('No hay conceptos con causación y cuentas configuradas en ' . $year . '. Cree uno en Conceptos.') ?></p><?php endif; ?>
+    <?php if (!$concepts): ?>
+    <p class="notice"><?= e('No hay conceptos con causación y cuentas configuradas en ' . $year . '. Configure las cuentas en Conceptos.') ?></p>
+    <?php else: ?>
     <form method="post" action="/gastos/causar"><?= $token ?>
         <div class="form-grid">
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
@@ -75,6 +77,7 @@ $yq = '?a=' . urlencode($year);
         </div>
         <button class="btn-principal"><?= e('Guardar causación') ?></button>
     </form>
+    <?php endif; ?>
 
 <?php elseif ($screen === 'ver'): ?>
     <h2><?= e('Causación') ?> <?= e($year . '-' . $cause['T125Numero']) ?></h2>
@@ -103,6 +106,9 @@ $yq = '?a=' . urlencode($year);
 
 <?php elseif ($screen === 'pagar'): ?>
     <h2><?= $cause === null ? e('Pago directo de un gasto') : e('Pagar la causación ' . $year . '-' . $cause['T125Numero']) ?></h2>
+    <?php if ($cause === null && !$concepts): ?>
+    <p class="notice"><?= e('No hay conceptos disponibles para pago directo en ' . $year . '. Configure un concepto sin causación y sus cuentas en Conceptos.') ?></p>
+    <?php else: ?>
     <form method="post" action="/gastos/pagar"><?= $token ?>
         <input type="hidden" name="numero" value="<?= e($cause === null ? '' : $cause['T125Numero']) ?>"><input type="hidden" name="anio" value="<?= e($year) ?>">
         <div class="form-grid">
@@ -121,6 +127,7 @@ $yq = '?a=' . urlencode($year);
         </div>
         <button class="btn-principal"><?= e('Guardar pago') ?></button>
     </form>
+    <?php endif; ?>
 
 <?php elseif ($screen === 'conceptos'): ?>
     <h2><?= e('Conceptos de gastos') ?> <?= e($year) ?></h2>

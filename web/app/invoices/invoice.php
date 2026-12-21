@@ -74,7 +74,7 @@ function invoice_verify(PDO $bd, array $v, array $cfg, ?callable $unlock = null)
             $credit_limit = (float) $st->fetchColumn();
             $st = $bd->prepare("SELECT COALESCE(SUM($balance_sql), 0) $open_filter");
             $st->execute([$company_id, $v['nit']]);
-            if ((float) $st->fetchColumn() + $v['total'] > $credit_limit) {
+            if (round((float) $st->fetchColumn() + $v['total'], 4) > $credit_limit) {
                 return 'El crédito del cliente no alcanza para pagar la factura.';
             }
         }
@@ -132,8 +132,11 @@ function invoice_number(PDO $bd, string $company_id, string $doc_prefix, DateTim
     }
     foreach ($ranges as $r) {
         $start = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $r['T704FechaIni']));
+        if (!$start || !empty(DateTimeImmutable::getLastErrors()['warning_count'])) {
+            continue;
+        }
         $end_date = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $r['T704FechaFin']));
-        if ($start === false || $end_date === false || $d < $start || $d > $end_date) {
+        if (!$end_date || !empty(DateTimeImmutable::getLastErrors()['warning_count']) || $d < $start || $d > $end_date) {
             continue;
         }
         $n = max($next_number, (int) $r['T704NumeroIni']);
@@ -502,7 +505,7 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
         if (($cfg['T10ContabilidadBloque'] ?? 'N') !== 'S') {
             invoice_post($bd, $v, $num);
         }
-        audit($bd, $typed_by, 'FACTURA ' . $v['prefijo_documento'] . '-' . $num);
+        audit($bd, $sori_user, 'FACTURA ' . $v['prefijo_documento'] . '-' . $num);
         if (isset($pos['after'])) {
             $pos['after']($bd, $num);
         }
@@ -548,7 +551,6 @@ function stock_restore(PDO $bd, string $company_id, array $lines): void
 function invoice_cancel(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
-    $typed_by = substr($typed_by, 0, 20);
     $doc_prefix = field($input['k1'] ?? '');
     $num = field($input['k2'] ?? '');
     try {

@@ -146,7 +146,7 @@ if ($is_super) {
 
 // Suggestions while typing in the search bar: the same groups as the results page
 if ($route === '/api/sugerir' && $method === 'GET') {
-    $q = trim((string) ($_GET['q'] ?? ''));
+    $q = field($_GET['q'] ?? '');
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(search_global($q), JSON_UNESCAPED_UNICODE);
     exit;
@@ -155,7 +155,7 @@ if ($route === '/api/sugerir' && $method === 'GET') {
 // Suggestions while typing in the hotel bookings filter: the bookings it would show
 if ($route === '/api/sugerir-reservas' && $method === 'GET' && extra_enabled('hotel')) {
     perm('hotel', 'consultar') || fail(403, 'Prohibido');
-    $q = trim((string) ($_GET['q'] ?? ''));
+    $q = field($_GET['q'] ?? '');
     $items = [];
     if (text_len($q) >= SEARCH_MIN && text_len($q) <= 60) {
         foreach (array_slice(hotel_bookings(db_client(), $q), 0, SEARCH_LIMIT) as $r) {
@@ -170,13 +170,25 @@ if ($route === '/api/sugerir-reservas' && $method === 'GET' && extra_enabled('ho
 
 // Suggestions while typing in the filter of a module list: the rows the filter would show
 if ($route === '/api/sugerir-lista' && $method === 'GET') {
-    $module_id = (string) ($_GET['modulo'] ?? '');
-    $q = trim((string) ($_GET['q'] ?? ''));
+    $module_id = field($_GET['modulo'] ?? '');
+    $q = field($_GET['q'] ?? '');
     perm($module_id, 'consultar') || fail(403, 'Prohibido');
     $screen = (require __DIR__ . '/../app/core/screens.php')[$module_id] ?? null;
     $groups = [];
     if ($screen !== null && !empty($screen['busqueda']) && !empty($screen['pk']) && text_len($q) >= SEARCH_MIN && text_len($q) <= 60) {
-        $like = '%' . like_escape($q) . '%';
+        // The open list's filter and page travel with the link, as on its rows
+        $back = [];
+        if (is_string($_GET['volver'] ?? null)) {
+            parse_str($_GET['volver'], $back);
+            if ($module_id !== 'facturas') {
+                $back = array_intersect_key($back, ['p' => true, 'q' => true, 'f' => true]);
+            }
+        }
+        $filters = $back;
+        if (is_string($_GET['filtros'] ?? null)) {
+            parse_str($_GET['filtros'], $filters);
+        }
+        [$where, $args] = list_conditions($screen, $module_id === 'facturas', $q, $filters);
         $label_cols = array_slice($screen['cols'], 0, 4, true);
         $sel = [];
         foreach ($label_cols as $i => $c) {
@@ -185,15 +197,9 @@ if ($route === '/api/sugerir-lista' && $method === 'GET') {
         foreach ($screen['pk'] as $i => $k) {
             $sel[] = "{$screen['alias']}.$k AS k$i";
         }
-        $st = db_client()->prepare('SELECT ' . implode(', ', $sel) . " FROM {$screen['tablas']} WHERE ("
-            . implode(' OR ', array_map(static fn($e) => "$e LIKE ?", $screen['busqueda'])) . ") ORDER BY {$screen['orden']} LIMIT " . SEARCH_LIMIT);
-        $st->execute(array_fill(0, count($screen['busqueda']), $like));
+        $st = db_client()->prepare('SELECT ' . implode(', ', $sel) . " FROM {$screen['tablas']} $where ORDER BY {$screen['orden']} LIMIT " . SEARCH_LIMIT);
+        $st->execute($args);
         $items = [];
-        // The open list's filter and page travel with the link, as on its rows
-        $back = [];
-        if (in_array($module_id, ['facturas', 'productos'], true) && is_string($_GET['volver'] ?? null)) {
-            parse_str($_GET['volver'], $back);
-        }
         foreach ($st->fetchAll() as $r) {
             $keys = [];
             foreach ($screen['pk'] as $i => $_) {
@@ -217,7 +223,7 @@ if ($route === '/api/sugerir-lista' && $method === 'GET') {
 }
 
 if ($route === '/buscar' && $method === 'GET') {
-    $q = trim((string) ($_GET['q'] ?? ''));
+    $q = field($_GET['q'] ?? '');
     view('core/search_page', ['q' => $q, 'groups' => search_global($q)]);
     exit;
 }
@@ -276,7 +282,7 @@ if ($route === '/informes' && $method === 'GET') {
         'compras_producto', 'articulos', 'no_vendidos', 'entradas_salidas', 'utilidad_producto', 'inventario', 'hoja_conteo', 'movimientos', 'impacto', 'rotacion', 'devoluciones_clientes' => 'Código de producto',
         'cargue' => 'Prefijo-factura inicial-factura final',
         'mayor', 'resultados', 'patrimonio', 'situacion', 'flujo_efectivo', 'comparativo', 'libro_inventario', 'comprobante_resumen', 'libro_comparativo', 'libro_comparativo_saldos', 'plan_cuentas' => 'Prefijo de cuenta',
-        'recaudos_tesoreria', 'relacion_terceros', 'retencion_fuente', 'retencion_iva', 'retencion_ica' => 'Documento del tercero',
+        'recaudos_tesoreria', 'relacion_terceros', 'retencion_fuente', 'retencion_iva', 'retencion_ica', 'gastos_pagados' => 'Documento del tercero',
         'compras_grupo' => 'Código de grupo contable',
         'compras_fecha', 'compras_proveedor', 'cxp_edades', 'saldos_proveedores' => 'Documento del proveedor',
         'consecutivos' => 'Tipo de comprobante',
@@ -418,8 +424,8 @@ if ($route === '/api/buscar') {
         $can_search = $can_search || perm($search_module, 'grabar');
     }
     $can_search || fail(403, 'Prohibido');
-    $q = trim((string) ($_GET['q'] ?? ''));
-    $type = (string) ($_GET['tipo'] ?? '');
+    $q = field($_GET['q'] ?? '');
+    $type = field($_GET['tipo'] ?? '');
     $res = [];
     if ($q !== '' && text_len($q) <= 60) {
         $res = match ($type) {
@@ -503,7 +509,7 @@ if (isset($new_routes[$route])) {
             }
             if (array_intersect($reloaded['remision_linea'], array_keys($quantity))) {
                 $kept = array_filter($reloaded['remision_linea'], static fn($link) => array_key_exists($link, $quantity));
-                foreach (['articulo', 'cantidad', 'valor', 'descuento', 'bodega', 'remision_linea', 'remision_iva', 'remision_nombre', 'remision_base', 'remision_descuento_unitario'] as $key) {
+                foreach (['articulo', 'cantidad', 'valor', 'descuento', 'bodega', 'remision_linea', 'remision_iva', 'remision_nombre', 'remision_base', 'remision_iva_unitario', 'remision_descuento_unitario'] as $key) {
                     $reloaded[$key] = array_values(array_intersect_key($reloaded[$key], $kept));
                 }
                 $reloaded['cantidad'] = array_map(static fn($link) => field($quantity[$link]), $reloaded['remision_linea']);
@@ -895,7 +901,7 @@ if ($route === '/modulo/pagos/nuevo') {
 // Tables, Schedules and Maintenance: create, edit and delete of a single table. Only an editor writes.
 if (extra_enabled('registro') && preg_match('#^/modulo/(tablas|horarios|mantenimiento)/(nuevo|editar|eliminar)$#', $route, $registry_route)) {
     [, $module_id, $registry_action] = $registry_route;
-    perm($module_id, 'grabar') || fail(403, 'Prohibido');
+    perm($module_id, $registry_action === 'eliminar' ? 'borrar' : 'grabar') || fail(403, 'Prohibido');
     $module = current(array_filter($modules, static fn($x) => $x['id'] === $module_id));
     $registry_keys = array_values(array_filter($_GET + $_POST, static fn($k) => preg_match('/^k[0-9]$/', (string) $k), ARRAY_FILTER_USE_KEY));
     if ($registry_action === 'eliminar') {
@@ -1137,7 +1143,7 @@ if ($route === '/consultador') {
         } else {
             $definition = query_formdef($_POST);
             $action = field($_POST['accion'] ?? 'actualizar');
-            if ($action === 'eliminar' && perm('consultador', 'grabar')) {
+            if ($action === 'eliminar' && perm('consultador', 'borrar')) {
                 db()->prepare('DELETE FROM sori_consultas WHERE cliente_id = ? AND id = ?')->execute([$client_id, (int) ($_POST['id'] ?? 0)]);
                 redirect('/consultador');
             }
@@ -1177,7 +1183,7 @@ if ($route === '/modulo/facturas/imprimir') {
     $data !== null || fail(404, 'No encontrado');
     perm('facturas', 'imprimir') || fail(403, 'Prohibido');
     ($data['factura']['T604Impresa'] ?? 'N') !== 'S' || perm('facturas', 'reimprimir') || fail(403, 'Prohibido');
-    $cashier = ($data['empresa']['T10ManejaRegistradora'] ?? 'N') === 'S';
+    $cashier = empty($data['pagos_pos']) && ($data['empresa']['T10ManejaRegistradora'] ?? 'N') === 'S';
     $error = null;
     if ($method === 'POST') {
         if (!csrf_valid()) {
@@ -1196,8 +1202,7 @@ if ($route === '/modulo/facturas/imprimir') {
             $file_name = 'factura-' . preg_replace('/[^A-Za-z0-9]+/', '-', trim($data['factura']['T604Prefijo']) . '-' . trim($data['factura']['T604NumFactura']));
             if ($target === 'excel') {
                 require __DIR__ . '/../app/accounting/report_export.php';
-                $excel_rows = array_map(static fn($l): array => [trim((string) $l['codigo']), (string) $l['nombre'], (float) $l['cantidad'], (float) $l['valor'],
-                    (float) $l['tarifa'], (float) $l['cantidad'] * (float) $l['valor'] + (float) $l['iva'] - (float) $l['descuento']], $data['lineas']);
+                $excel_rows = invoice_excel_rows($data, $received);
                 header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
                 header('Content-Disposition: attachment; filename="' . $file_name . '.xlsx"');
                 header('Cache-Control: no-store');
@@ -1323,7 +1328,7 @@ if ($route === '/modulo/solicitudes/nuevo') {
             $error = $result['error'];
         }
     }
-    view('purchases/form_price_request', ['prior' => $prior, 'error' => $error]);
+    view('purchases/form_pricerequest', ['prior' => $prior, 'error' => $error]);
     exit;
 }
 

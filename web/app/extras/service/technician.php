@@ -35,7 +35,7 @@ function svctech_save(PDO $bd, string $user, string $tax_id, string $typed, bool
     }
     return in_transaction($bd, static function () use ($bd, $user, $company_id, $tax_id, $percent, $discount_returns): array {
         $bd->prepare('REPLACE INTO SORI_TECNICO (Empresa, Nit, Porcentaje, Descuenta) VALUES (?, ?, ?, ?)')->execute([$company_id, $tax_id, num_legacy($percent, 2), $discount_returns ? 'S' : 'N']);
-        audit($bd, substr($user, 0, 20), 'TALLER TECNICO ' . $tax_id);
+        audit($bd, $user, 'TALLER TECNICO ' . $tax_id);
         return ['ok' => 'El técnico quedó guardado.'];
     }, 'No se pudo guardar el técnico.');
 }
@@ -45,7 +45,7 @@ function svctech_delete(PDO $bd, string $user, string $tax_id): array
 {
     return in_transaction($bd, static function () use ($bd, $user, $tax_id): array {
         $bd->prepare('DELETE FROM SORI_TECNICO WHERE Empresa = ? AND Nit = ?')->execute([company_code($bd), $tax_id]);
-        audit($bd, substr($user, 0, 20), 'TALLER TECNICO ' . $tax_id, '3');
+        audit($bd, $user, 'TALLER TECNICO ' . $tax_id, '3');
         return ['ok' => 'El técnico quedó quitado de la lista.'];
     }, 'No se pudo quitar el técnico.');
 }

@@ -3,10 +3,7 @@
 // FILE: app/extras/pos/logic.php
 declare(strict_types=1);
 
-const POS_SOURCES = ['contado' => 'Contado', 'nequi' => 'Nequi', 'bancolombia' => 'Bancolombia', 'daviplata' => 'Daviplata', 'bbva' => 'BBVA',
-    'cuenta_corriente' => 'Cuenta corriente', 'tarjeta_credito' => 'Tarjeta crédito', 'tarjeta_debito' => 'Tarjeta débito', 'bre_b' => 'Bre-B', 'otros' => 'Otros'];
-// Names printed on the receipt and the closing report: the payment sources plus the credit sale, which is not a source
-const POS_LABELS = POS_SOURCES + ['credito' => 'Crédito', 'bono' => 'Bono', 'apartado' => 'Apartado'];
+require_once __DIR__ . '/payment_sources.php';
 require_once __DIR__ . '/layaway.php';
 require_once __DIR__ . '/tips.php';
 require_once __DIR__ . '/../../../connectors/contract.php';
@@ -45,7 +42,7 @@ function pos_config_save(PDO $bd, string $prefix, string $tax_id): ?string
 function pos_shift_current(PDO $bd, string $user): ?array
 {
     $st = $bd->prepare("SELECT * FROM SORI_POS_TURNO WHERE Empresa = ? AND Cajero = ? AND Estado = 'A' LIMIT 1");
-    $st->execute([company_code($bd), substr($user, 0, 20)]);
+    $st->execute([company_code($bd), $user]);
     return $st->fetch() ?: null;
 }
 
@@ -69,7 +66,7 @@ function pos_shift_open(PDO $bd, string $user, string $base_text): array
             $st->execute([$company_id]);
             $number = (string) $st->fetchColumn();
             $bd->prepare('INSERT INTO SORI_POS_TURNO (Empresa, Numero, Cajero, Fecha, Hora, Base, Estado) VALUES (?, ?, ?, ?, ?, ?, ?)')
-                ->execute([$company_id, $number, substr($user, 0, 20), date('d/m/Y'), date('H:i:s'), num_legacy($base, 2), 'A']);
+                ->execute([$company_id, $number, $user, date('d/m/Y'), date('H:i:s'), num_legacy($base, 2), 'A']);
             audit($bd, $user, 'POS TURNO ' . $number . ' ABIERTO');
             return ['ok' => $number];
         }, 'No se pudo abrir el turno. Intente de nuevo.');
@@ -115,6 +112,15 @@ function pos_shift_moves(PDO $bd, string $shift): array
     $st->execute([company_code($bd), $shift]);
     $by_type = $st->fetchAll(PDO::FETCH_KEY_PAIR);
     return ['E' => round((float) ($by_type['E'] ?? 0), 2), 'S' => round((float) ($by_type['S'] ?? 0), 2)];
+}
+
+function pos_cash_total(float $value): string
+{
+    $text = number_format($value, 2, '.', '');
+    if (strlen($text) > 20) {
+        throw new DocError('El importe no cabe en la base de datos.');
+    }
+    return rtrim(rtrim($text, '0'), '.');
 }
 
 // Cash expected in the drawer: opening base plus cash sales, layaway payments and cash entries, less cash returned and withdrawn
@@ -263,8 +269,8 @@ function pos_arqueo_save(PDO $bd, string $user, array $counts, string $note): ar
         $expected = pos_shift_expected($bd, $shift);
         $number = pos_next_number($bd, 'SORI_POS_ARQUEO');
         $bd->prepare('INSERT INTO SORI_POS_ARQUEO (Empresa, Numero, Turno, Fecha, Hora, Esperado, Contado, Diferencia, Conteo, Nota) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            ->execute([$shift['Empresa'], $number, $shift['Numero'], date('d/m/Y'), date('H:i:s'), num_legacy($expected, 2), num_legacy($count['total'], 2),
-                num_legacy(round($count['total'] - $expected, 2), 2), $count['texto'], $note === '' ? ' ' : $note]);
+            ->execute([$shift['Empresa'], $number, $shift['Numero'], date('d/m/Y'), date('H:i:s'), pos_cash_total($expected), pos_cash_total($count['total']),
+                pos_cash_total(round($count['total'] - $expected, 2)), $count['texto'], $note === '' ? ' ' : $note]);
         audit($bd, $user, 'POS ARQUEO ' . $number . ' TURNO ' . $shift['Numero']);
         return ['ok' => $number];
     });
@@ -306,7 +312,7 @@ function pos_shift_close(PDO $bd, string $user, array $counts): array
         $expected = pos_shift_expected($bd, $shift);
         $st = $bd->prepare("UPDATE SORI_POS_TURNO SET Estado = 'C', FechaCierre = ?, HoraCierre = ?, Esperado = ?, Contado = ?, Diferencia = ?, Conteo = ?
             WHERE Empresa = ? AND Numero = ? AND Estado = 'A'");
-        $st->execute([date('d/m/Y'), date('H:i:s'), num_legacy($expected, 2), num_legacy($counted, 2), num_legacy(round($counted - $expected, 2), 2),
+        $st->execute([date('d/m/Y'), date('H:i:s'), pos_cash_total($expected), pos_cash_total($counted), pos_cash_total(round($counted - $expected, 2)),
             $count['texto'], $shift['Empresa'], $shift['Numero']]);
         if ($st->rowCount() === 0) {
             $bd->rollBack();
@@ -530,12 +536,6 @@ function pos_terms(PDO $bd): array
     return $bd->query("SELECT TRIM(T616Codigo) AS codigo, TRIM(T616Nombre) AS nombre FROM T616TIPOFORMAPAGO WHERE T616Cartera = 'S' ORDER BY CAST(T616DiasInc AS UNSIGNED), T616Codigo")->fetchAll();
 }
 
-function pos_payments(PDO $bd, string $prefix, string $number): array
-{
-    $st = $bd->prepare('SELECT Fuente, Valor, Recibido, Cambio, Turno FROM SORI_POS_PAGO WHERE Empresa = ? AND Prefijo = ? AND Factura = ? ORDER BY CAST(Consecutivo AS UNSIGNED)');
-    $st->execute([company_code($bd), $prefix, $number]);
-    return $st->fetchAll();
-}
 
 function pos_shift_get(PDO $bd, string $number): ?array
 {

@@ -46,7 +46,7 @@ function movement_lines(PDO $bd, string $company_id, array $input, string $kind,
         return ['error' => 'Agregue al menos un ítem.'];
     }
     $warehouses = array_column(movement_warehouses($bd, $company_id), 'codigo');
-    $sel = $bd->prepare("SELECT TRIM(c.T603Tipo) AS tipo, c.T603CostoPromedio AS costo_promedio, l.T630CodTipoIVA AS iva_tipo, l.T630ValorIVA AS iva
+    $sel = $bd->prepare("SELECT c.T603Codigo AS codigo, TRIM(c.T603Tipo) AS tipo, c.T603CostoPromedio AS costo_promedio, l.T630CodTipoIVA AS iva_tipo, l.T630ValorIVA AS iva
         FROM T603CONCEPTO c LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada
              AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = '1'
         WHERE c.T603CodEmpresa = ? AND c.T603Codigo = ? LIMIT 1");
@@ -62,6 +62,7 @@ function movement_lines(PDO $bd, string $company_id, array $input, string $kind,
         if (!$c) {
             return ['error' => str_replace('{c}', $item_code, 'Concepto no encontrado: {c}')];
         }
+        $item_code = trim((string) $c['codigo']);
         if ($c['tipo'] !== '1') {
             return ['error' => str_replace('{n}', (string) $n, 'El ítem {n} no es un artículo de bodega.')];
         }
@@ -166,6 +167,7 @@ function movement_date(string $date): DateTimeImmutable|string
 function movement_save(PDO $bd, string $typed_by, array $input, string $kind, int $max_lines = 200, bool $purchase = true, int $quantity_decimals = 2): array
 {
     $company_id = company_code($bd);
+    $audit_user = $typed_by;
     $typed_by = substr($typed_by, 0, 20);
     $type = field($input['tipo'] ?? '');
     if (!in_array($type, array_column(movement_types($bd, $kind), 'codigo'), true)) {
@@ -221,7 +223,7 @@ function movement_save(PDO $bd, string $typed_by, array $input, string $kind, in
         } else {
             stock_out($bd, $company_id, $lines);
         }
-        audit($bd, $typed_by, 'MOVIMIENTO ' . $type . '-' . $num);
+        audit($bd, $audit_user, 'MOVIMIENTO ' . $type . '-' . $num);
         $bd->commit();
     } catch (Throwable $ex) {
         if ($bd->inTransaction()) {
@@ -240,6 +242,7 @@ function movement_save(PDO $bd, string $typed_by, array $input, string $kind, in
 function transfer_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
+    $audit_user = $typed_by;
     $typed_by = substr($typed_by, 0, 20);
     $st = $bd->query("SELECT T617Codigo, T617Tipo FROM T617TIPOTRANSACCION WHERE T617Nombre LIKE '%TRASLADO%' AND T617Activo = 'S'");
     $types = ['E' => null, 'S' => null];
@@ -313,7 +316,7 @@ function transfer_save(PDO $bd, string $typed_by, array $input): array
         $bd->prepare("INSERT INTO T633TRASLADO (T633CodEmpresa, T633Agno, T633Numero, T633Fecha, T633ValorTotal, T633Anular, T633Concepto, T633NumEntrada, T633NumSalida,
                 T633Digita, T634NumEnvio, T634NumConfirmacion, T633CodTercero) VALUES (?, ?, ?, ?, ?, 'N', ?, ?, ?, ?, ' ', ' ', ?)")
             ->execute([$company_id, $year, $transfer_number, $date, num_legacy($total, 2), $concept === '' ? ' ' : $concept, $num, $num, $typed_by, $tax_id]);
-        audit($bd, $typed_by, 'TRASLADO ' . $year . '-' . $transfer_number);
+        audit($bd, $audit_user, 'TRASLADO ' . $year . '-' . $transfer_number);
         $bd->commit();
     } catch (Throwable $ex) {
         if ($bd->inTransaction()) {

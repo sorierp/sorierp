@@ -41,6 +41,6 @@ function seller_save(PDO $bd, string $typed_by, array $input, bool $new): array
             return ['error' => 'Ya existe un vendedor con ese código.'];
         }
     }
-    audit($bd, substr($typed_by, 0, 20), ($new ? 'Vendedor creado ' : 'Vendedor actualizado ') . $code);
+    audit($bd, $typed_by, ($new ? 'Vendedor creado ' : 'Vendedor actualizado ') . $code);
     return ['claves' => ['k0' => $code]];
 }

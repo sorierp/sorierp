@@ -38,7 +38,10 @@ function factus_token(array $env): string
 function factus_date(string $date): string
 {
     $d = DateTimeImmutable::createFromFormat('!d/m/Y', $date);
-    return $d === false ? '' : $d->format('Y-m-d');
+    if ($d === false || DateTimeImmutable::getLastErrors() !== false) {
+        throw new RuntimeException('Invalid due date: ' . $date);
+    }
+    return $d->format('Y-m-d');
 }
 
 // Factus body of one normalized payload (see payload.php)

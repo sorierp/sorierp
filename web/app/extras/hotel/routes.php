@@ -48,6 +48,7 @@ switch ($screen) {
 
     case 'reservas':
         if ($post) {
+            perm('hotel', 'anular') || fail(403, 'Prohibido');
             $r = hotel_cancelbooking($bd, $u['usuario'], field($_POST['numero'] ?? ''));
             $notice($r['ok'] ?? $r['error']);
             redirect('/hotel/reservas');

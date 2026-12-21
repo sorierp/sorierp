@@ -196,6 +196,8 @@ check_sources() {
                        "${web_src}/app/accounting/reminder.php" \
                        "${web_src}/app/contacts/contact.php" \
                        "${web_src}/app/contacts/form_contact.php" \
+                       "${web_src}/app/contacts/form_seller.php" \
+                       "${web_src}/app/contacts/seller.php" \
                        "${web_src}/app/company/form_company.php" \
                        "${web_src}/app/core/admin.php" \
                        "${web_src}/app/core/company.php" \
@@ -268,6 +270,8 @@ check_sources() {
                        "${web_src}/app/remission/remission.php" \
                        "${web_src}/app/extras/registry/form_registry.php" \
                        "${web_src}/app/extras/registry/registry.php" \
+                       "${web_src}/app/extras/service/commission.php" \
+                       "${web_src}/app/extras/service/commissions_page.php" \
                        "${web_src}/app/extras/service/form_svcorder.php" \
                        "${web_src}/app/extras/service/service_order.php" \
                        "${web_src}/app/extras/service/technician.php" \
@@ -307,7 +311,7 @@ check_sources() {
                        "${web_src}/app/core/search.php" \
                        "${web_src}/app/core/search_page.php" \
                        "${web_src}/app/purchases/price_request.php" \
-                       "${web_src}/app/purchases/form_price_request.php" \
+                       "${web_src}/app/purchases/form_pricerequest.php" \
                        "${web_src}/app/recaudos/recaudo.php" \
                        "${web_src}/app/recaudos/form_direct.php" \
                        "${db_src}/template.mdb" \
@@ -525,7 +529,7 @@ EOF
     admin_found="$(mariadb -N "$db_name" -e "SELECT 1 FROM sori_usuarios WHERE usuario='admin'")" \
         || abort "cannot check the admin user -abort"
     if [ -z "$admin_found" ]; then
-        admin_hash="$(php -r 'echo password_hash(trim(fgets(STDIN)), PASSWORD_DEFAULT);' <<< "$admin_pass")"
+        admin_hash="$(php -r 'echo password_hash(trim(fgets(STDIN)), PASSWORD_ARGON2ID);' <<< "$admin_pass")"
         [ -n "$admin_hash" ] || abort "cannot hash the admin password -abort"
         mariadb "$db_name" <<EOF || abort "cannot create the admin user -abort"
 INSERT INTO sori_usuarios (cliente_id, usuario, nombre, clave_hash, rol)

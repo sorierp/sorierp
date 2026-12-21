@@ -13,7 +13,7 @@ CREATE TABLE `CAUDITORIA`
  (
 	`Fecha`			varchar (10), 
 	`Hora`			varchar (8), 
-	`Usuario`			varchar (20), 
+	`Usuario`			varchar (30), 
 	`TipoAuditoria`			varchar (2), 
 	`Detalle`			text
 );

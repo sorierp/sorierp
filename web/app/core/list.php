@@ -1,7 +1,7 @@
 <?php
 // Generic list: search and pages over the main table of a module
 // FILE: app/core/list.php
-$q = trim((string) ($_GET['q'] ?? ''));
+$q = field($_GET['q'] ?? '');
 $page = max(1, (int) ($_GET['p'] ?? 1));
 $is_invoice = $module['id'] === 'facturas';
 $sort_options = $is_invoice ? invoice_list_order() : [];
@@ -24,65 +24,8 @@ if ($is_invoice) {
 }
 $pk = $screen['pk'] ?? [];
 
-$conditions = [];
-$args = [];
-if ($is_invoice && preg_match('/^([a-z0-9]{1,5})-([0-9]{1,10})$/iD', $q, $invoice_reference)) {
-    $conditions[] = 'f.T604Prefijo = ? AND f.T604NumFactura = ?';
-    $args = [$invoice_reference[1], $invoice_reference[2]];
-} elseif ($q !== '' && $screen['busqueda']) {
-    $like = '%' . addcslashes($q, '%_\\') . '%';
-    $conditions[] = '(' . implode(' OR ', array_map(static fn($e) => "$e LIKE ?", $screen['busqueda'])) . ')';
-    $args = array_fill(0, count($screen['busqueda']), $like);
-}
-// Optional filter chosen from a fixed list; its SQL comes from the view definition
 $filter = $screen['filtro'] ?? null;
-$f = (string) ($_GET['f'] ?? '');
-if ($filter && isset($filter['opciones_lista'][$f])) {
-    $conditions[] = $filter['opciones_lista'][$f][1];
-} else {
-    $f = '';
-}
-$dates = [];
-$date_error = false;
-if ($is_invoice) {
-    foreach (['desde' => '>=', 'hasta' => '<='] as $key => $operator) {
-        $value = $_GET[$key] ?? '';
-        if ($value === '') {
-            continue;
-        }
-        if (!is_string($value) || !report_date($value)) {
-            $date_error = true;
-            continue;
-        }
-        $dates[$key] = $value;
-        $conditions[] = $sort_options['fecha'] . " $operator ?";
-        $args[] = $value;
-    }
-    $date_error = $date_error || (isset($dates['desde'], $dates['hasta']) && $dates['desde'] > $dates['hasta']);
-    if ($date_error) {
-        $conditions[] = '1 = 0';
-    }
-}
-$extra = [];
-if ($is_invoice) {
-    $invoice_filters = [
-        'tercero' => 'f.T604CodTercero = ?',
-        'forma' => 'f.T604CodFormaPago = ?',
-        'vendedor' => 'f.T604Vendedor = ?',
-        'min' => $sort_options['total'] . ' >= ?',
-        'max' => $sort_options['total'] . ' <= ?',
-    ];
-    foreach ($invoice_filters as $key => $condition) {
-        $value = $_GET[$key] ?? '';
-        if (!is_string($value) || $value === '' || (($key === 'min' || $key === 'max') && !is_numeric($value))) {
-            continue;
-        }
-        $extra[$key] = $value;
-        $conditions[] = $condition;
-        $args[] = $value;
-    }
-}
-$where = $conditions ? 'WHERE ' . implode(' AND ', $conditions) : '';
+[$where, $args, $f, $dates, $extra, $date_error] = list_conditions($screen, $is_invoice, $q, $_GET);
 
 $st = db_client()->prepare("SELECT COUNT(*) FROM {$screen['tablas']} $where");
 $st->execute($args);
@@ -116,6 +59,7 @@ if ($is_invoice) {
         $active_filters['f'] = 'Estado: ' . $filter['opciones_lista'][$f][0];
     }
 }
+$back = $filters + ($page > 1 ? ['p' => $page] : []);
 $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $target] + $filters);
 ?>
 <div class="area-content">
@@ -153,7 +97,6 @@ $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $
             <?php endforeach; ?>
         </select>
         <?php endif; ?>
-        <?php $back = $filters + ($page > 1 ? ['p' => $page] : []); ?>
         <input type="text" name="q" data-suggest="/api/sugerir-lista?modulo=<?= e($module['id']) ?><?= e($back ? '&volver=' . rawurlencode(http_build_query($back)) : '') ?>" autocomplete="off" value="<?= e($q) ?>" aria-label="<?= e($is_invoice ? 'Buscar en todas las facturas' : 'Filtrar esta lista') ?>" placeholder="<?= e($is_invoice ? 'Buscar en todas las facturas' : 'Filtrar esta lista') ?>" maxlength="60">
     <script src="/resources/search_bar.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/search_bar.js') ?>"></script>
         <?php if ($is_invoice): ?>
@@ -239,12 +182,7 @@ $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $
                     foreach ($pk as $i => $_) {
                         $keys["k$i"] = $r["k$i"];
                     }
-                    if ($is_invoice || $module['id'] === 'productos') {
-                        $keys += $filters;
-                        if ($page > 1) {
-                            $keys['p'] = $page;
-                        }
-                    } ?>
+                    $keys += $back; ?>
                     <td><a class="btn-small" href="/modulo/<?= e($module['id']) ?>/ver?<?= e(http_build_query($keys)) ?>" aria-label="<?= e('Ver ' . implode(' ', array_slice($keys, count($pk) > 1 ? 1 : 0, max(1, count($pk) - 1)))) ?>"><?= e('Ver') ?></a></td>
                 <?php endif; ?>
             </tr>

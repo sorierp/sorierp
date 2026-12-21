@@ -88,6 +88,7 @@ function provpay_post(PDO $bd, string $company_id, array $purchase, string $num,
 function provpay_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
+    $audit_user = $typed_by;
     $typed_by = substr($typed_by, 0, 20);
     $purchase_type = field($input['tipo'] ?? '');
     $purchase_number = field($input['numero'] ?? '');
@@ -118,9 +119,8 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
     if ($d > new DateTimeImmutable('today')) {
         return ['error' => 'La fecha no puede ser futura.'];
     }
-    $raw_value = field($input['valor'] ?? '');
-    $value = preg_match('/^\d{1,12}(\.\d+)?$/D', $raw_value) ? round((float) $raw_value, 2) : 0.0;
-    if ($value < 0.01) {
+    $value = money_pos(field($input['valor'] ?? ''));
+    if ($value === null) {
         return ['error' => 'Valor no válido.'];
     }
     $st = $bd->prepare('SELECT T10ContabilidadAbono FROM T10EMPRESA WHERE T10CodEmpresa = ?');
@@ -187,7 +187,7 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
             ->execute(array_values($row));
 
         $notice = $online ? provpay_post($bd, $company_id, $purchase, $num, $account, $d, $value) : null;
-        audit($bd, $typed_by, 'PAGO ' . $purchase['tipo'] . '-' . $num . ' COMPRA ' . $purchase['tipo'] . '-' . $purchase['numero']);
+        audit($bd, $audit_user, 'PAGO ' . $purchase['tipo'] . '-' . $num . ' COMPRA ' . $purchase['tipo'] . '-' . $purchase['numero']);
         $bd->commit();
     } catch (DocError $ex) {
         if ($bd->inTransaction()) {

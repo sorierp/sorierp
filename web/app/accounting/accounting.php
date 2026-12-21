@@ -116,7 +116,7 @@ function accounting_savemanual(PDO $bd, string $user, array $input): array
                 'center' => $cost_center === '' ? ' ' : $cost_center, 'detail' => $detail === '' ? ' ' : $detail];
         }
         post_document($bd, $company, $year, $type, $number, $legacy_date, 'CONTABILID', $description, num_legacy($debit_sum / 100, 2), $lines, 1);
-        audit($bd, substr($user, 0, 20), "COMPROBANTE $year-$type-$number");
+        audit($bd, $user, "COMPROBANTE $year-$type-$number");
         $bd->commit();
         return ['claves' => ['k0' => $company, 'k1' => $year, 'k2' => $type, 'k3' => $number]];
     } catch (DocError $e) {
@@ -169,11 +169,11 @@ function accounting_setperiod(PDO $bd, string $user, string $period, string $sco
         $closed = (bool) $verify->fetchColumn();
         if ($action === 'cerrar' && !$closed) {
             $bd->prepare("INSERT INTO $table ($cols) VALUES (?, ?, ?)")->execute($clave);
-            audit($bd, substr($user, 0, 20), "CIERRE CONTABLE $period");
+            audit($bd, $user, "CIERRE CONTABLE $period");
         }
         if ($action === 'abrir' && $closed) {
             $bd->prepare("DELETE FROM $table WHERE $where")->execute($clave);
-            audit($bd, substr($user, 0, 20), "REAPERTURA CONTABLE $period");
+            audit($bd, $user, "REAPERTURA CONTABLE $period");
         }
         $bd->commit();
         return null;
@@ -347,7 +347,7 @@ function reconcile_save(PDO $bd, string $typed_by, array $input): array
             $value = $checked ? $to->format('d/m/Y') : RECONCILE_NONE;
             $upd->execute([$value, $company_id, $year, $m['tipo'], $m['numero'], $m['consec'], $account]);
         }
-        audit($bd, substr($typed_by, 0, 20), 'CONCILIACION ' . $account . ' ' . $to->format('d/m/Y'));
+        audit($bd, $typed_by, 'CONCILIACION ' . $account . ' ' . $to->format('d/m/Y'));
         return ['ok' => 'Conciliación guardada: ' . $marked . ' movimientos conciliados al ' . $to->format('d/m/Y') . '.'];
     }, 'No se pudo guardar la conciliación.');
 }
@@ -378,7 +378,7 @@ function close_preview(PDO $bd, string $year): array
         }
     }
     ksort($accounts);
-    $done = expense_one($bd, 'SELECT T104NumeroDoc FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND COALESCE(T104Aplicacion, \'\') NOT IN (\'RECAUDO\', \'BONO\') LIMIT 1', [$company_id, $year, CLOSE_DOCTYPE]);
+    $done = expense_one($bd, 'SELECT T104NumeroDoc FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND COALESCE(T104Aplicacion, \'\') NOT IN (\'RECAUDO\', \'BONO\') AND COALESCE(T104Anulado, \'N\') <> \'S\' LIMIT 1', [$company_id, $year, CLOSE_DOCTYPE]);
     return ['accounts' => $accounts, 'result' => -$result, 'done' => $done];
 }
 
@@ -411,6 +411,14 @@ function close_year(PDO $bd, string $typed_by, string $year, string $tax_id, str
         if (!$preview['accounts']) {
             throw new DocError('No hay movimiento en cuentas de resultados para cerrar en ' . $year . '.');
         }
+        $balance = expense_one($bd, "SELECT ROUND(COALESCE(SUM(" . num_sql('m.T106ValorDebito') . " - " . num_sql('m.T106ValorCredito') . "), 0), 2)
+            FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno
+                AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
+            WHERE m.T106CodEmpresa = ? AND m.T106Agno = ? AND COALESCE(h.T104Anulado, 'N') <> 'S'
+                AND " . date_sql('h.T104Fecha') . " <= ?", [$company_id, $year, $date->format('Y-m-d')]);
+        if ((float) $balance != 0.0) {
+            throw new DocError('El balance de prueba del ejercicio no cuadra. Diferencia: ' . num_format((float) $balance, 2) . '.');
+        }
         $pick = static fn(string $prefix): ?string => expense_one($bd, "SELECT T100CodCta FROM T100CUENTA WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100Movimiento = 'S' AND T100CodCta LIKE ? ORDER BY T100CodCta LIMIT 1", [$company_id, $year, $prefix . '%']);
         $profit_account = $pick('3605');
         $loss_account = $pick('3610');
@@ -428,7 +436,7 @@ function close_year(PDO $bd, string $typed_by, string $year, string $tax_id, str
         $number = (string) (1 + (int) expense_one($bd, 'SELECT COALESCE(MAX(CAST(T104NumeroDoc AS UNSIGNED)), 0) FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ?', [$company_id, $year, CLOSE_DOCTYPE]));
         $total = array_sum(array_map(static fn($l) => (float) $l['debit'], $lines));
         post_document($bd, $company_id, $year, CLOSE_DOCTYPE, $number, $date->format('d/m/Y'), 'CONTABILID', 'Cierre del ejercicio ' . $year, num_legacy($total, 2), $lines);
-        audit($bd, substr($typed_by, 0, 20), 'CIERRE EJERCICIO ' . $year);
+        audit($bd, $typed_by, 'CIERRE EJERCICIO ' . $year);
         return ['ok' => 'Cierre de ' . $year . ' guardado en el documento ' . CLOSE_DOCTYPE . '-' . $number . ($result >= 0 ? ': utilidad ' : ': pérdida ') . number_format(abs($result), 2, ',', '.') . '.'];
     }, 'No se pudo guardar el cierre.');
 }
@@ -438,7 +446,7 @@ function close_undo(PDO $bd, string $typed_by, string $year): array
 {
     $company_id = company_code($bd);
     return in_transaction($bd, function () use ($bd, $company_id, $year, $typed_by) {
-        $number = expense_one($bd, 'SELECT T104NumeroDoc FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND COALESCE(T104Aplicacion, \'\') NOT IN (\'RECAUDO\', \'BONO\') LIMIT 1 FOR UPDATE', [$company_id, $year, CLOSE_DOCTYPE]);
+        $number = expense_one($bd, 'SELECT T104NumeroDoc FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND COALESCE(T104Aplicacion, \'\') NOT IN (\'RECAUDO\', \'BONO\') AND COALESCE(T104Anulado, \'N\') <> \'S\' LIMIT 1 FOR UPDATE', [$company_id, $year, CLOSE_DOCTYPE]);
         if ($number === null) {
             throw new DocError('El año no tiene documento de cierre.');
         }
@@ -447,7 +455,7 @@ function close_undo(PDO $bd, string $typed_by, string $year): array
             throw new DocError($locked);
         }
         expense_unpost($bd, $company_id, $year, CLOSE_DOCTYPE, (string) $number);
-        audit($bd, substr($typed_by, 0, 20), 'BORRADO CIERRE EJERCICIO ' . $year, '3');
+        audit($bd, $typed_by, 'BORRADO CIERRE EJERCICIO ' . $year, '3');
         return ['ok' => 'Se borró el documento de cierre de ' . $year . '. Puede volver a cerrar.'];
     }, 'No se pudo borrar el cierre.');
 }

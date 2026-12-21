@@ -8,16 +8,24 @@
             .catch(function () { return []; });
     }
 
+    var requests = new WeakMap();
     function suggest(input, listId, type, value, label) {
+        input.addEventListener('focus', function () {
+            var list = document.getElementById(listId);
+            requests.delete(list);
+            list.innerHTML = '';
+        });
         input.addEventListener('input', function () {
             var q = input.value.trim();
             var list = document.getElementById(listId);
             list.innerHTML = '';
+            var request = {};
+            requests.set(list, request);
             if (q.length < 2) {
                 return;
             }
             search(type, q).then(function (rows) {
-                if (input.value.trim() !== q) {
+                if (requests.get(list) !== request || input.value.trim() !== q) {
                     return;
                 }
                 rows.forEach(function (row) {

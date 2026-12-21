@@ -68,7 +68,6 @@ function contact_read(PDO $bd, string $company_id, string $tax_id): ?array
 function contact_save(PDO $bd, string $typed_by, array $input, bool $fresh_item): array
 {
     $company_id = company_code($bd);
-    $typed_by = substr($typed_by, 0, 20);
     $tax_id = field($input['nit'] ?? '');
     $c = static fn(string $k): string => field($input[$k] ?? '');
     $row_exists = static function (string $sql, array $p) use ($bd): bool {
@@ -180,7 +179,7 @@ function contact_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
         'T12CodDpto' => $department, 'T12CodCiudad' => $city, 'T12Direccion' => $address, 'T12Telefono' => $empty_if_empty($c('telefono')),
         'T12Celular1' => $empty_if_empty($c('celular')), 'T12EMail' => $empty_if_empty($c('correo')), 'T12Sexo' => $empty_if_empty($c('sexo')), 'T12FechaNace' => $empty_if_empty($birth_date),
         'T12Observacion' => $empty_if_empty($c('observacion')), 'T12TipoRegimen' => $c('regimen'), 'T12Profesion' => $empty_if_empty($c('profesion')),
-        'T12CodCalifica' => $empty_if_empty($c('calificacion')), 'T12Cupo' => num_legacy($credit_limit, 0), 'T12CupoFacturas' => $invoice_limit,
+        'T12CodCalifica' => $empty_if_empty($c('calificacion')), 'T12Cupo' => num_legacy($credit_limit, 2), 'T12CupoFacturas' => $invoice_limit,
         'T12FormaPago' => $empty_if_empty($c('pago')), 'T12Vendedor' => $empty_if_empty($c('vendedor')), 'T12Pais' => $country,
     ];
 

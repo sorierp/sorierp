@@ -123,7 +123,7 @@ function order_save(PDO $bd, string $user, array $input): array
             $st->execute([$company, $year, $number, $line['codigo_articulo'], (string) ($i + 1), num_legacy($line['cantidad'], 4),
                 num_legacy($line['costo'], 4), num_legacy($line['iva'], 2), $line['bodega'], num_legacy($line['tarifa'], 2)]);
         }
-        audit($bd, substr($user, 0, 20), "PEDIDO $year-$number");
+        audit($bd, $user, "PEDIDO $year-$number");
         $bd->commit();
         return ['claves' => ['k0' => $company, 'k1' => $year, 'k2' => $number]];
     } catch (DocError $e) {

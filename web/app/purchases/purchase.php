@@ -147,7 +147,7 @@ function purchase_lines(PDO $bd, string $company_id, array $input, bool $allow_d
     if (!$item_codes || count($item_codes) > 200) {
         return ['error' => 'Agregue al menos un ítem.'];
     }
-    $sel = $bd->prepare('SELECT TRIM(T603Tipo) AS tipo FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Codigo = ?');
+    $sel = $bd->prepare('SELECT T603Codigo AS codigo, TRIM(T603Tipo) AS tipo FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Codigo = ?');
     $list_exists = $bd->prepare('SELECT 1 FROM T630LISTAVALORES l JOIN T603CONCEPTO c ON c.T603CodEmpresa = l.T630CodEmpresa AND c.T603CodTemporada = l.T630CodTemporada AND c.T603Codigo = l.T630CodConcepto WHERE l.T630CodEmpresa = ? AND l.T630CodConcepto = ? AND l.T630Codigo = ? LIMIT 1');
     foreach ($item_codes as $i => $item_code) {
         $n = $i + 1;
@@ -158,17 +158,19 @@ function purchase_lines(PDO $bd, string $company_id, array $input, bool $allow_d
             continue;
         }
         $sel->execute([$company_id, $item_code]);
-        $t = $sel->fetchColumn();
-        if ($item_code === '' || $t === false) {
+        $c = $sel->fetch();
+        if ($item_code === '' || !$c) {
             return ['error' => str_replace('{c}', $item_code, 'Concepto no encontrado: {c}')];
         }
+        $item_code = trim((string) $c['codigo']);
+        $t = $c['tipo'];
         $quantity = decimal_pos($input['cantidad'][$i] ?? null);
         $cost = money_pos($input['valor'][$i] ?? null);
         $rate = decimal_pos($input['iva'][$i] ?? '0', true);
         if ($quantity === null || $quantity > 99999 || $cost === null || $rate === null || $rate > 100) {
             return ['error' => str_replace('{n}', (string) $n, 'Cantidad, valor o IVA no válido en el ítem {n}.')];
         }
-        $gross = $quantity * $cost;
+        $gross = round($quantity * $cost, 4);
         $discount = $discount_input === '' ? 0.0 : (is_scalar($discount_input) ? money_pos($discount_input, true) : null);
         if ($discount === null || $discount > $gross) {
             return ['error' => str_replace('{n}', (string) $n, 'Descuento no válido en el ítem {n}.')];
@@ -207,6 +209,7 @@ function purchase_lines(PDO $bd, string $company_id, array $input, bool $allow_d
 function purchase_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
+    $audit_user = $typed_by;
     $typed_by = substr($typed_by, 0, 20);
     $type = field($input['tipo'] ?? '');
     $tax_id = field($input['proveedor'] ?? '');
@@ -243,7 +246,14 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
     }
     $st = $bd->prepare('SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ?');
     $st->execute([$company_id, $tax_id]);
-    if ($tax_id === '' || !$st->fetchColumn()) {
+    $found = $st->fetchColumn();
+    if (!$found && preg_match('/^([0-9]{3,15})-([0-9])$/D', $tax_id, $parts)) {
+        $st = $bd->prepare('SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ? AND TRIM(T12Dv) = ?');
+        $st->execute([$company_id, $parts[1], $parts[2]]);
+        $found = $st->fetchColumn();
+        $tax_id = $parts[1];
+    }
+    if ($tax_id === '' || !$found) {
         return ['error' => 'Proveedor no válido.'];
     }
     $st = $bd->prepare('SELECT T616DiasInc, T616Cartera FROM T616TIPOFORMAPAGO WHERE T616Codigo = ?');
@@ -366,9 +376,9 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
             $bd->prepare('UPDATE T693SOLICITACOSTO SET T693TipoTransaccion = ?, T693NumEntrada = ?
                 WHERE T693CodEmpresa = ? AND T693Agno = ? AND T693NumeroDoc = ?')
                 ->execute([$type, $num, $company_id, $request_year, $request_number]);
-            audit($bd, $typed_by, 'SOLICITUD ' . $request_year . '-' . $request_number . ' A COMPRA ' . $type . '-' . $num);
+            audit($bd, $audit_user, 'SOLICITUD ' . $request_year . '-' . $request_number . ' A COMPRA ' . $type . '-' . $num);
         }
-        audit($bd, $typed_by, 'COMPRA ' . $type . '-' . $num . ' FACTURA ' . $invoice);
+        audit($bd, $audit_user, 'COMPRA ' . $type . '-' . $num . ' FACTURA ' . $invoice);
         $bd->commit();
     } catch (DocError $ex) {
         if ($bd->inTransaction()) {
@@ -395,7 +405,6 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
 function purchase_cancel(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
-    $typed_by = substr($typed_by, 0, 20);
     $year = field($input['k1'] ?? '');
     $type = field($input['k2'] ?? '');
     $num = field($input['k3'] ?? '');

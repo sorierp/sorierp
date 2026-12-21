@@ -316,6 +316,8 @@ form .mark { display: inline-flex; align-items: center; gap: 6px; margin-right: 
 .hotel-rack td.booked { background: #f4b6c8; }
 .hotel-rack td.occupied { background: #4a7fc1; }
 .hotel-rack td.checkout { background: #5aa469; }
+.hotel-rack td.checkout-reserva { background: linear-gradient(90deg, #5aa469 50%, #f4b6c8 50%); }
+.hotel-rack td.checkout-ingreso { background: linear-gradient(90deg, #5aa469 50%, #4a7fc1 50%); }
 .hotel-rack td.cleaning { background: #d64545; }
 .hotel-rack td.maintenance { background: #f2c94c; }
 

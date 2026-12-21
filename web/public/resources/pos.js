@@ -38,7 +38,7 @@
         var first = document.querySelector('#pagos .pago-valor');
         if (first && document.querySelectorAll('#pagos .pago').length === 1) {
             var voucher = document.getElementById('valor-bono');
-            first.value = String(Math.max(0, Math.round((total() - (voucher && parseFloat(voucher.value) || 0)) * 100) / 100));
+            first.value = String(Math.max(0, Math.round(total() * 100) - (voucher ? cents(voucher) : 0)) / 100);
         }
         change();
     }
@@ -198,19 +198,23 @@
         box.appendChild(div);
         return value;
     }
+    function cents(input) {
+        var value = parseFloat(input.value) || 0;
+        return Math.round((value + value * Number.EPSILON) * 100);
+    }
     function cashValue() {
         var s = 0;
         document.querySelectorAll('#pagos .pago').forEach(function (d) {
-            if (d.querySelector('select').value === 'contado') { s += parseFloat(d.querySelector('.pago-valor').value) || 0; }
+            if (d.querySelector('select').value === 'contado') { s += cents(d.querySelector('.pago-valor')); }
         });
         return s;
     }
     function change() {
-        var received = parseFloat(document.getElementById('recibido').value);
+        var received = cents(document.getElementById('recibido'));
         var cash = cashValue();
         var tip = document.getElementById('propina');
-        if (tip && document.getElementById('propina-fuente').value === 'contado') { cash += parseFloat(tip.value) || 0; }
-        document.getElementById('cambio').textContent = money(isNaN(received) ? 0 : Math.max(0, received - cash));
+        if (tip && document.getElementById('propina-fuente').value === 'contado') { cash += cents(tip); }
+        document.getElementById('cambio').textContent = money(cash > 0 ? Math.max(0, received - cash) / 100 : 0);
     }
     function showSuggestions(list, items) {
         list.textContent = '';
@@ -302,7 +306,11 @@
     var voucherValue = document.getElementById('valor-bono');
     if (voucherValue) { voucherValue.addEventListener('input', totals); }
     term.addEventListener('change', function () {
-        document.getElementById('de-contado').hidden = term.value !== '';
+        var panel = document.getElementById('de-contado');
+        panel.hidden = term.value !== '';
+        panel.querySelectorAll('input, select').forEach(function (field) {
+            field.disabled = panel.hidden;
+        });
         if (term.value !== '' && voucherValue) { voucherNumber.value = ''; voucherValue.value = ''; totals(); }
     });
     // A sale with an unknown customer is rejected and the cart is lost, so it is checked before sending

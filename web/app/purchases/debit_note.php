@@ -197,6 +197,7 @@ function stock_outreturn(PDO $bd, string $company_id, array $lines): void
 function debitnote_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
+    $audit_user = $typed_by;
     $typed_by = substr($typed_by, 0, 20);
     $purchase_type = field($input['tipo'] ?? '');
     $purchase_number = field($input['numero'] ?? '');
@@ -389,7 +390,7 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
         if ($online) {
             debitnote_post($bd, $company_id, $purchase, $lines, $num, $payment, $payment_row['T616Cartera'] === 'S', $withholding_amount, $d);
         }
-        audit($bd, $typed_by, 'DEVOLUCION PROVEEDOR ' . $num . ' COMPRA ' . $purchase['tipo'] . '-' . $purchase['numero']);
+        audit($bd, $audit_user, 'DEVOLUCION PROVEEDOR ' . $num . ' COMPRA ' . $purchase['tipo'] . '-' . $purchase['numero']);
         $bd->commit();
     } catch (DocError $ex) {
         if ($bd->inTransaction()) {

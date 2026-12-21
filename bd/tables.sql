@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS SORI_REMISION (
     Tercero     varchar(15)  NOT NULL,
     Detalle     varchar(100) NOT NULL DEFAULT ' ',
     Anulada     char(1)      NOT NULL DEFAULT 'N',
-    Digita      varchar(20)  NOT NULL DEFAULT ' ',
+    Digita      varchar(30)  NOT NULL DEFAULT ' ',
     Hora        varchar(10)  NOT NULL DEFAULT ' ',
     PRIMARY KEY (Empresa, Numero)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS SORI_POS_CONFIG (
 CREATE TABLE IF NOT EXISTS SORI_POS_TURNO (
     Empresa     varchar(5)   NOT NULL,
     Numero      varchar(10)  NOT NULL,
-    Cajero      varchar(20)  NOT NULL,
+    Cajero      varchar(30)  NOT NULL,
     Fecha       varchar(10)  NOT NULL,
     Hora        varchar(8)   NOT NULL DEFAULT ' ',
     Base        varchar(20)  NOT NULL DEFAULT '0',
@@ -153,7 +153,7 @@ CREATE TABLE IF NOT EXISTS SORI_POS_APARTADO (
     Estado      char(1)      NOT NULL DEFAULT 'A',
     Prefijo     varchar(20)  NOT NULL DEFAULT ' ',
     Factura     varchar(10)  NOT NULL DEFAULT ' ',
-    Usuario     varchar(20)  NOT NULL,
+    Usuario     varchar(30)  NOT NULL,
     PRIMARY KEY (Empresa, Numero),
     KEY idx_factura (Empresa, Prefijo, Factura)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -185,7 +185,7 @@ CREATE TABLE IF NOT EXISTS SORI_POS_ABONO (
     Agno        varchar(4)   NOT NULL,
     TipoDoc     varchar(10)  NOT NULL,
     Documento   varchar(20)  NOT NULL,
-    Usuario     varchar(20)  NOT NULL,
+    Usuario     varchar(30)  NOT NULL,
     PRIMARY KEY (Empresa, Apartado, Consecutivo),
     KEY idx_turno (Empresa, Turno)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -286,10 +286,16 @@ CREATE TABLE IF NOT EXISTS SORI_POS_PEDIDO (
     Cliente     varchar(15)  NOT NULL DEFAULT '',
     Vendedor    varchar(10)  NOT NULL DEFAULT '',
     Version     int          NOT NULL DEFAULT 1,
-    Usuario     varchar(20)  NOT NULL,
+    Usuario     varchar(30)  NOT NULL,
     PRIMARY KEY (Empresa, Mesa)
 ) ENGINE=InnoDB;
 
+ALTER TABLE SORI_POS_TURNO MODIFY Cajero varchar(30) NOT NULL;
+ALTER TABLE SORI_POS_APARTADO MODIFY Usuario varchar(30) NOT NULL;
+ALTER TABLE SORI_POS_ABONO MODIFY Usuario varchar(30) NOT NULL;
+ALTER TABLE SORI_POS_PEDIDO MODIFY Usuario varchar(30) NOT NULL;
+ALTER TABLE CAUDITORIA MODIFY Usuario varchar(30) NULL;
+ALTER TABLE SORI_REMISION MODIFY Digita varchar(30) NOT NULL DEFAULT ' ';
 -- Voluntary tips: off until a liability account is chosen. A tip is owed to the staff, it is not a sale
 ALTER TABLE SORI_POS_CONFIG ADD COLUMN IF NOT EXISTS CuentaPropina varchar(20) NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS SORI_POS_PROPINA (
@@ -339,10 +345,11 @@ CREATE TABLE IF NOT EXISTS SORI_NOMINA_VALE (
     TipoDoc     varchar(5)   NOT NULL,
     Documento   varchar(10)  NOT NULL,
     Anulado     char(1)      NOT NULL DEFAULT 'N',
-    Usuario     varchar(20)  NOT NULL,
+    Usuario     varchar(30)  NOT NULL,
     PRIMARY KEY (Empresa, Numero),
     KEY idx_periodo (Empresa, Periodo, Nit, Concepto)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+ALTER TABLE SORI_NOMINA_VALE MODIFY Usuario varchar(30) NOT NULL;
 
 -- Workshop technicians and the usual percentage of each.
 CREATE TABLE IF NOT EXISTS SORI_TECNICO (
