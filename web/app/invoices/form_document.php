@@ -26,7 +26,7 @@ $registry_row = static function (string $item_code, string $quantity, string $va
                 <td><span class="f-name"><?= e($name) ?></span><small class="f-stock field-hint" role="status"></small></td>
                 <td><select name="bodega[]" aria-label="<?= e('Bodega') ?>" class="f-warehouse"<?= $can_change_warehouse ? '' : ' disabled' ?>><?php foreach ($options['bodegas'] as $b): ?><option value="<?= e(trim($b['codigo'])) ?>"<?= trim($b['codigo']) === $warehouse ? ' selected' : '' ?>><?= e(trim($b['codigo']) . ' ' . trim($b['nombre'])) ?></option><?php endforeach; ?></select></td>
                 <td><select name="lista[]" aria-label="<?= e('Lista') ?>" class="f-list"<?= $can_change_list ? '' : ' disabled' ?>><?php foreach ($options['listas'] as $li): ?><option value="<?= e(trim($li['codigo'])) ?>"<?= trim($li['codigo']) === $list ? ' selected' : '' ?>><?= e(trim($li['codigo'])) ?></option><?php endforeach; ?></select></td>
-                <td><input type="number" name="cantidad[]" aria-label="<?= e('Cantidad') ?>" value="<?= e($quantity) ?>" min="0" step="any" class="f-qty"></td>
+                <td><input type="number" name="cantidad[]" aria-label="<?= e('Cantidad') ?>" value="<?= e($quantity) ?>" min="0" step="0.01" class="f-qty"></td>
                 <td><input type="number" <?= $link === '' ? 'name="valor[]"' : '' ?> aria-label="<?= e('Valor') ?>" value="<?= e($val) ?>" min="0" step="any" class="f-value" readonly></td>
                 <td><input type="number" <?= $link === '' ? 'name="descuento[]"' : '' ?> aria-label="<?= e('Descuento') ?>" value="<?= e($desc) ?>" min="0" step="any" class="f-disc" readonly></td>
                 <td class="num f-vat">0</td>

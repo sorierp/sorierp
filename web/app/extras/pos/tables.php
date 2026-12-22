@@ -111,7 +111,8 @@ function pos_table_save(PDO $bd, string $user, string $table, int $version, arra
         if ($ex instanceof PDOException && $ex->getCode() === '23000') {
             return $changed;
         }
-        error_log('sori: table order not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] table order not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar. Intente de nuevo.'];
     }
 }

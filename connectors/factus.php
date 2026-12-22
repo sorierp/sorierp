@@ -54,12 +54,17 @@ function factus_body(array $payload): array
         throw new RuntimeException('The customer document type is not a DIAN code: ' . $customer['document_type']);
     }
     $legal = $customer['document_type'] === '31';
-    $payment = ['payment_form' => $credit ? '2' : '1', 'payment_method_code' => $doc['payment_means'], 'amount' => number_format($payload['totals']['total'], 2, '.', '')];
-    if ($credit) {
-        $payment['due_date'] = factus_date($doc['due_date']);
+    // Factus takes one entry per means of payment
+    $payments = [];
+    foreach ($doc['payments'] as $paid) {
+        $payment = ['payment_form' => $credit ? '2' : '1', 'payment_method_code' => $paid['means'], 'amount' => number_format($paid['amount'], 2, '.', '')];
+        if ($credit) {
+            $payment['due_date'] = factus_date($doc['due_date']);
+        }
+        $payments[] = $payment;
     }
     $body = [
-        'reference_code' => $doc['prefix'] . '-' . $doc['number'], 'observation' => substr($doc['notes'], 0, 500), 'payment_details' => [$payment],
+        'reference_code' => $doc['prefix'] . '-' . $doc['number'], 'observation' => substr($doc['notes'], 0, 500), 'payment_details' => $payments,
         'customer' => [
             'identification_document_code' => $customer['document_type'], 'identification' => preg_replace('/\D/', '', $customer['nit']),
             'legal_organization_code' => $legal ? '1' : '2', 'tribute_code' => $customer['tax'] === '01' ? '01' : 'ZZ', 'address' => $customer['address'],
@@ -68,17 +73,36 @@ function factus_body(array $payload): array
         ],
         'items' => [],
     ];
-    if ($customer['check_digit'] !== '') {
+    // DIAN responsibilities of the customer; without them Factus records R-99-PN
+    $known = ['O-13', 'O-15', 'O-23', 'O-47', 'R-99-PN'];
+    $responsibilities = array_values(array_unique(array_intersect($customer['obligations'], $known)));
+    // The contact form records a large taxpayer as its tax regime
+    if ($responsibilities === [] && $customer['regime'] === '3') {
+        $responsibilities = ['O-13'];
+    }
+    if ($responsibilities !== []) {
+        $body['customer']['responsibilities'] = $responsibilities;
+    }
+    // Only a NIT carries a check digit
+    if ($legal && $customer['check_digit'] !== '') {
         $body['customer']['dv'] = $customer['check_digit'];
     }
     $body['customer'][$legal ? 'company' : 'names'] = $customer['name'];
+    $total = 0.0;
     foreach ($payload['lines'] as $line) {
+        $base = round(round($line['quantity'], 2) * round($line['unit_value'], 2), 2) - round($line['discount'], 2);
+        $total += $base + round($base * round($line['vat_rate'], 2) / 100, 2);
         $body['items'][] = [
             'code_reference' => $line['code'], 'name' => $line['description'] === '' ? $line['code'] : $line['description'],
             'quantity' => number_format($line['quantity'], 2, '.', ''), 'price' => number_format($line['unit_value'], 2, '.', ''),
             'discount_amount' => number_format($line['discount'], 2, '.', ''), 'unit_measure_code' => '94', 'standard_code' => '999',
-            'taxes' => [['code' => '01', 'rate' => number_format($line['vat_rate'], 2, '.', '')]],
+            'taxes' => [['code' => '01', 'rate' => number_format($line['vat_rate'], 2, '.', '')] + ($line['vat_excluded'] ? ['is_excluded' => true] : [])],
         ];
+    }
+    // Factus takes prices with two decimals; the difference with the total charged goes in its rounding field
+    $rounding = round($payload['totals']['total'] - $total, 2);
+    if ($rounding != 0.0) {
+        $body['cash_rounding_amount'] = number_format($rounding, 2, '.', '');
     }
     return $body;
 }
@@ -116,6 +140,18 @@ function factus_numbering_range(string $base, array $headers, array $payload): a
     return reset($matches);
 }
 
+// Is the invoice already in Factus?
+function connector_factus_issued(string $prefix, string $number): bool
+{
+    $env = connectors_env();
+    $answer = connector_http('GET', factus_base($env) . '/v2/bills/' . rawurlencode($prefix . (int) $number),
+        ['Authorization: Bearer ' . factus_token($env), 'Accept: application/json']);
+    if (!in_array($answer['status'], [200, 404], true)) {
+        throw new RuntimeException('Factus invoice could not be checked (HTTP ' . $answer['status'] . ')');
+    }
+    return $answer['status'] === 200 && ($answer['json']['data']['reference_code'] ?? null) === $prefix . '-' . $number;
+}
+
 // Send one invoice; returns the normalized result of contract.php
 function connector_factus_send(array $payload): array
 {
@@ -131,10 +167,22 @@ function connector_factus_send(array $payload): array
     $body['numbering_range_id'] = (int) $range['id'];
     $local_number = $doc['prefix'] . (int) $doc['number'];
     if ((int) ($range['current'] ?? 0) === (int) $doc['number'] && empty($range['is_expired'])) {
-        $created = connector_http('POST', $base . '/v2/bills/validate', array_merge($headers, ['Content-Type: application/json']),
-            json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $json = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        try {
+            $created = connector_http('POST', $base . '/v2/bills/validate', array_merge($headers, ['Content-Type: application/json']), $json);
+        } catch (RuntimeException $ex) {
+            throw new RuntimeException($ex->getMessage(), CONNECTOR_UNCONFIRMED);
+        }
         if (!in_array($created['status'], [200, 201], true)) {
-            throw new RuntimeException('Factus answered HTTP ' . $created['status'] . ': ' . substr((string) ($created['json']['message'] ?? $created['text']), 0, 300));
+            // A 400 or 422 is about the data of the invoice: its reasons help the user correct it
+            if (in_array($created['status'], [400, 422], true)) {
+                $reasons = connector_reasons([$created['json']['message'] ?? null, $created['json']['data']['errors'] ?? $created['json']['errors'] ?? null]);
+                if ($reasons !== '') {
+                    throw new RuntimeException($reasons, CONNECTOR_REFUSED);
+                }
+            }
+            throw new RuntimeException('Factus answered HTTP ' . $created['status'] . ': ' . substr((string) ($created['json']['message'] ?? $created['text']), 0, 300),
+                $created['status'] >= 500 ? CONNECTOR_UNCONFIRMED : 0);
         }
     } else {
         // Recover an accepted invoice when the first response was lost.
@@ -164,5 +212,6 @@ function connector_factus_send(array $payload): array
         }
     }
     return ['status' => $validated ? 'validated' : ($rejected ? 'rejected' : 'pending'), 'cufe' => $cufe,
-        'xml_base64' => $files['xml_base64'], 'pdf_base64' => $files['pdf_base64'], 'raw_response' => $created['text']];
+        'xml_base64' => $files['xml_base64'], 'pdf_base64' => $files['pdf_base64'], 'raw_response' => $created['text'],
+        'reasons' => $rejected ? connector_reasons($errors) : ''];
 }

@@ -3,12 +3,13 @@
 // FILE: app/payments/form_payment.php
 $o = $prior ?? [];
 $message = null;
+$refund = $invoice && round($invoice['balance'], 2) < 0;
 if ($invoice) {
     if ($invoice['anulado_flag'] === 'S') {
         $message = 'La factura está anulada.';
     } elseif ($invoice['credito'] !== 'S') {
         $message = 'La factura no es de crédito: no recibe abonos.';
-    } elseif (round($invoice['balance'], 2) <= 0) {
+    } elseif (round($invoice['balance'], 2) == 0) {
         $message = 'La factura no tiene saldo.';
     }
 }
@@ -47,12 +48,16 @@ if ($invoice) {
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
             <input type="hidden" name="prefijo" value="<?= e($invoice['prefijo']) ?>">
             <input type="hidden" name="numero" value="<?= e($invoice['numero']) ?>">
+            <?php if ($refund): ?>
+            <input type="hidden" name="devolver" value="1">
+            <p class="dim"><?= e('El cliente tiene saldo a favor. Registre aquí el dinero que le devuelve. Para usarlo en otra factura, registre la devolución y luego un abono a esa factura por la misma cuenta.') ?></p>
+            <?php endif; ?>
             <div class="form-grid">
                 <label><?= e('Fecha') ?>
                     <input type="text" name="fecha" value="<?= e((string) ($o['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa">
                 </label>
                 <label><?= e('Valor') ?>
-                    <input type="number" name="valor" value="<?= e((string) ($o['valor'] ?? round($invoice['balance'], 2))) ?>" min="0.01" step="0.01">
+                    <input type="number" name="valor" value="<?= e((string) ($o['valor'] ?? abs(round($invoice['balance'], 2)))) ?>" min="0.01" step="0.01">
                 </label>
                 <label><?= e('Cuenta de pago') ?>
                     <select name="cuenta">
@@ -72,7 +77,7 @@ if ($invoice) {
                     <input type="text" name="observacion" value="<?= e((string) ($o['observacion'] ?? '')) ?>" maxlength="255">
                 </label>
             </div>
-            <button type="submit" class="btn-principal"><?= e('Guardar abono') ?></button>
+            <button type="submit" class="btn-principal"><?= e($refund ? 'Devolver al cliente' : 'Guardar abono') ?></button>
         </form>
         <?php endif; ?>
     <?php endif; ?>

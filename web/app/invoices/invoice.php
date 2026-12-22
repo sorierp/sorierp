@@ -124,8 +124,8 @@ function invoice_number(PDO $bd, string $company_id, string $doc_prefix, DateTim
     $st->execute([$company_id, $doc_prefix]);
     $next_number = (int) $st->fetchColumn() + 1;
 
-    $st = $bd->prepare('SELECT T704FechaIni, T704FechaFin, T704NumeroIni, T704NumeroFin, T704Avisar FROM T704RANGOFACTURA WHERE T704CodEmpresa = ? AND T704CodPrefijo = ?');
-    $st->execute([$company_id, $doc_prefix]);
+    $st = $bd->prepare('SELECT T704FechaIni, T704FechaFin, T704NumeroIni, T704NumeroFin, T704Avisar FROM T704RANGOFACTURA WHERE T704CodEmpresa = ? AND T704CodPrefijo = ? ORDER BY GREATEST(CAST(T704NumeroIni AS UNSIGNED), ?), T704Resolucion');
+    $st->execute([$company_id, $doc_prefix, $next_number]);
     $ranges = $st->fetchAll();
     if (!$ranges) {
         return [(string) $next_number, null];
@@ -412,10 +412,10 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
         $v['retencion'] = 0.0;
         foreach (['renta' => ['retencion_porcentaje', $net_base, 'T620ReteRenta'], 'iva' => ['retencion_iva_porcentaje', $vat_total, 'T620ReteIVA'],
                 'ica' => ['retencion_ica_porcentaje', $net_base, 'T620ReteICA']] as $kind => [$field_name, $base_amount, $account_column]) {
-            $percent = decimal_pos(field($input[$field_name] ?? '') === '' ? '0' : field($input[$field_name]), true);
+            $percent = decimal_pos(field($input[$field_name] ?? '') === '' ? '0' : field($input[$field_name]), true, decimals: 4, exact: true);
             if ($percent === null || $percent > 100) {
                 $bd->rollBack();
-                return ['error' => 'La retención no es válida: use un porcentaje entre 0 y 100.'];
+                return ['error' => 'La retención no es válida: use un porcentaje entre 0 y 100, con hasta 4 decimales.'];
             }
             $amount = round($base_amount * $percent / 100, 2);
             $v['retenciones'][$kind] = ['percent' => $percent, 'amount' => $amount, 'column' => $account_column];
@@ -457,8 +457,8 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
             'T604Detalle' => $v['detalle'] === '' ? ' ' : $v['detalle'], 'T604Cancelado' => 'N', 'T604FechaIni' => ' ',
             'T604HoraIni' => date('H:i'), 'T604FechaFin' => ' ', 'T604HoraFin' => ' ', 'T604TiempoFactura' => ' ', 'T604Piso' => ' ',
             'T604Area' => ' ', 'T604Habitacion' => ' ', 'T604FechaVence' => $v['vencimiento'],
-            'T604Vendedor' => $v['vendedor'] === '' ? ' ' : $v['vendedor'], 'T604Digita' => $typed_by, 'T604PorcRetencion' => num_legacy($v['retenciones']['renta']['percent'], 2),
-            'T604Retencion' => num_legacy($v['retenciones']['renta']['amount'], 2), 'T604Impresa' => 'N', 'T604PorcReteIVA' => num_legacy($v['retenciones']['iva']['percent'], 2), 'T604ReteIVA' => num_legacy($v['retenciones']['iva']['amount'], 2), 'T604PorcReteICA' => num_legacy($v['retenciones']['ica']['percent'], 2),
+            'T604Vendedor' => $v['vendedor'] === '' ? ' ' : $v['vendedor'], 'T604Digita' => $typed_by, 'T604PorcRetencion' => num_legacy($v['retenciones']['renta']['percent'], 4),
+            'T604Retencion' => num_legacy($v['retenciones']['renta']['amount'], 2), 'T604Impresa' => 'N', 'T604PorcReteIVA' => num_legacy($v['retenciones']['iva']['percent'], 4), 'T604ReteIVA' => num_legacy($v['retenciones']['iva']['amount'], 2), 'T604PorcReteICA' => num_legacy($v['retenciones']['ica']['percent'], 4),
             'T604ReteICA' => num_legacy($v['retenciones']['ica']['amount'], 2), 'T604PorcAUIAdmon' => '0', 'T604AUIAdmon' => '0', 'T604PorcAUIImprevisto' => '0',
             'T604AUIImprevisto' => '0', 'T604PorcAUIUtilidad' => '0', 'T604AUIUtilidad' => '0', 'T604PorcAUIIVA' => '0',
             'T604AUIIVA' => '0', 'T604ValorPagado' => num_legacy($v['retencion'], 2), 'T604DetalleLargo' => ' ', 'T604PorcOtrosDesc' => '0',
@@ -486,7 +486,7 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
             $line_row = [
                 'T605CodEmpresa' => $company_id, 'T605Prefijo' => $v['prefijo_documento'], 'T605NumFactura' => $num, 'T605Consecutivo' => (string) ($i + 1),
                 'T605Cantidad' => num_legacy($it['cantidad'], 2), 'T605CodConcepto' => $it['codigo_articulo'], 'T605Valor' => num_legacy($it['base'], 4),
-                'T605ValorIVA' => num_legacy($it['iva'], 6), 'T605SubCodConcepto' => ' ', 'T605Descuento' => num_legacy($it['desc'], 2),
+                'T605ValorIVA' => num_legacy($it['iva'], 6), 'T605SubCodConcepto' => ' ', 'T605Descuento' => num_legacy($it['desc'], 4),
                 'T605CodCentro' => $it['bodega'], 'T605Digita' => $typed_by, 'T605PorcIVA' => num_legacy($it['tarifa'], 2),
                 'T605ValorCosto' => num_legacy($it['costo'], 4), 'T605ValorPagado' => '0', 'T605Observacion' => ' ',
                 'T605Fecha' => ' ', 'T605Tercero' => ' ', 'T605FechaVence' => '01/01/1900', 'T605Lote' => ' ', 'T605PorcIVA2' => '0',
@@ -530,7 +530,8 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: invoice not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] invoice not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar la factura. Revise los datos e intente de nuevo; si sigue igual, avise al administrador.'];
     } finally {
         number_unlock($bd, $lock);
@@ -553,6 +554,10 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
     $company_id = company_code($bd);
     $doc_prefix = field($input['k1'] ?? '');
     $num = field($input['k2'] ?? '');
+    $send_error = invoice_send_check($bd, $company_id, $doc_prefix, $num);
+    if ($send_error !== null) {
+        return ['error' => $send_error];
+    }
     try {
         $pos_enabled = extra_enabled('pos');
         if ($pos_enabled) {
@@ -575,7 +580,7 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => 'Una factura electrónica enviada no se anula: se corrige con una nota crédito.'];
         }
-        $st = $bd->prepare('SELECT COUNT(*) FROM T626ABONO WHERE T626CodEmpresa = ? AND T626Prefijo = ? AND T626NumFactura = ?');
+        $st = $bd->prepare('SELECT COUNT(*) FROM T626ABONO WHERE T626CodEmpresa = ? AND T626Prefijo = ? AND T626NumFactura = ? AND ' . num_sql('T626Valor') . ' <> 0');
         $st->execute([$company_id, $doc_prefix, $num]);
         if ((int) $st->fetchColumn() || (float) trim((string) $f['T604ValorPagado']) > (float) trim((string) $f['T604Retencion']) + (float) trim((string) $f['T604ReteIVA']) + (float) trim((string) $f['T604ReteICA'])) {
             $bd->rollBack();
@@ -737,7 +742,8 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: invoice not cancelled: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] invoice not cancelled');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo anular la factura.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $doc_prefix, 'k2' => $num], 'aviso' => 'La factura quedó anulada.'];

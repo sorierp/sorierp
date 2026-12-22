@@ -168,4 +168,4 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
     <?php endif; ?>
 </div>
 <link rel="stylesheet" href="/resources/pos.css">
-<script src="/resources/pos.js"></script>
+<script src="/resources/pos.js?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/pos.js') ?>"></script>

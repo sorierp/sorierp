@@ -26,10 +26,10 @@ $items = is_array($prior['items'] ?? null) ? $prior['items'] : [];
                     <tr>
                         <td><input name="items[<?= $i ?>][codigo]" aria-label="Artículo <?= $i + 1 ?>" maxlength="20" value="<?= e(field($item['codigo'] ?? '')) ?>"></td>
                         <?php foreach (['cantidad' => 'Cantidad', 'valor' => 'Valor unitario estimado', 'iva' => 'IVA'] as $key => $label): ?>
-                            <td><input type="number" min="0" step="0.0001" name="items[<?= $i ?>][<?= $key ?>]" aria-label="<?= e($label) ?>, artículo <?= $i + 1 ?>" value="<?= e(field($item[$key] ?? '')) ?>"></td>
+                            <td><input type="number" min="0" step="0.01" name="items[<?= $i ?>][<?= $key ?>]" aria-label="<?= e($label) ?>, artículo <?= $i + 1 ?>" value="<?= e(field($item[$key] ?? '')) ?>"></td>
                         <?php endforeach; ?>
                         <?php for ($slot = 1; $slot <= 4; $slot++): ?>
-                            <td><input type="number" min="0" step="0.0001" name="items[<?= $i ?>][alternativas][<?= $slot ?>]" aria-label="Precio proveedor <?= $slot ?>, artículo <?= $i + 1 ?>" value="<?= e(field($item['alternativas'][$slot] ?? '')) ?>"></td>
+                            <td><input type="number" min="0" step="0.01" name="items[<?= $i ?>][alternativas][<?= $slot ?>]" aria-label="Precio proveedor <?= $slot ?>, artículo <?= $i + 1 ?>" value="<?= e(field($item['alternativas'][$slot] ?? '')) ?>"></td>
                         <?php endfor; ?>
                     </tr>
                 <?php endfor; ?>

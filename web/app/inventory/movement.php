@@ -66,7 +66,7 @@ function movement_lines(PDO $bd, string $company_id, array $input, string $kind,
         if ($c['tipo'] !== '1') {
             return ['error' => str_replace('{n}', (string) $n, 'El ítem {n} no es un artículo de bodega.')];
         }
-        $quantity = decimal_pos($input['cantidad'][$i] ?? null, decimals: $quantity_decimals);
+        $quantity = decimal_pos($input['cantidad'][$i] ?? null, decimals: $quantity_decimals, exact: true);
         if ($quantity === null || $quantity > 99999) {
             return ['error' => str_replace('{n}', (string) $n, 'Cantidad no válida en el ítem {n}.')];
         }
@@ -229,7 +229,8 @@ function movement_save(PDO $bd, string $typed_by, array $input, string $kind, in
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: movement not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] movement not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el movimiento.'];
     } finally {
         number_unlock($bd, $lock);
@@ -322,7 +323,8 @@ function transfer_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: transfer not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] transfer not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el traslado.'];
     } finally {
         number_unlock($bd, $lock);
@@ -371,7 +373,7 @@ function count_apply(PDO $bd, string $typed_by, array $input): array
         if ($text === '') {
             continue;
         }
-        $counted = decimal_pos($text, true, decimals: 4);
+        $counted = decimal_pos($text, true, decimals: 4, exact: true);
         if ($counted === null || $counted > 99999) {
             return ['error' => 'Conteo no válido en el código ' . field((string) $code) . '.'];
         }
@@ -385,7 +387,7 @@ function count_apply(PDO $bd, string $typed_by, array $input): array
             $cost->execute([$company_id, (string) $code]);
             $in['articulo'][] = (string) $code;
             $in['cantidad'][] = num_legacy($difference, 4);
-            $in['valor'][] = (string) max(0.0, (float) $cost->fetchColumn());
+            $in['valor'][] = num_legacy(max(0.0, (float) $cost->fetchColumn()), 2);
             $in['bodega'][] = $warehouse;
         } elseif ($difference < 0) {
             $out['articulo'][] = (string) $code;

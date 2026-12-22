@@ -62,14 +62,16 @@
             var bruto = cantidad * valor;
             var base = Math.round(valor / (1 + tarifa / 100) * 10000) / 10000;
             var ivaLinea = tarifa > 0 ? Math.round((bruto - cantidad * base) * 1e6) / 1e6 : 0;
+            var sub = bruto - desc;
+            // The discount is typed with VAT: its part of the tax is taken off
+            ivaLinea = Math.max(0, ivaLinea - (desc - Math.round(desc / (1 + tarifa / 100) * 10000) / 10000));
             if (registro.dataset.remissionBase !== undefined) {
                 var baseRemision = cantidad * Number(registro.dataset.remissionBase);
                 ivaLinea = Math.round(Number(registro.dataset.remissionVat) * cantidad * 1e6) / 1e6;
-                bruto = baseRemision + ivaLinea;
-                desc = Math.round(Number(registro.dataset.remissionDiscount) * cantidad * 100) / 100;
-                registro.querySelector('.f-disc').value = desc;
+                desc = Math.round(Number(registro.dataset.remissionDiscount) * cantidad * 10000) / 10000;
+                sub = baseRemision + ivaLinea - desc;
+                registro.querySelector('.f-disc').value = desc > 0 ? Math.max(0, Math.round((bruto - sub) * 100) / 100) : 0;
             }
-            var sub = bruto - desc;
             iva += ivaLinea;
             total += sub;
             registro.querySelector('.f-sub').textContent = formato(sub);

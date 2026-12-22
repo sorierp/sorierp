@@ -25,7 +25,7 @@ function payment_invoice(PDO $bd, string $company_id, string $doc_prefix, string
     if (!$f) {
         return null;
     }
-    $st = $bd->prepare("SELECT COALESCE(SUM(" . num_sql('T611ValorTtFactura') . "), 0) FROM T611DOCUMENTO
+    $st = $bd->prepare("SELECT COALESCE(SUM(" . return_net_sql('T611DOCUMENTO') . "), 0) FROM T611DOCUMENTO
         WHERE T611CodEmpresa = ? AND T611TipoTransaccion = '6' AND COALESCE(T611Anular, 'N') <> 'S' AND T611Prefijo = ? AND T611NumFactura = ?");
     $st->execute([$company_id, $doc_prefix, $num]);
     $f['devuelto'] = round((float) $st->fetchColumn(), 2);
@@ -43,11 +43,23 @@ function payment_options(PDO $bd): array
     ];
 }
 
+// The last number used by the entries of a payment process (3 suppliers, 4 customers) in the year.
+// The accounting type is shared with other documents, so a new payment number must also be above this one.
+function payment_entry_last(PDO $bd, string $company_id, string $year, string $process, string $prefix): int
+{
+    $st = $bd->prepare('SELECT COALESCE(MAX(CAST(T104NumeroDoc AS UNSIGNED)), 0) FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ?
+        AND T104CodTipoDoc IN (SELECT TRIM(T620CodTipoDocContab) FROM T620CONCEPTOCONTAB WHERE T620CodEmpresa = ? AND T620Agno = ? AND T620CodProceso = ? AND T620TipoTransaccion = ?)');
+    $st->execute([$company_id, $year, $company_id, $year, $process, $prefix]);
+    return (int) $st->fetchColumn();
+}
+
 // The accounting document of a payment: credit to accounts receivable, debit to cash or bank.
 // The setup row is chosen by year, accounting group of the invoice and payment prefix (process 4).
 // Returns a notice when the prefix has no setup; the payment is saved without a document, as the previous program does.
 function payment_post(PDO $bd, string $company_id, string $tax_id, array $f, string $num, string $payment_prefix, string $account, DateTimeImmutable $d, float $value): ?string
 {
+    // A negative value is money given back to the customer: the same accounts, the other way round
+    $refund = $value < 0;
     $year = $d->format('Y');
     $st = $bd->prepare(
         'SELECT g.T623CodGrupo FROM T605FACTURADETALLE l JOIN T623CONCEPTOxGRUPO g ON g.T623CodEmpresa = l.T605CodEmpresa AND g.T623CodConcepto = l.T605CodConcepto
@@ -68,15 +80,16 @@ function payment_post(PDO $bd, string $company_id, string $tax_id, array $f, str
         throw new DocError('El abono no tiene una cuenta contable de caja o banco configurada.');
     }
     $date = $d->format('d/m/Y');
-    $v = num_legacy($value, 2);
+    $v = num_legacy(abs($value), 2);
     post_document($bd, $company_id, $year, $type, $num, $date, 'FACTURACIO', ' ', ' ', [
-        ['cta' => trim((string) $c['T620Cuenta1']), 'debit' => '0', 'credit' => $v, 'nit' => $tax_id, 'ref' => '0', 'sub' => $f['numero']],
-        ['cta' => $debit_account, 'debit' => $v, 'credit' => '0', 'nit' => $tax_id],
+        ['cta' => trim((string) $c['T620Cuenta1']), 'debit' => $refund ? $v : '0', 'credit' => $refund ? '0' : $v, 'nit' => $tax_id, 'ref' => '0', 'sub' => $f['numero']],
+        ['cta' => $debit_account, 'debit' => $refund ? '0' : $v, 'credit' => $refund ? $v : '0', 'nit' => $tax_id],
     ]);
     return null;
 }
 
-// Save a payment on a credit invoice. One transaction: if anything fails, nothing is saved.
+// Save a payment on a credit invoice, or with 'devolver' the money given back when the invoice was paid beyond its balance.
+// The refund is a payment with a negative value. One transaction: if anything fails, nothing is saved.
 // Returns ['claves' => [...], 'aviso' => text]
 function payment_save(PDO $bd, string $typed_by, array $input): array
 {
@@ -114,6 +127,7 @@ function payment_save(PDO $bd, string $typed_by, array $input): array
     if ($value === null) {
         return ['error' => 'Valor no válido.'];
     }
+    $refund = field($input['devolver'] ?? '') === '1';
 
     $st = $bd->prepare('SELECT T10ContabilidadAbono FROM T10EMPRESA WHERE T10CodEmpresa = ?');
     $st->execute([$company_id]);
@@ -146,9 +160,12 @@ function payment_save(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => 'La fecha del abono es anterior a la de la factura.'];
         }
-        if (round($value, 2) > round($f['balance'], 2)) {
+        if (round($value, 2) > round($refund ? -$f['balance'] : $f['balance'], 2)) {
             $bd->rollBack();
-            return ['error' => 'El abono supera el saldo de la factura.'];
+            return ['error' => $refund ? 'El valor supera el saldo a favor del cliente.' : 'El abono supera el saldo de la factura.'];
+        }
+        if ($refund) {
+            $value = -$value;
         }
         $lock_message = period_locked($bd, $company_id, $d);
         if ($lock_message !== null) {
@@ -158,7 +175,7 @@ function payment_save(PDO $bd, string $typed_by, array $input): array
 
         $st = $bd->prepare('SELECT COALESCE(MAX(CAST(T626NumAbono AS UNSIGNED)), 0) + 1 FROM T626ABONO WHERE T626CodEmpresa = ? AND T626PrefijoAbono = ?');
         $st->execute([$company_id, $payment_prefix]);
-        $num = (string) $st->fetchColumn();
+        $num = (string) max((int) $st->fetchColumn(), payment_entry_last($bd, $company_id, $d->format('Y'), '4', $payment_prefix) + 1);
 
         // Days late if positive, days early if negative: payment date minus the invoice due date
         $due_date = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $f['vencimiento']));
@@ -180,7 +197,7 @@ function payment_save(PDO $bd, string $typed_by, array $input): array
             ->execute([num_legacy((float) trim((string) $f['pagado']) + $value, 2), $company_id, $doc_prefix, $invoice_num]);
 
         $notice = $online ? payment_post($bd, $company_id, $f['tercero'], $f, $num, $payment_prefix, $account, $d, $value) : null;
-        audit($bd, $audit_user, 'ABONO ' . $payment_prefix . '-' . $num . ' FACTURA ' . $doc_prefix . '-' . $invoice_num);
+        audit($bd, $audit_user, ($refund ? 'REINTEGRO ' : 'ABONO ') . $payment_prefix . '-' . $num . ' FACTURA ' . $doc_prefix . '-' . $invoice_num);
         $bd->commit();
     } catch (DocError $ex) {
         if ($bd->inTransaction()) {
@@ -191,10 +208,74 @@ function payment_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: payment not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] payment not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el abono.'];
     } finally {
         number_unlock($bd, $lock);
     }
-    return ['claves' => ['k0' => $company_id, 'k1' => $num, 'k2' => $doc_prefix, 'k3' => $invoice_num, 'k4' => $payment_prefix], 'aviso' => $notice];
+    return ['claves' => ['k0' => $company_id, 'k1' => $num, 'k2' => $doc_prefix, 'k3' => $invoice_num, 'k4' => $payment_prefix], 'aviso' => $notice ?? ($refund ? 'El dinero devuelto al cliente quedó registrado.' : null)];
+}
+
+// Cancel a payment received: the record keeps its number with value zero, the invoice owes it again and the entry is removed
+function payment_cancel(PDO $bd, string $user, array $input): array
+{
+    $company = company_code($bd);
+    $key = [$company, field($input['k1'] ?? ''), field($input['k2'] ?? ''), field($input['k3'] ?? ''), field($input['k4'] ?? '')];
+    $where = 'T626CodEmpresa = ? AND T626NumAbono = ? AND T626Prefijo = ? AND T626NumFactura = ? AND T626PrefijoAbono = ?';
+    $r = in_transaction($bd, static function () use ($bd, $user, $company, $key, $where): array {
+        [, $num, $prefix, $invoice, $payment_prefix] = $key;
+        // Same lock order as saving a payment: the invoice first
+        $st = $bd->prepare('SELECT T604ValorPagado FROM T604FACTURA WHERE T604CodEmpresa = ? AND T604Prefijo = ? AND T604NumFactura = ? FOR UPDATE');
+        $st->execute([$company, $prefix, $invoice]);
+        $paid = $st->fetchColumn();
+        $st = $bd->prepare("SELECT * FROM T626ABONO WHERE $where FOR UPDATE");
+        $st->execute($key);
+        $a = $st->fetch();
+        if (!$a || $paid === false) {
+            return ['error' => 'El abono no existe.'];
+        }
+        $value = round((float) $a['T626Valor'], 2);
+        if ($value == 0.0) {
+            return ['error' => 'El abono ya está anulado.'];
+        }
+        if (trim((string) $a['T626Folio']) !== '') {
+            return ['error' => 'El abono es un anticipo de hotel y no se anula desde aquí.'];
+        }
+        $st = $bd->prepare('SELECT 1 FROM T626ABONO WHERE T626CodEmpresa = ? AND T626Prefijo = ? AND T626NumFactura = ? AND ' . num_sql('T626Valor') . ' < 0 LIMIT 1');
+        $st->execute([$company, $prefix, $invoice]);
+        if ($value > 0 && $st->fetchColumn()) {
+            return ['error' => 'Esta factura tiene dinero devuelto al cliente. Anule primero la devolución de dinero.'];
+        }
+        $date = expense_date(trim((string) $a['T626Fecha']));
+        if ($date === null) {
+            return ['error' => 'La fecha del abono no es válida.'];
+        }
+        $locked = period_locked($bd, $company, $date);
+        if ($locked !== null) {
+            return ['error' => $locked];
+        }
+        $st = $bd->prepare("SELECT DISTINCT h.T104CodTipoDoc FROM T104DOCUMENTO h JOIN T106MOVIMIENTO m
+                ON m.T106CodEmpresa = h.T104CodEmpresa AND m.T106Agno = h.T104Agno AND m.T106CodTipoDoc = h.T104CodTipoDoc AND m.T106NumeroDoc = h.T104NumeroDoc
+            WHERE h.T104CodEmpresa = ? AND h.T104Agno = ? AND h.T104NumeroDoc = ? AND h.T104Aplicacion = 'FACTURACIO' AND h.T104Fecha = ?
+                AND COALESCE(h.T104Anulado, 'N') <> 'S' AND TRIM(m.T106Nit) = ? AND TRIM(m.T106CodSubTipoDoc) = ?
+                AND ? IN (" . num_sql('m.T106ValorDebito') . ', ' . num_sql('m.T106ValorCredito') . ")
+                AND h.T104CodTipoDoc IN (SELECT TRIM(T620CodTipoDocContab) FROM T620CONCEPTOCONTAB WHERE T620CodEmpresa = ? AND T620CodProceso = '4' AND T620TipoTransaccion = ?)");
+        $st->execute([$company, $date->format('Y'), $num, $date->format('d/m/Y'), trim((string) $a['T626CodTercero']), $invoice,
+            num_legacy(abs($value), 2), $company, $payment_prefix]);
+        $types = $st->fetchAll(PDO::FETCH_COLUMN);
+        if (count($types) > 1) {
+            return ['error' => 'No se pudo identificar el asiento del abono.'];
+        }
+        if ($types) {
+            money_entry_void($bd, $company, $date->format('Y'), $types[0], $num);
+        }
+        $bd->prepare("UPDATE T626ABONO SET T626Valor = '0', T626Observacion = ? WHERE $where")
+            ->execute([cancelled_note((string) $a['T626Observacion']), ...$key]);
+        $bd->prepare('UPDATE T604FACTURA SET T604ValorPagado = ? WHERE T604CodEmpresa = ? AND T604Prefijo = ? AND T604NumFactura = ?')
+            ->execute([num_legacy(round((float) trim((string) $paid) - $value, 2), 2), $company, $prefix, $invoice]);
+        audit($bd, $user, "ANULADO ABONO $payment_prefix-$num FACTURA $prefix-$invoice");
+        return ['aviso' => 'El abono quedó anulado.' . ($types ? '' : ' No se encontró su asiento: revise Contabilidad.')];
+    }, 'No se pudo anular el abono.');
+    return $r;
 }

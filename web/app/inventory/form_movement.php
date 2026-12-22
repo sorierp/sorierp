@@ -56,10 +56,10 @@ $with_warehouse = $kind !== 'traslado';
                 <tr><th><?= e('Código') ?></th><th><?= e('Cantidad') ?></th><?php if ($kind === 'entrada'): ?><th><?= e('Costo unitario (sin IVA)') ?></th><?php endif; ?><?php if ($with_warehouse): ?><th><?= e('Bodega') ?></th><?php endif; ?></tr>
             </thead>
             <tbody>
-            <?php for ($i = 0; $i < min(200, max(8, count($o['articulo'] ?? []))); $i++): ?>
+            <?php for ($i = 0; $i < min(200, max(8, count((array) ($o['articulo'] ?? [])))); $i++): ?>
                 <tr>
                     <td><input type="text" name="articulo[]" list="lista-articulo" placeholder="<?= e('Código o nombre') ?>" class="f-code" value="<?= e((string) ($o['articulo'][$i] ?? '')) ?>" maxlength="20" autocomplete="off"></td>
-                    <td><input type="number" name="cantidad[]" value="<?= e((string) ($o['cantidad'][$i] ?? '')) ?>" min="0" step="any"></td>
+                    <td><input type="number" name="cantidad[]" value="<?= e((string) ($o['cantidad'][$i] ?? '')) ?>" min="0" step="0.01"></td>
                     <?php if ($kind === 'entrada'): ?><td><input type="number" name="valor[]" value="<?= e((string) ($o['valor'][$i] ?? '')) ?>" min="0" step="any"></td><?php endif; ?>
                     <?php if ($with_warehouse): ?>
                     <td><select name="bodega[]"><?php foreach ($options['bodegas'] as $b): ?><option value="<?= e(trim($b['codigo'])) ?>"<?= trim($b['codigo']) === (string) ($o['bodega'][$i] ?? '00') ? ' selected' : '' ?>><?= e(trim($b['codigo']) . ' ' . trim($b['nombre'])) ?></option><?php endforeach; ?></select></td>

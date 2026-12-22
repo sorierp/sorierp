@@ -104,8 +104,41 @@ function recaudo_save(PDO $bd, string $user, array $input): array
         foreach ($concepts as $code => $value) {
             $line->execute([$company,$year,$type,$number,$code,$value]);
         }
-        post_document($bd, $company, $year, $type, $number, $day, 'RECAUDO', $note ?: 'Recaudo directo', $total_value, $lines);
+        post_document($bd, $company, $year, $type, $number, $day, 'RECAUDO', $note === '' ? 'Recaudo directo' : $note, $total_value, $lines);
         audit($bd, $user, "RECAUDO $year-$type-$number");
         return ['claves' => ['k0' => $company, 'k1' => $year, 'k2' => $type, 'k3' => $number]];
     }, 'No se pudo guardar el recaudo.');
+}
+
+// Cancel a direct collection: the record keeps its number with value zero and the entry is removed
+function recaudo_cancel(PDO $bd, string $user, array $input): array
+{
+    $company = company_code($bd);
+    $key = [$company, field($input['k1'] ?? ''), field($input['k2'] ?? ''), field($input['k3'] ?? '')];
+    return in_transaction($bd, static function () use ($bd, $user, $company, $key): array {
+        [, $year, $type, $number] = $key;
+        $st = $bd->prepare('SELECT * FROM T132RECAUDO WHERE T132CodEmpresa = ? AND T132Agno = ? AND T132Prefijo = ? AND T132Numero = ? FOR UPDATE');
+        $st->execute($key);
+        $r = $st->fetch();
+        if (!$r) {
+            return ['error' => 'El recaudo no existe.'];
+        }
+        if ((float) $r['T132Valor'] == 0.0) {
+            return ['error' => 'El recaudo ya está anulado.'];
+        }
+        $date = expense_date(trim((string) $r['T132Fecha']));
+        if ($date === null) {
+            return ['error' => 'La fecha del recaudo no es válida.'];
+        }
+        $locked = period_locked($bd, $company, $date);
+        if ($locked !== null) {
+            return ['error' => $locked];
+        }
+        money_entry_void($bd, $company, $year, $type, $number);
+        $bd->prepare("UPDATE T132RECAUDO SET T132Valor = '0', T132Observacion = ? WHERE T132CodEmpresa = ? AND T132Agno = ? AND T132Prefijo = ? AND T132Numero = ?")
+            ->execute([cancelled_note((string) $r['T132Observacion']), ...$key]);
+        $bd->prepare("UPDATE T133RECAUDOCONCEPTO SET T133Valor = '0' WHERE T133CodEmpresa = ? AND T133Agno = ? AND T133Prefijo = ? AND T133Numero = ?")->execute($key);
+        audit($bd, $user, "ANULADO RECAUDO $year-$type-$number");
+        return ['aviso' => 'El recaudo quedó anulado.'];
+    }, 'No se pudo anular el recaudo.');
 }

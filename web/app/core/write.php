@@ -99,7 +99,7 @@ function find_items(PDO $bd, string $q, string $list = '', string $warehouse = '
         $output[] = [
             'codigo' => trim($r['codigo']),
             'nombre' => trim($r['nombre']),
-            'precio' => (float) $r['valor'],
+            'precio' => $r['precio_libre'] === 'S' ? round((float) $r['valor'], 2) : (float) $r['valor'],
             'iva' => vat_rate($r['iva_tipo'], $r['iva']),
             'precio_libre' => $r['precio_libre'] === 'S',
             'descuento_libre' => $r['descuento_libre'] === 'S',
@@ -118,10 +118,10 @@ function find_contacts(PDO $bd, string $q): array
     $st = $bd->prepare(
         'SELECT t.T12Nit AS nit, ' . contact_name('t') . ' AS nombre
          FROM T12TERCERO t
-         WHERE t.T12CodEmpresa = ? AND (t.T12Nit LIKE ? OR t.T12RazonSocial LIKE ? OR t.T12Nombre LIKE ? OR t.T12Apellido LIKE ?)
+         WHERE t.T12CodEmpresa = ? AND (t.T12Nit LIKE ? OR ' . contact_name('t') . ' LIKE ?)
          ORDER BY nombre LIMIT 20'
     );
-    $st->execute([company_code($bd), $like, $like, $like, $like]);
+    $st->execute([company_code($bd), $like, $like]);
     return array_map(static fn($r) => ['nit' => trim($r['nit']), 'nombre' => $r['nombre']], $st->fetchAll());
 }
 
@@ -157,20 +157,37 @@ function doc_options(PDO $bd, string $table, string $col): array
 }
 
 // Positive decimal typed in a form, or null
-function money_pos(mixed $v, bool $allow_zero = false): ?float
+function money_pos(mixed $v, bool $allow_zero = false, bool $exact = false): ?float
 {
-    $n = decimal_pos($v, $allow_zero, 12);
+    $n = decimal_pos($v, $allow_zero, 12, exact: $exact);
     return $n !== null && $n <= MONEY_MAX ? $n : null;
 }
 
-function decimal_pos(mixed $v, bool $allow_zero = false, int $digits = 9, int $decimals = 2): ?float
+// Whether a typed number carries a thousands point: 950.000 or 1.500. A field with up to 2 decimals never takes three.
+function thousands_point(string $v, int $decimals = 2): bool
+{
+    return preg_match('/^[1-9]\d{0,2}\.\d{3}$/D', $v) === 1 && ($decimals < 3 || str_ends_with($v, '0'));
+}
+
+function decimal_pos(mixed $v, bool $allow_zero = false, int $digits = 9, int $decimals = 2, bool $exact = false): ?float
 {
     $v = trim((string) $v);
-    if (!preg_match('/^\d{1,' . $digits . '}(\.\d+)?$/D', $v)) {
+    if (!preg_match('/^\d{1,' . $digits . '}(\.\d+)?$/D', $v) || thousands_point($v, $decimals)) {
+        return null;
+    }
+    if ($exact && strlen(rtrim(explode('.', $v, 2)[1] ?? '', '0')) > $decimals) {
         return null;
     }
     $n = round((float) $v, $decimals);
     return ($n > 0 || ($allow_zero && $n == 0)) ? $n : null;
+}
+
+function return_quantity(string $text): ?float
+{
+    if ($text === '') {
+        return 0.0;
+    }
+    return decimal_pos($text, true, exact: true);
 }
 
 // Added before rounding money, so half a cent goes up as it does on screen
@@ -182,6 +199,23 @@ const DOCUMENT_MAX_LINES = 200;
 function vat_in_price(float $quantity, float $price, float $base, float $rate): float
 {
     return $rate > 0 ? round($quantity * $price - $quantity * $base, 6) : 0.0;
+}
+
+// Split a discount typed with VAT: the line VAT left after it and the discount without VAT. The line total stays the same.
+function discount_split(float $vat, float $rate, float $typed): array
+{
+    if ($rate <= 0) {
+        return ['iva' => $vat, 'desc' => $typed];
+    }
+    $net = round($typed / (1 + $rate / 100), 4);
+    return ['iva' => max(0.0, round($vat - ($typed - $net), 6)), 'desc' => $net];
+}
+
+// The discount of a stored line with its VAT, as the forms and receipts show it
+function discount_with_vat(float $quantity, float $base, float $rate, float $vat, float $discount): float
+{
+    $price = round($base * (1 + $rate / 100), 2);
+    return $discount > 0 ? max(0.0, round($quantity * $price - ($quantity * $base + $vat - $discount), 2)) : 0.0;
 }
 
 // Check the quote or invoice form and compute its items and totals.
@@ -279,7 +313,7 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
     foreach ($codes as $i => $item_code) {
         $n = $i + 1;
         $item_code = field($item_code);
-        $quantity = decimal_pos(field($input['cantidad'][$i] ?? ''));
+        $quantity = decimal_pos(field($input['cantidad'][$i] ?? ''), exact: true);
         if ($quantity === null) {
             return ['error' => str_replace('{n}', (string) $n, 'Cantidad no válida en el ítem {n}.')];
         }
@@ -354,7 +388,8 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
             'tipo' => trim((string) $c['tipo']), 'costo' => max(0.0, (float) $c['costo']), 'bodega' => $warehouse, 'lista' => $list,
         ];
     }
-    foreach ($from_remission ? [] : $items as $it) {
+    foreach ($from_remission ? [] : $items as $k => $it) {
+        $it = $items[$k] = [...$it, 'desc_con_iva' => $it['desc'], ...discount_split($it['iva'], $it['tarifa'], $it['desc'])];
         $total += $it['cantidad'] * $it['base'] + $it['iva'] - $it['desc'];
         $total_vat += $it['iva'];
         $total_discount += $it['desc'];
@@ -383,6 +418,27 @@ function number_lock(PDO $bd, string $kind, string $company_id, string $doc_pref
 function number_unlock(PDO $bd, string $lock): void
 {
     $bd->prepare('SELECT RELEASE_LOCK(?)')->execute([$lock]);
+}
+
+// Before cancelling or returning an invoice: it is not being sent, and the provider does not have it without Sori knowing.
+// The lock lasts until the request ends. Returns the error text, or null.
+function invoice_send_check(PDO $bd, string $company_id, string $doc_prefix, string $num): ?string
+{
+    if (number_lock($bd, 'envio', $company_id, $doc_prefix . '-' . $num) === null) {
+        return 'La factura se está enviando electrónicamente. Espere unos segundos e intente de nuevo.';
+    }
+    require_once __DIR__ . '/../../connectors/contract.php';
+    require_once __DIR__ . '/../../connectors/send.php';
+    if (!connector_enabled() || !connector_invoice_unconfirmed($bd, $company_id, $doc_prefix, $num)) {
+        return null;
+    }
+    try {
+        return connector_issued($doc_prefix, $num) ? 'El proveedor ya recibió esta factura. Envíela de nuevo para guardar su CUFE.' : null;
+    } catch (Throwable $ex) {
+        error_log('ERROR: [1/2] could not check the invoice with the provider');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
+        return 'No se pudo comprobar si el proveedor ya recibió esta factura. Intente de nuevo más tarde.';
+    }
 }
 
 // Data to fill the invoice form from a quote. The quote stays as it is; the customer is the one of the quote.
@@ -438,7 +494,7 @@ function quote_forinvoice(PDO $bd, string $doc_prefix, string $number): array
     if ($invoice !== null) {
         return ['error' => 'La cotización ya se facturó en ' . trim($invoice['prefijo']) . '-' . trim($invoice['numero']) . '.'];
     }
-    $st = $bd->prepare('SELECT T639CodConcepto, T639Cantidad, T639Valor, T639PorcIVA, T639Descuento, T639CodCentro FROM T639CONTIZADETALLE
+    $st = $bd->prepare('SELECT T639CodConcepto, T639Cantidad, T639Valor, T639PorcIVA, T639ValorIVA, T639Descuento, T639CodCentro FROM T639CONTIZADETALLE
         WHERE T639CodEmpresa = ? AND T639Prefijo = ? AND T639NumFactura = ? ORDER BY CAST(T639Consecutivo AS UNSIGNED)');
     $st->execute([$company_id, $doc_prefix, $number]);
     $form = ['cotizacion' => $doc_prefix . '-' . $number, 'tercero' => $q['T638CodTercero'],
@@ -451,7 +507,7 @@ function quote_forinvoice(PDO $bd, string $doc_prefix, string $number): array
         $form['articulo'][] = trim((string) $l['T639CodConcepto']);
         $form['cantidad'][] = trim((string) $l['T639Cantidad']);
         $form['valor'][] = num_legacy(round((float) $l['T639Valor'] * (1 + (float) $l['T639PorcIVA'] / 100), 2), 2);
-        $form['descuento'][] = trim((string) $l['T639Descuento']);
+        $form['descuento'][] = num_legacy(discount_with_vat((float) $l['T639Cantidad'], (float) $l['T639Valor'], (float) $l['T639PorcIVA'], (float) $l['T639ValorIVA'], (float) $l['T639Descuento']), 2);
         $warehouse = trim((string) $l['T639CodCentro']);
         $form['bodega'][] = $warehouse === '' ? '00' : $warehouse;
     }
@@ -506,7 +562,7 @@ function quote_save(PDO $bd, string $typed_by, array $input): array
         foreach ($v['articulos'] as $it) {
             $ins->execute([
                 $company_id, $v['prefijo_documento'], $num, (string) $it['linea_no'], num_legacy($it['cantidad'], 2), $it['codigo_articulo'], num_legacy($it['base'], 4),
-                num_legacy($it['iva'], 6), '1', num_legacy($it['desc'], 2), $it['bodega'], $typed_by, num_legacy($it['tarifa'], 2), ' ',
+                num_legacy($it['iva'], 6), '1', num_legacy($it['desc'], 4), $it['bodega'], $typed_by, num_legacy($it['tarifa'], 2), ' ',
                 '01/01/1900', ' ',
             ]);
         }
@@ -517,7 +573,8 @@ function quote_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: quote not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] quote not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar la cotización.'];
     } finally {
         number_unlock($bd, $lock);
@@ -544,9 +601,69 @@ function in_transaction(PDO $bd, callable $work, string $failure): array
         return ['error' => $ex->getMessage()];
     } catch (Throwable $ex) {
         $bd->inTransaction() && $bd->rollBack();
-        error_log('sori: ' . $failure . ' ' . $ex->getMessage());
+        error_log('ERROR: [1/2] transaction not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => $failure];
     }
+}
+
+// The chart of accounts and the accounting setup are kept per year. The first use of a year copies them from the latest earlier year.
+// The budget is not copied.
+function year_open(PDO $bd, string $year): void
+{
+    $missing = "(NOT EXISTS (SELECT 1 FROM %1\$s WHERE %2\$sCodEmpresa = ? AND %2\$sAgno = ?) AND EXISTS (SELECT 1 FROM %1\$s WHERE %2\$sCodEmpresa = ? AND %2\$sAgno < ?))";
+    $pending = $bd->prepare('SELECT ' . sprintf($missing, 'T620CONCEPTOCONTAB', 'T620') . ' OR ' . sprintf($missing, 'T100CUENTA', 'T100'));
+    try {
+        $company = company_code($bd);
+        $keys = [$company, $year, $company, $year, $company, $year, $company, $year];
+        $pending->execute($keys);
+        if (!(int) $pending->fetchColumn()) {
+            return;
+        }
+        $bd->beginTransaction();
+        periods_lock($bd, $company);
+        $pending->execute($keys);
+        if ((int) $pending->fetchColumn()) {
+            foreach (['T100CUENTA', 'T620CONCEPTOCONTAB', 'T122CPTOCONTAB', 'T123CONCEPTO', 'T124DESCUENTO', 'T128PARAMETRIZACION'] as $table) {
+                $p = substr($table, 0, 4);
+                $st = $bd->prepare("SELECT MAX({$p}Agno), COALESCE(MAX({$p}Agno = ?), 0) FROM $table WHERE {$p}CodEmpresa = ? AND {$p}Agno <= ?");
+                $st->execute([$year, $company, $year]);
+                $has_year = (int) $st->fetch(PDO::FETCH_NUM)[1] === 1;
+                // Accounts already saved for the year stay, and the missing ones are added
+                if ($has_year && $table !== 'T100CUENTA') {
+                    continue;
+                }
+                $columns = array_column($bd->query("SHOW COLUMNS FROM $table")->fetchAll(), 'Field');
+                $values = array_map(static fn(string $c): string => $c === "{$p}Agno" ? '?' : ($c === 'T100Presupuesto' ? "'0'" : "`$c`"), $columns);
+                $bd->prepare("INSERT IGNORE INTO $table (`" . implode('`, `', $columns) . '`) SELECT ' . implode(', ', $values)
+                    . " FROM $table WHERE {$p}CodEmpresa = ? AND {$p}Agno = (SELECT MAX(y.{$p}Agno) FROM $table y WHERE y.{$p}CodEmpresa = ? AND y.{$p}Agno < ?)")
+                    ->execute([$year, $company, $company, $year]);
+            }
+            audit($bd, 'SORI', 'APERTURA CONTABLE ' . $year);
+        }
+        $bd->commit();
+    } catch (Throwable $ex) {
+        if ($bd->inTransaction()) {
+            $bd->rollBack();
+        }
+        error_log('ERROR: [1/2] accounting year not opened');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
+    }
+}
+
+// First year whose movements make up the balances of $year: the latest one that starts with an opening balance document, or the oldest
+function ledger_start(PDO $bd, string $company_id, string $year): string
+{
+    $st = $bd->prepare("SELECT h.T104Agno FROM T104DOCUMENTO h
+            JOIN T26TIPODOCUMENTOCIA t ON t.T26CodEmpresa = h.T104CodEmpresa AND t.T26Codigo = h.T104CodTipoDoc AND t.T26Nombre LIKE '%INICIAL%'
+            JOIN T106MOVIMIENTO m ON m.T106CodEmpresa = h.T104CodEmpresa AND m.T106Agno = h.T104Agno AND m.T106CodTipoDoc = h.T104CodTipoDoc AND m.T106NumeroDoc = h.T104NumeroDoc
+        WHERE h.T104CodEmpresa = ? AND h.T104Agno <= ? AND h.T104Fecha = CONCAT('01/01/', h.T104Agno) AND COALESCE(h.T104Anulado, 'N') <> 'S'
+          AND COALESCE(h.T104Aplicacion, '') NOT IN ('FACTURACIO', 'RECAUDO', 'BONO', 'VALE', 'APARTADO', 'PROPINA', 'NOMINA')
+        GROUP BY h.T104Agno, h.T104CodTipoDoc, h.T104NumeroDoc
+        HAVING SUM(" . num_sql('m.T106ValorDebito') . ") > 0 AND SUM(LEFT(m.T106CodCta, 1) NOT IN ('1', '2', '3')) = 0
+        ORDER BY h.T104Agno DESC LIMIT 1");
+    $st->execute([$company_id, $year]);
+    return (string) ($st->fetchColumn() ?: '0000');
 }
 
 // Write an accounting document: the header (T104) and its lines (T106). The caller has already checked that debits equal credits.
@@ -612,7 +729,8 @@ function quote_cancel(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: quote not cancelled: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] quote not cancelled');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo anular la cotización.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $doc_prefix, 'k2' => $num, 'k3' => $owner], 'aviso' => 'La cotización quedó anulada.'];
@@ -653,7 +771,8 @@ function quote_delete(PDO $bd, string $user, array $input): string
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: quote not deleted: ' . $e->getMessage());
+        error_log('ERROR: [1/2] quote not deleted');
+        error_log('ERROR: [2/2] ' . $e->getMessage() . ' -abort');
         return 'No se pudo borrar la cotización. Intente de nuevo.';
     } finally {
         number_unlock($bd, $lock);

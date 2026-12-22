@@ -44,13 +44,16 @@ function pos_receipt_mail_html(array $data, array $payments, bool $with_logo, st
         $html .= '<tr><td colspan="2" style="' . $cell . 'padding-top:4px;">' . e(trim((string) $l['codigo']) . ' ' . $l['nombre']) . '</td></tr>';
         $html .= $row(num_format($n($l['cantidad']), 2) . ' x ' . $money($n($l['valor']) * (1 + $n($l['tarifa']) / 100)), $money($line_total), 'border-bottom:1px solid #ddd;');
         if ($n($l['descuento']) > 0) {
-            $html .= $row('Descuento incluido', $money($n($l['descuento'])));
+            $html .= $row('Descuento incluido', $money(discount_with_vat($n($l['cantidad']), $n($l['valor']), $n($l['tarifa']), $n($l['iva']), $n($l['descuento']))));
         }
     }
     $html .= $row('IVA', $money($n($invoice['T604TotalIVA'])), 'padding-top:6px;');
     $html .= $row('Total', $money($total), 'font-size:15px;font-weight:bold;');
     $html .= '</table>';
     $html .= $line('Son: ' . invoice_total_words($total, (string) ($invoice['T604Moneda'] ?? '')), 'margin-top:6px;');
+    if (trim((string) ($invoice['T604CUFE'] ?? '')) !== '') {
+        $html .= $line('CUFE: ' . trim((string) $invoice['T604CUFE']), 'word-break:break-all;');
+    }
     if (!empty($tip)) {
         $html .= '<table width="100%" cellspacing="0" cellpadding="0">' . $row('Propina voluntaria (' . (POS_LABELS[$tip['Fuente']] ?? $tip['Fuente']) . ')', $money($n($tip['Valor'])))
             . $row('Total a pagar', $money($total + $n($tip['Valor'])), 'font-weight:bold;') . '</table>';

@@ -50,6 +50,8 @@
         input.className = 'pos-typed pad-target';
         input.value = String(value());
         input.setAttribute('aria-label', label);
+        var before = value();
+        input.addEventListener('focus', function () { before = value(); });
         input.addEventListener('input', function () {
             var text = input.value.trim().replace(',', '.');
             var v = /^\d+(\.\d{0,2})?$/.test(text) ? parseFloat(text) : NaN;
@@ -57,7 +59,15 @@
             input.setAttribute('aria-invalid', good ? 'false' : 'true');
             if (good) { message.textContent = ''; apply(v); totals(); }
         });
-        input.addEventListener('change', function () { input.value = String(value()); input.setAttribute('aria-invalid', 'false'); });
+        input.addEventListener('change', function () {
+            if (input.getAttribute('aria-invalid') === 'true') {
+                apply(before);
+                totals();
+                message.textContent = 'No se cambió el valor: escriba el número sin puntos de miles, por ejemplo 200000.';
+            }
+            input.value = String(value());
+            input.setAttribute('aria-invalid', 'false');
+        });
         input.addEventListener('keydown', function (e) {
             if (e.key === 'Enter') { e.preventDefault(); bar.focus(); }
         });

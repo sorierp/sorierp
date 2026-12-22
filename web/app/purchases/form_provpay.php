@@ -3,6 +3,7 @@
 // FILE: app/purchases/form_provpay.php
 $o = $prior ?? [];
 $message = null;
+$refund = $purchase && !isset($s['error']) && round($s['balance'], 2) <= 0 && $s['a_favor'] > 0;
 if ($purchase) {
     if ($purchase['anulado'] === 'S') {
         $message = 'La compra está anulada.';
@@ -10,7 +11,7 @@ if ($purchase) {
         $message = 'La compra no es a crédito: no recibe pagos.';
     } elseif (isset($s['error'])) {
         $message = $s['error'];
-    } elseif (round($s['balance'], 2) <= 0) {
+    } elseif (round($s['balance'], 2) <= 0 && !$refund) {
         $message = 'La compra no tiene saldo.';
     }
 }
@@ -46,6 +47,7 @@ if ($purchase) {
             <tr><th><?= e('Pagado') ?></th><td><?= e(value_format((string) $s['pagado'], 'dinero')) ?></td></tr>
             <tr><th><?= e('Devuelto') ?></th><td><?= $s['devuelto'] === null ? e('Por conciliar') : e(value_format((string) $s['devuelto'], 'dinero')) ?></td></tr>
             <tr><th><?= e('Saldo') ?></th><td><strong><?= $s['balance'] === null ? e('Por conciliar') : e(value_format((string) $s['balance'], 'dinero')) ?></strong></td></tr>
+            <?php if ($refund): ?><tr><th><?= e('Saldo a favor') ?></th><td><strong><?= e(value_format((string) $s['a_favor'], 'dinero')) ?></strong></td></tr><?php endif; ?>
         </table>
         </div>
 
@@ -57,12 +59,16 @@ if ($purchase) {
             <input type="hidden" name="tipo" value="<?= e($purchase['tipo']) ?>">
             <input type="hidden" name="anio" value="<?= e($purchase['documento_anio']) ?>">
             <input type="hidden" name="numero" value="<?= e($purchase['numero']) ?>">
+            <?php if ($refund): ?>
+            <input type="hidden" name="reintegro" value="1">
+            <p class="dim"><?= e('Hay saldo a favor con el proveedor. Registre aquí el dinero que le devuelve. Para usarlo en otra compra, registre el reintegro y luego un pago a esa compra por la misma cuenta.') ?></p>
+            <?php endif; ?>
             <div class="form-grid">
                 <label><?= e('Fecha') ?>
                     <input type="text" name="fecha" value="<?= e((string) ($o['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa">
                 </label>
                 <label><?= e('Valor') ?>
-                    <input type="number" name="valor" value="<?= e((string) ($o['valor'] ?? round($s['balance'], 2))) ?>" min="0.01" step="0.01">
+                    <input type="number" name="valor" value="<?= e((string) ($o['valor'] ?? round($refund ? $s['a_favor'] : $s['balance'], 2))) ?>" min="0.01" step="0.01">
                 </label>
                 <label><?= e('Cuenta de pago') ?>
                     <select name="cuenta">
@@ -78,7 +84,7 @@ if ($purchase) {
                     <input type="text" name="observacion" value="<?= e((string) ($o['observacion'] ?? '')) ?>" maxlength="255">
                 </label>
             </div>
-            <button type="submit" class="btn-principal"><?= e('Guardar pago') ?></button>
+            <button type="submit" class="btn-principal"><?= e($refund ? 'Guardar reintegro' : 'Guardar pago') ?></button>
         </form>
         <?php endif; ?>
     <?php endif; ?>

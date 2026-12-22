@@ -22,7 +22,7 @@ function accounting_cents(string $value): ?int
     if ($value === '') {
         return 0;
     }
-    if (!preg_match('/^\d{1,12}(?:\.\d+)?$/D', $value)) {
+    if (!preg_match('/^\d{1,12}(?:\.\d+)?$/D', $value) || thousands_point($value)) {
         return null;
     }
     [$whole, $fraccion] = array_pad(explode('.', $value, 2), 2, '');
@@ -126,7 +126,8 @@ function accounting_savemanual(PDO $bd, string $user, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: manual voucher not saved: ' . $e->getMessage());
+        error_log('ERROR: [1/2] manual voucher not saved');
+        error_log('ERROR: [2/2] ' . $e->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el comprobante.'];
     }
 }
@@ -181,7 +182,8 @@ function accounting_setperiod(PDO $bd, string $user, string $period, string $sco
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: accounting period not saved: ' . $e->getMessage());
+        error_log('ERROR: [1/2] accounting period not saved');
+        error_log('ERROR: [2/2] ' . $e->getMessage() . ' -abort');
         return 'No se pudo actualizar el período.';
     }
 }
@@ -190,20 +192,30 @@ function accounting_setperiod(PDO $bd, string $user, string $period, string $sco
 
 const RECONCILE_NONE = '01/01/1900';
 
+// First year with pending movements of the account: the year of its first reconciliation. Before it, the balance counts as reconciled.
+function reconcile_start(PDO $bd, string $company_id, string $account, string $year): string
+{
+    $st = $bd->prepare('SELECT MIN(T106Agno) FROM T106MOVIMIENTO WHERE T106CodEmpresa = ? AND T106CodCta = ? AND T106Agno <= ? AND '
+        . reconciled_date_sql('T106FechaConciliado', 'T106Fecha') . " >= '1900-01-02'");
+    $st->execute([$company_id, $account, $year]);
+    return max((string) ($st->fetchColumn() ?: $year), ledger_start($bd, $company_id, $year));
+}
+
 // Movements of a bank or cash account up to a date: the ones not reconciled yet and the ones reconciled in this same cut.
 function reconcile_list(PDO $bd, string $year, string $account, DateTimeImmutable $to, bool $pending_only = false, bool $later_only = false): array
 {
     $cleared = reconciled_date_sql('m.T106FechaConciliado', 'm.T106Fecha');
     $cut_filter = $pending_only || $later_only ? "$cleared > ?" : "$cleared = ?";
     $status_filter = $later_only ? $cut_filter : "($cleared IS NULL OR $cleared <= '1900-01-01' OR $cut_filter)";
-    $st = $bd->prepare('SELECT m.T106CodTipoDoc AS tipo, m.T106NumeroDoc AS numero, m.T106ConsecCta AS consec, m.T106Fecha AS fecha, TRIM(m.T106Nit) AS nit, TRIM(m.T106Detalle) AS detalle,
+    $company_id = company_code($bd);
+    $st = $bd->prepare('SELECT m.T106Agno AS anio, m.T106CodTipoDoc AS tipo, m.T106NumeroDoc AS numero, m.T106ConsecCta AS consec, m.T106Fecha AS fecha, TRIM(m.T106Nit) AS nit, TRIM(m.T106Detalle) AS detalle,
             ' . num_sql('m.T106ValorDebito') . ' AS debito, ' . num_sql('m.T106ValorCredito') . " AS credito,
             CASE WHEN $cleared >= '1900-01-02' THEN TRIM(m.T106FechaConciliado) ELSE '' END AS conciliado
         FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
-        WHERE m.T106CodEmpresa = ? AND m.T106Agno = ? AND m.T106CodCta = ? AND COALESCE(h.T104Anulado, 'N') <> 'S' AND " . date_sql('m.T106Fecha') . " <= ?
+        WHERE m.T106CodEmpresa = ? AND m.T106Agno BETWEEN ? AND ? AND m.T106CodCta = ? AND COALESCE(h.T104Anulado, 'N') <> 'S' AND " . date_sql('m.T106Fecha') . " <= ?
           AND $status_filter
         ORDER BY " . date_sql('m.T106Fecha') . ', m.T106CodTipoDoc, CAST(m.T106NumeroDoc AS UNSIGNED), CAST(m.T106ConsecCta AS UNSIGNED)');
-    $st->execute([company_code($bd), $year, $account, $to->format('Y-m-d'), $to->format('Y-m-d')]);
+    $st->execute([$company_id, reconcile_start($bd, $company_id, $account, $year), $year, $account, $to->format('Y-m-d'), $to->format('Y-m-d')]);
     return $st->fetchAll();
 }
 
@@ -214,13 +226,15 @@ function reconcile_totals(PDO $bd, string $account, DateTimeImmutable $to): arra
     $date = date_sql('m.T106Fecha');
     $cleared = reconciled_date_sql('m.T106FechaConciliado', 'm.T106Fecha');
     $st = $bd->prepare("SELECT COALESCE(SUM($net), 0) AS book,
-            COALESCE(SUM(CASE WHEN $cleared BETWEEN '1900-01-02' AND ? THEN 0 ELSE $net END), 0) AS pending
+            COALESCE(SUM(CASE WHEN m.T106Agno < ? OR $cleared BETWEEN '1900-01-02' AND ? THEN 0 ELSE $net END), 0) AS pending
         FROM T106MOVIMIENTO m JOIN T104DOCUMENTO h ON h.T104CodEmpresa = m.T106CodEmpresa
             AND h.T104Agno = m.T106Agno AND h.T104CodTipoDoc = m.T106CodTipoDoc AND h.T104NumeroDoc = m.T106NumeroDoc
-        WHERE m.T106CodEmpresa = ? AND m.T106Agno = ? AND m.T106CodCta = ?
+        WHERE m.T106CodEmpresa = ? AND m.T106Agno BETWEEN ? AND ? AND m.T106CodCta = ?
             AND COALESCE(h.T104Anulado, 'N') <> 'S' AND $date <= ?");
     $date_to = $to->format('Y-m-d');
-    $st->execute([$date_to, company_code($bd), $to->format('Y'), $account, $date_to]);
+    $company_id = company_code($bd);
+    $year = $to->format('Y');
+    $st->execute([reconcile_start($bd, $company_id, $account, $year), $date_to, $company_id, ledger_start($bd, $company_id, $year), $year, $account, $date_to]);
     return $st->fetch(PDO::FETCH_ASSOC);
 }
 
@@ -312,7 +326,7 @@ function reconcile_revision(array $rows): string
     return hash('sha256', implode("\n", $records));
 }
 
-// Mark as reconciled (with the cut date) the movements chosen and unmark the others shown. Input: cuenta, hasta (dd/mm/yyyy), marcar[] = "tipo|numero|consec".
+// Mark as reconciled (with the cut date) the movements chosen and unmark the others shown. Input: cuenta, hasta (dd/mm/yyyy), marcar[] = "anio|tipo|numero|consec".
 function reconcile_save(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
@@ -338,14 +352,14 @@ function reconcile_save(PDO $bd, string $typed_by, array $input): array
         }
         $marked = 0;
         foreach ($rows as $m) {
-            $key = $m['tipo'] . '|' . $m['numero'] . '|' . $m['consec'];
+            $key = $m['anio'] . '|' . $m['tipo'] . '|' . $m['numero'] . '|' . $m['consec'];
             $checked = isset($chosen[$key]);
             $marked += $checked ? 1 : 0;
             if ($checked === ($m['conciliado'] !== '')) {
                 continue;
             }
             $value = $checked ? $to->format('d/m/Y') : RECONCILE_NONE;
-            $upd->execute([$value, $company_id, $year, $m['tipo'], $m['numero'], $m['consec'], $account]);
+            $upd->execute([$value, $company_id, $m['anio'], $m['tipo'], $m['numero'], $m['consec'], $account]);
         }
         audit($bd, $typed_by, 'CONCILIACION ' . $account . ' ' . $to->format('d/m/Y'));
         return ['ok' => 'Conciliación guardada: ' . $marked . ' movimientos conciliados al ' . $to->format('d/m/Y') . '.'];
@@ -482,8 +496,9 @@ function treasury_transfer(PDO $bd, string $typed_by, array $input): array
     $tax_id = field($input['tercero'] ?? '');
     $center = field($input['centro'] ?? '');
     $center = $center === '' ? '00' : $center;
+    $description = field($input['concepto'] ?? '');
     $line = static fn(string $account, string $side) => ['cuenta' => $account, 'tercero' => $tax_id, 'centro' => $center, 'detalle' => '', $side => (string) $value];
     $r = accounting_savemanual($bd, $typed_by, ['tipo' => field($input['tipo'] ?? ''), 'fecha' => $date->format('Y-m-d'),
-        'descripcion' => field($input['concepto'] ?? '') ?: 'Traslado entre cuentas de tesorería', 'lineas' => [$line($to, 'debito'), $line($from, 'credito')]]);
+        'descripcion' => $description === '' ? 'Traslado entre cuentas de tesorería' : $description, 'lineas' => [$line($to, 'debito'), $line($from, 'credito')]]);
     return isset($r['claves']) ? ['ok' => 'Traslado guardado en el documento ' . $r['claves']['k2'] . '-' . $r['claves']['k3'] . '.'] : $r;
 }

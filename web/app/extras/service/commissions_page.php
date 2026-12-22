@@ -1,4 +1,6 @@
 <?php
+// Technician settlements and adjustments page.
+// FILE: app/extras/service/commissions_page.php
 $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
 $route = '/modulo/ordenes_trabajo/comisiones';
 ?>

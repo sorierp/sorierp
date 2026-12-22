@@ -1,5 +1,6 @@
 <?php
 // Commission snapshots and settlement movements for workshop technicians.
+// FILE: app/extras/service/commission.php
 declare(strict_types=1);
 
 function svctech_invoice_snapshot(PDO $bd, string $company, string $order, string $prefix, string $invoice, string $date, array $lines): void
@@ -16,10 +17,9 @@ function svctech_invoice_snapshot(PDO $bd, string $company, string $order, strin
             continue;
         }
         $base = $line['cantidad'] * $line['base'];
-        $gross = $base + $line['iva'];
-        if ($gross > 0) {
+        if ($base > 0) {
             $st->execute([$company, $prefix, $invoice, (string) ($index + 1), $technician['nit'],
-                $date, round($base * ($gross - $line['desc']) / $gross, 4), $line['cantidad'],
+                $date, round($base - $line['desc'], 4), $line['cantidad'],
                 $technician['porcentaje'], $technician['descuenta']]);
         }
     }

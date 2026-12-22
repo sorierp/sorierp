@@ -59,7 +59,7 @@ $route = $number === null ? '/modulo/ordenes_trabajo/nuevo' : '/modulo/ordenes_t
             <?php for ($i = 0; $i < $rows; $i++): ?>
                 <tr>
                     <td><input type="text" name="concepto[]" list="lista-concepto" value="<?= e((string) ($lines[$i] ?? '')) ?>" maxlength="20" autocomplete="off"></td>
-                    <td><input type="number" name="cantidad[]" value="<?= e((string) ($o['cantidad'][$i] ?? '')) ?>" min="0" step="any"></td>
+                    <td><input type="number" name="cantidad[]" value="<?= e((string) ($o['cantidad'][$i] ?? '')) ?>" min="0" step="0.01"></td>
                     <td><input type="number" name="valor[]" value="<?= e((string) ($o['valor'][$i] ?? '')) ?>" min="0" step="any"></td>
                     <td><input type="number" name="descuento[]" value="<?= e((string) ($o['descuento'][$i] ?? '0')) ?>" min="0" step="any"></td>
                     <td><input type="text" name="observacion[]" value="<?= e((string) ($o['observacion'][$i] ?? '')) ?>" maxlength="250"></td>

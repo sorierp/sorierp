@@ -34,6 +34,7 @@ function order_purchasevalues(PDO $bd, string $year, string $number): ?array
     if (!$purchase) {
         return null;
     }
+    $purchase['retencion_porcentaje'] = str_replace(',', '.', $purchase['retencion_porcentaje'] ?? '');
     $st = $bd->prepare('SELECT TRIM(T636CodArticulo), TRIM(T636Cantidad), TRIM(T636ValorArticulo), TRIM(T636PorcIVA), TRIM(T636ValorDescuento), TRIM(T636CodCentro)
         FROM T636ORDENPEDIDOMOV WHERE T636CodEmpresa = ? AND T636Agno = ? AND T636NumeroDoc = ?
         ORDER BY CAST(T636Consecutivo AS UNSIGNED)');
@@ -114,7 +115,7 @@ function order_save(PDO $bd, string $user, array $input): array
              T635ValorTtFactura,T635FormaPago,T635Concepto,T635TipoTransaccion,T635NumEntrada,T635PorcRenta,T635ReteRenta,
              T635PorcICA,T635ReteICA,T635PorcIVA,T635ReteIVA,T635PorcOtrosDesc,T635OtroDescuento)
             VALUES (?,?,?,?,?,?,?,'0',?,?,?,?,' ','0','0','0','0','0','0','0','0')")
-            ->execute([$company, $year, $number, $date, $supplier, $totals[0], $totals[1], $totals[2], $payment, $concept ?: ' ', $type]);
+            ->execute([$company, $year, $number, $date, $supplier, $totals[0], $totals[1], $totals[2], $payment, $concept === '' ? ' ' : $concept, $type]);
         $st = $bd->prepare("INSERT INTO T636ORDENPEDIDOMOV
             (T636CodEmpresa,T636Agno,T636NumeroDoc,T636CodArticulo,T636Consecutivo,T636Cantidad,T636ValorArticulo,
              T636ValorDescuento,T636ValorIVA,T636SubCodConcepto,T636CodCentro,T636PorcIVA,T636FechaIni,T636FechaFin,T636CodMetro2,T636NumMetro2)
@@ -133,7 +134,8 @@ function order_save(PDO $bd, string $user, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: order not saved: ' . $e->getMessage());
+        error_log('ERROR: [1/2] order not saved');
+        error_log('ERROR: [2/2] ' . $e->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el pedido.'];
     } finally {
         number_unlock($bd, $lock);

@@ -87,13 +87,15 @@ function debitnote_lines(PDO $bd, string $company_id, array $purchase): array
 }
 
 // Accounting document of a supplier return: the mirror of the purchase, with its own setup row (process 2, type 3)
-function debitnote_post(PDO $bd, string $company_id, array $purchase, array $lines, string $num, string $payment, bool $credit, float $withholding_amount, DateTimeImmutable $d): void
+function debitnote_post(PDO $bd, string $company_id, array $purchase, array $lines, string $num, string $payment, bool $credit, float $withholding_amount, DateTimeImmutable $d, float $return_total): void
 {
     $year = $d->format('Y');
     $date = $d->format('d/m/Y');
     $group = $bd->prepare('SELECT T623CodGrupo FROM T623CONCEPTOxGRUPO WHERE T623CodEmpresa = ? AND T623CodConcepto = ? ORDER BY T623CodGrupo LIMIT 1');
     $registry_row = $bd->prepare("SELECT * FROM T620CONCEPTOCONTAB WHERE T620CodEmpresa = ? AND T620Agno = ? AND T620CodGrupo = ? AND T620CodProceso = '2' AND T620TipoTransaccion = '3' LIMIT 1");
     $credits = [];
+    $taxes = [];
+    $base_accounts = [];
     $document_type = null;
     $debit_account = null;
     $withholding_account = '';
@@ -125,12 +127,13 @@ function debitnote_post(PDO $bd, string $company_id, array $purchase, array $lin
         }
         $acct = trim((string) $c["T620Cuenta$idx"]);
         $credits[$acct] = ($credits[$acct] ?? 0.0) + ($l['base_neta'] ?? $l['cantidad'] * $l['costo']);
+        $base_accounts[$acct] = true;
         if ($l['iva'] > 0) {
             $tax_account = trim((string) $c["T620CuentaImp$idx"]);
             if ($tax_account === '') {
                 throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
             }
-            $credits[$tax_account] = ($credits[$tax_account] ?? 0.0) + $l['iva'];
+            $taxes[$tax_account] = ($taxes[$tax_account] ?? 0.0) + $l['iva'];
         }
         $col = $credit ? 'T620Credito' : ($payment === PAY_BANK ? 'T620Banco' : ($payment === PAY_CASH ? 'T620Caja' : null));
         $account = $col === null ? '' : trim((string) $c[$col]);
@@ -142,13 +145,35 @@ function debitnote_post(PDO $bd, string $company_id, array $purchase, array $lin
     }
     $entry_lines = [];
     $total = 0.0;
-    foreach ($credits as $acct => $value) {
-        $r = round($value, 2);
-        if ($r != 0) {
-            $entry_lines[] = [$acct, 0.0, $r, ' '];
-            $total += $r;
+    foreach (purchase_rounded_accounts($credits, $taxes) as $acct => $value) {
+        if ($value != 0.0) {
+            $entry_lines[] = [$acct, 0.0, $value, ' '];
+            $total += $value;
         }
     }
+    $total = round($total, 2);
+    $adjustment = round($return_total - $total, 2);
+    if ($adjustment !== 0.0) {
+        $adjusted = false;
+        if (abs($adjustment) <= 1.00) {
+            foreach ($entry_lines as &$entry) {
+                if (isset($base_accounts[$entry[0]]) && $entry[2] + $adjustment >= 0) {
+                    $entry[2] = round($entry[2] + $adjustment, 2);
+                    $adjusted = true;
+                    break;
+                }
+            }
+            unset($entry);
+            if (!$entry_lines && $adjustment > 0) {
+                $entry_lines[] = [array_key_first($base_accounts), 0.0, $adjustment, ' '];
+                $adjusted = true;
+            }
+        }
+        if (!$adjusted) {
+            throw new DocError('El asiento de devolución difiere del valor de la compra.');
+        }
+    }
+    $total = $return_total;
     if (!$entry_lines) {
         return;
     }
@@ -277,10 +302,10 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
         $lines = [];
         foreach ($purchase_lines as $n => $l) {
             $c = field($quantities[trim((string) $l['linea_no'])] ?? '');
-            if ($c === '' || (float) $c == 0.0) {
+            $quantity = return_quantity($c);
+            if ($quantity === 0.0) {
                 continue;
             }
-            $quantity = decimal_pos($c);
             if ($quantity === null || $quantity > 99999) {
                 $bd->rollBack();
                 return ['error' => str_replace('{n}', (string) ($n + 1), 'Cantidad no válida en el ítem {n}.')];
@@ -335,15 +360,26 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
         }
         $net_total = $base_total - $discount_total;
         $withholding_percent = (float) trim((string) $purchase['retencion_porcentaje']);
-        $withholding_amount = round($net_total * $withholding_percent / 100, 2);
+        $balance = purchase_balance($bd, $company_id, $purchase);
+        if (isset($balance['error'])) {
+            throw new DocError($balance['error']);
+        }
+        $fully_returned = true;
+        foreach ($remaining as $quantity) {
+            if ($quantity > 0.0001) {
+                $fully_returned = false;
+                break;
+            }
+        }
+        $remaining_value = max(0.0, round((float) $purchase['total'] - $balance['total_devuelto'], 2));
+        $return_total = $fully_returned ? $remaining_value : min($remaining_value, round($net_total + $vat_total, 2));
+        $remaining_withholding = max(0.0, round((float) $purchase['retencion_renta'] - $balance['retencion_devuelta'], 2));
+        $withholding_amount = $fully_returned ? $remaining_withholding : min($remaining_withholding, round($net_total * $withholding_percent / 100, 2));
+        $withholding_amount = min($withholding_amount, $return_total);
 
         $supplier_credit = 0.0;
         if ($purchase['credito'] === 'S') {
-            $balance = purchase_balance($bd, $company_id, $purchase);
-            if (isset($balance['error'])) {
-                throw new DocError($balance['error']);
-            }
-            $net_return = round($net_total + $vat_total - $withholding_amount, 2);
+            $net_return = round($return_total - $withholding_amount, 2);
             $supplier_credit = round(max(0.0, $net_return - max(0.0, round($balance['balance'], 2))), 2);
         }
 
@@ -353,10 +389,10 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
         $header = [
             'T611CodEmpresa' => $company_id, 'T611Agno' => $year, 'T611TipoTransaccion' => TYPE_DEBITNOTE, 'T611NumeroDoc' => $num, 'T611Fecha' => $date,
             'T611CodProveedor' => $purchase['proveedor'], 'T611ValorBase' => num_legacy($base_total, 4), 'T611ValorIVA' => num_legacy($vat_total, 2),
-            'T611ValorDescuento' => num_legacy($discount_total, 2), 'T611ValorTtFactura' => num_legacy($net_total + $vat_total, 4), 'T611FormaPago' => $payment,
+            'T611ValorDescuento' => num_legacy($discount_total, 2), 'T611ValorTtFactura' => num_legacy($return_total, 2), 'T611FormaPago' => $payment,
             'T611FechaVence' => $due, 'T611Concepto' => $concept === '' ? ' ' : $concept, 'T611Prefijo' => $purchase['tipo'], 'T611NumFactura' => $purchase['numero'], 'T611Anular' => 'N',
             'T611FechaPago' => ' ', 'T611ValorReteRenta' => num_legacy($withholding_amount, 2), 'T611ValorReteIVA' => '0', 'T611ValorReteICA' => '0',
-            'T611PorcRenta' => num_legacy($withholding_percent, 2), 'T611PorcIVA' => '0', 'T611PorcICA' => '0', 'T611Consecutivo' => ' ', 'T611Digita' => $typed_by,
+            'T611PorcRenta' => num_legacy($withholding_percent, 4), 'T611PorcIVA' => '0', 'T611PorcICA' => '0', 'T611Consecutivo' => ' ', 'T611Digita' => $typed_by,
             'T611Impresa' => 'N', 'T611OtroDescuento' => '0', 'T611Hora' => date('H:i'), 'T611FechaDevol' => $date, 'T611Obra' => ' ',
             'T611Vendedor' => ' ', 'T611Conductor' => ' ', 'T611PorcOtro' => '0', 'T611CUFE' => ' ', 'T611PdfCufe' => ' ', 'T611PorcAUIAdmon' => '0',
             'T611AUIAdmon' => '0', 'T611PorcAUIImprevisto' => '0', 'T611AUIImprevisto' => '0', 'T611PorcAUIUtilidad' => '0', 'T611AUIUtilidad' => '0',
@@ -388,7 +424,7 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
         stock_outreturn($bd, $company_id, $lines);
         exit_average($bd, $company_id, array_filter($lines, fn(array $l): bool => $l['tipo'] === '1'));
         if ($online) {
-            debitnote_post($bd, $company_id, $purchase, $lines, $num, $payment, $payment_row['T616Cartera'] === 'S', $withholding_amount, $d);
+            debitnote_post($bd, $company_id, $purchase, $lines, $num, $payment, $payment_row['T616Cartera'] === 'S', $withholding_amount, $d, $return_total);
         }
         audit($bd, $audit_user, 'DEVOLUCION PROVEEDOR ' . $num . ' COMPRA ' . $purchase['tipo'] . '-' . $purchase['numero']);
         $bd->commit();
@@ -401,7 +437,8 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: supplier return not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] supplier return not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar la devolución.'];
     } finally {
         number_unlock($bd, $lock);

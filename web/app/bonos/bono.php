@@ -105,7 +105,7 @@ function bonus_applied_sql(): string
 // The invoice transaction is open and has locked the company's posting period.
 function bonus_for_invoice(PDO $bd, array $invoice, string $number, string $input_value): array
 {
-    if (!preg_match('/^\d{1,12}(?:\.\d+)?$/D', $input_value) || round((float) $input_value, 2) < 0.01
+    if (!preg_match('/^\d{1,12}(?:\.\d+)?$/D', $input_value) || thousands_point($input_value) || round((float) $input_value, 2) < 0.01
         || round((float) $input_value, 2) > $invoice['total']) {
         throw new DocError('El valor del bono debe ser mayor que cero y menor o igual al total de la factura.');
     }
@@ -226,4 +226,53 @@ function bonus_invoice_refund(PDO $bd, string $company, string $prefix, string $
     }
     return ['numero' => $bonus_number, 'importe' => $bonus_refund, 'restante' => $cash_refund,
         'cuentas' => $accounts, 'pago' => $payment, 'total' => $value];
+}
+
+// Cancel a voucher that nobody has used: it keeps its number with value zero and its entry is removed
+function bonus_cancel(PDO $bd, string $user, array $input): array
+{
+    $company = company_code($bd);
+    $number = field($input['k1'] ?? '');
+    return in_transaction($bd, static function () use ($bd, $user, $company, $number): array {
+        $st = $bd->prepare('SELECT * FROM T709BONO WHERE T709CodEmpresa = ? AND T709Numero = ? FOR UPDATE');
+        $st->execute([$company, $number]);
+        $b = $st->fetch();
+        if (!$b) {
+            return ['error' => 'El bono no existe.'];
+        }
+        if ($b['T709Tipo'] === 'ANULADO') {
+            return ['error' => 'El bono ya está anulado.'];
+        }
+        $st = $bd->prepare('SELECT 1 FROM SORI_BONOSALDO WHERE Empresa = ? AND Bono = ?');
+        $st->execute([$company, $number]);
+        if ($b['T709Tipo'] !== 'PREPAGADO' || $st->fetchColumn()) {
+            return ['error' => 'Solo se anula un bono prepagado. Un saldo a favor de una devolución no se anula.'];
+        }
+        $st = $bd->prepare('SELECT ' . bonus_applied_sql() . ' FROM T709BONO b WHERE b.T709CodEmpresa = ? AND b.T709Numero = ?');
+        $st->execute([$company, $number]);
+        if (round((float) $st->fetchColumn(), 2) != 0.0) {
+            return ['error' => 'El bono ya se usó en una factura y no se puede anular.'];
+        }
+        $date = expense_date(trim((string) $b['T709Fecha']));
+        if ($date === null) {
+            return ['error' => 'La fecha del bono no es válida.'];
+        }
+        $locked = period_locked($bd, $company, $date);
+        if ($locked !== null) {
+            return ['error' => $locked];
+        }
+        $st = $bd->prepare("SELECT T104CodTipoDoc FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104NumeroDoc = ?
+            AND T104Aplicacion = 'BONO' AND COALESCE(T104Anulado, 'N') <> 'S' FOR UPDATE");
+        $st->execute([$company, $date->format('Y'), $number]);
+        $types = $st->fetchAll(PDO::FETCH_COLUMN);
+        if (count($types) > 1) {
+            return ['error' => 'No se pudo identificar el asiento del bono.'];
+        }
+        if ($types) {
+            money_entry_void($bd, $company, $date->format('Y'), $types[0], $number);
+        }
+        $bd->prepare("UPDATE T709BONO SET T709Tipo = 'ANULADO', T709Valor = '0' WHERE T709CodEmpresa = ? AND T709Numero = ?")->execute([$company, $number]);
+        audit($bd, $user, "ANULADO BONO $number");
+        return ['aviso' => 'El bono quedó anulado.' . ($types ? '' : ' No se encontró su asiento: revise Contabilidad.')];
+    }, 'No se pudo anular el bono.');
 }

@@ -21,7 +21,7 @@
                     <td><?= e((string) $line['Nombre']) ?></td>
                     <td><?= e(trim((string) $line['Bodega'])) ?></td>
                     <td class="num"><?= e((string) $open) ?></td>
-                    <td><?php if ($open > 0): ?><input type="number" name="devolver[<?= e($line['Consecutivo']) ?>]" value="0" min="0" max="<?= e((string) $open) ?>" step="any"><?php endif; ?></td>
+                    <td><?php if ($open > 0): ?><input type="number" name="devolver[<?= e($line['Consecutivo']) ?>]" value="0" min="0" max="<?= e((string) $open) ?>" step="0.01"><?php endif; ?></td>
                 </tr>
             <?php endforeach; ?>
             </tbody>

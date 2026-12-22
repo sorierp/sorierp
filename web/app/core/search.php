@@ -28,9 +28,9 @@ function search_global(string $q): array
 
     if (perm('terceros')) {
         $st = $pdo->prepare('SELECT T12CodEmpresa AS k0, T12Nit AS k1, T12Nit AS nit, ' . contact_name('t') . ' AS name
-            FROM T12TERCERO t WHERE T12CodEmpresa = ? AND (T12Nit LIKE ? OR T12RazonSocial LIKE ? OR T12Nombre LIKE ? OR T12Apellido LIKE ?)
+            FROM T12TERCERO t WHERE T12CodEmpresa = ? AND (T12Nit LIKE ? OR ' . contact_name('t') . ' LIKE ?)
             ORDER BY name LIMIT ' . SEARCH_LIMIT);
-        $st->execute([$company, $starts, $has, $has, $has]);
+        $st->execute([$company, $starts, $has]);
         $items = [];
         foreach ($st->fetchAll() as $r) {
             $items[] = [$r['name'] !== '' ? $r['name'] : $r['nit'], 'Documento ' . $r['nit'],

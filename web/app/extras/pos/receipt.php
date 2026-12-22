@@ -50,13 +50,14 @@ $cancelled = $kind === 'venta' && ($data['factura']['T604Cancelado'] ?? 'N') ===
     <?php endif; ?>
     <?php foreach ($data['lineas'] as $l): $line_total = $n($l['cantidad']) * $n($l['valor']) + $n($l['iva']) - $n($l['descuento']); ?>
         <p><?= e(trim((string) $l['codigo']) . ' ' . $l['nombre']) ?></p>
-        <dl class="totals"><dt><?= e(num_format($n($l['cantidad']), 2) . ' x ' . $money($n($l['valor']) * (1 + $n($l['tarifa']) / 100))) ?></dt><dd><?= e($money($line_total)) ?></dd><?php if ($n($l['descuento']) > 0): ?><dt><?= e('Descuento incluido') ?></dt><dd><?= e($money($n($l['descuento']))) ?></dd><?php endif; ?></dl>
+        <dl class="totals"><dt><?= e(num_format($n($l['cantidad']), 2) . ' x ' . $money($n($l['valor']) * (1 + $n($l['tarifa']) / 100))) ?></dt><dd><?= e($money($line_total)) ?></dd><?php if ($n($l['descuento']) > 0): ?><dt><?= e('Descuento incluido') ?></dt><dd><?= e($money(discount_with_vat($n($l['cantidad']), $n($l['valor']), $n($l['tarifa']), $n($l['iva']), $n($l['descuento'])))) ?></dd><?php endif; ?></dl>
     <?php endforeach; ?>
     <dl class="totals">
         <dt><?= e('IVA') ?></dt><dd><?= e($money($n($f['T604TotalIVA']))) ?></dd>
         <dt class="total"><?= e('Total') ?></dt><dd class="total"><?= e($money($total)) ?></dd>
     </dl>
     <p><?= e('Son: ' . invoice_total_words($total, (string) ($f['T604Moneda'] ?? ''))) ?></p>
+    <?php if (trim((string) ($f['T604CUFE'] ?? '')) !== ''): ?><p class="cufe"><?= e('CUFE: ' . trim((string) $f['T604CUFE'])) ?></p><?php endif; ?>
     <?php if (!empty($tip)): ?>
         <dl class="totals"><dt><?= e('Propina voluntaria (' . (POS_LABELS[$tip['Fuente']] ?? $tip['Fuente']) . ')') ?></dt><dd><?= e($money($n($tip['Valor']))) ?></dd>
             <dt class="total"><?= e('Total a pagar') ?></dt><dd class="total"><?= e($money($total + $n($tip['Valor']))) ?></dd></dl>

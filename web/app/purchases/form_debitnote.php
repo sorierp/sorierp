@@ -81,7 +81,7 @@ if ($purchase) {
                         <td><?= e($format_qty((float) $l['cantidad'])) ?></td>
                         <td><?= e(value_format((string) $l['descuento'], 'dinero')) ?></td>
                         <td><?= e($l['sin_vinculo'] ? $format_qty($l['devuelto_producto']) . ' ' . e('del artículo') : $format_qty($l['devuelto'])) ?></td>
-                        <td><input type="number" name="cantidad[<?= e(trim((string) $l['linea_no'])) ?>]" value="<?= e((string) ($o['cantidad'][trim((string) $l['linea_no'])] ?? '')) ?>" min="0" step="any"></td>
+                        <td><input type="number" name="cantidad[<?= e(trim((string) $l['linea_no'])) ?>]" value="<?= e((string) ($o['cantidad'][trim((string) $l['linea_no'])] ?? '')) ?>" min="0" step="0.01"></td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>

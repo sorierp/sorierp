@@ -43,7 +43,7 @@ function env(): array
     $route = getenv('SORI_ENTORNO') ?: SORI_ENVFILE;
     $lines = @file($route, FILE_IGNORE_NEW_LINES);
     if ($lines === false) {
-        error_log("sori: cannot read $route");
+        error_log("ERROR: cannot read $route -abort");
         fail(500, 'Error de configuración');
     }
     $environment = [];
@@ -53,7 +53,7 @@ function env(): array
         }
         if (!preg_match('/^([A-Z][A-Z0-9_]*)=(.*)$/', $line, $m)
             || $m[2] !== trim($m[2], " \t\"'")) {
-            error_log("sori: malformed line in $route");
+            error_log("ERROR: malformed line in $route -abort");
             fail(500, 'Error de configuración');
         }
         $environment[$m[1]] = $m[2];
@@ -75,7 +75,8 @@ function connect(string $dbname): PDO
             PDO::ATTR_EMULATE_PREPARES => false,
         ]);
     } catch (PDOException $ex) {
-        error_log('sori: database connection failed: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] database connection failed');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         fail(500, 'Error de base de datos');
     }
 }
@@ -96,7 +97,11 @@ function db_client(): PDO
     if (!preg_match(SORI_CLIENTRE, $client_code)) {
         fail(403, 'Sin cliente');
     }
-    return $pdo ??= connect('sori_' . $client_code);
+    if ($pdo === null) {
+        $pdo = connect('sori_' . $client_code);
+        year_open($pdo, date('Y'));
+    }
+    return $pdo;
 }
 
 function client_ip(): string
@@ -109,6 +114,11 @@ function client_ip(): string
         return $_SERVER['HTTP_CF_CONNECTING_IP'];
     }
     return $ip;
+}
+
+function password_mark(string $pass_hash): string
+{
+    return hash('sha256', $pass_hash);
 }
 
 function session_open(): void
@@ -128,12 +138,13 @@ function session_open(): void
         $_SESSION = [];
     }
     if (isset($_SESSION['usuario']['id'])) {
-        // The status and role come from the database on every request, so a change by the administrator applies to open sessions
-        $st = db()->prepare('SELECT u.nombre, u.rol FROM sori_usuarios u LEFT JOIN sori_clientes c ON c.id = u.cliente_id
+        // Status, role and password come from the database on every request: a change by the administrator applies to open sessions
+        $st = db()->prepare('SELECT u.nombre, u.rol, u.clave_hash FROM sori_usuarios u LEFT JOIN sori_clientes c ON c.id = u.cliente_id
             WHERE u.id = ? AND u.activo = 1 AND (u.cliente_id IS NULL OR c.activo = 1)');
         $st->execute([(int) $_SESSION['usuario']['id']]);
         $row = $st->fetch();
-        if ($row) {
+        // A new password closes the sessions opened with the previous one
+        if ($row && hash_equals(password_mark($row['clave_hash']), $_SESSION['usuario']['marca'] ?? '')) {
             $_SESSION['usuario']['nombre'] = $row['nombre'];
             $_SESSION['usuario']['rol'] = $row['rol'];
             // Support drops the chosen client when it is deactivated
@@ -248,6 +259,7 @@ function login(string $user, string $clave): ?string
         'cliente_id' => $row['cliente_id'] === null ? null : (int) $row['cliente_id'],
         'codigo_cliente' => $row['codigo_cliente'],
         'cliente_nombre' => $row['cliente_nombre'],
+        'marca' => password_mark($row['clave_hash']),
     ];
     return null;
 }

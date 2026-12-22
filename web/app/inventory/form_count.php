@@ -24,7 +24,7 @@ $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[
         <p class="dim"><?= e('Escriba solo lo que contó. Lo que deje vacío no cambia. Se muestran hasta 300 artículos.') ?></p>
         <table class="table"><thead><tr><th><?= e('Código') ?></th><th><?= e('Producto') ?></th><th><?= e('Según el sistema') ?></th><th><?= e('Conteo') ?></th></tr></thead><tbody>
             <?php foreach ($items as $it): ?><tr><td><?= e($it['code']) ?></td><td><?= e((string) $it['name']) ?></td><td class="num"><?= e(num_legacy((float) $it['stock'], 4)) ?></td>
-                <td><input type="number" name="conteo[<?= e($it['code']) ?>]" value="<?= e(field($prior['conteo'][$it['code']] ?? '')) ?>" min="0" step="any"></td></tr><?php endforeach; ?>
+                <td><input type="number" name="conteo[<?= e($it['code']) ?>]" value="<?= e(field($prior['conteo'][$it['code']] ?? '')) ?>" min="0" step="0.0001"></td></tr><?php endforeach; ?>
         </tbody></table>
         <button class="btn-principal" data-confirmar="<?= e('¿Aplicar el conteo? Las diferencias se guardan como entrada por ajuste y baja.') ?>"><?= e('Aplicar conteo') ?></button>
     </form>

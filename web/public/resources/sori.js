@@ -8,6 +8,19 @@ document.addEventListener('submit', function (ev) {
     }
 });
 
+/* A number typed with a thousands point (950.000) is stopped before it is sent */
+document.addEventListener('click', function (ev) {
+    const button = ev.target.closest('button, input[type="submit"]');
+    if (!button || button.type !== 'submit' || !button.form) {
+        return;
+    }
+    Array.from(button.form.elements).forEach(function (field) {
+        if (field.type === 'number') {
+            field.setCustomValidity(/^[1-9]\d{0,2}\.\d\d0$/.test(field.value) ? 'Escriba el número sin puntos de miles, por ejemplo 200000.' : '');
+        }
+    });
+}, true);
+
 document.querySelectorAll('[data-open-dialog]').forEach(function (button) {
     const dialog = document.getElementById(button.dataset.openDialog);
     button.addEventListener('click', () => dialog.showModal());

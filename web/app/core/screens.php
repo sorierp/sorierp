@@ -92,7 +92,7 @@ return [
             ['Celular', 't.T12Celular1'],
             ['Correo', 't.T12EMail'],
         ],
-        'busqueda' => ['t.T12Nit', 't.T12RazonSocial', 't.T12Nombre', 't.T12Nombre2', 't.T12Apellido', 't.T12Apellido2'],
+        'busqueda' => ['t.T12Nit', contact_name('t')],
         'orden' => contact_name('t'),
         'titulo' => 'Tercero {T12Nit}',
         'hijos' => [[
@@ -141,7 +141,7 @@ return [
             ['Saldo', "CASE WHEN COALESCE(f.T604Cancelado, 'N') <> 'S' AND p.T616Cartera = 'S' THEN "
                 . num_sql('f.T604Total') . ' - ' . num_sql('f.T604ValorPagado') . ' - ' . returned_sql('f') . ' ELSE 0 END', 'dinero'],
         ],
-        'busqueda' => ['f.T604NumFactura', 'f.T604Prefijo', 'f.T604CodTercero', 't.T12RazonSocial', 't.T12Nombre', 't.T12Apellido'],
+        'busqueda' => ['f.T604NumFactura', 'f.T604Prefijo', 'f.T604CodTercero', contact_name('t')],
         'orden' => date_sql('f.T604Fecha') . ' DESC, CAST(f.T604NumFactura AS UNSIGNED) DESC',
         'filtro' => ['opciones_lista' => [
             'activas' => ['Activas', "COALESCE(f.T604Cancelado, 'N') <> 'S'"],
@@ -257,7 +257,7 @@ return [
         'tablas' => 'T629PREFIJO x',
         'pk' => ['T629Codigo'],
         'nota' => 'Series de numeración con su última resolución de la DIAN. «Con CUFE» cuenta las facturas que ya tienen '
-            . 'código único de factura electrónica. El envío a la DIAN aún no está implementado.',
+            . 'código único de factura electrónica. El envío a la DIAN usa el proveedor configurado.',
         'cols' => [
             ['Prefijo', 'x.T629Codigo'],
             ['Nombre', 'x.T629Nombre'],
@@ -346,7 +346,7 @@ return [
                 ELSE 'Pendiente' END"],
             ['Total', '(SELECT COALESCE(SUM(' . num_sql('d.Cantidad') . ' * ' . num_sql('d.Valor') . ' + ' . num_sql('d.ValorIVA') . ' - ' . num_sql('d.Descuento') . '), 0) FROM SORI_REMISIONDET d WHERE d.Empresa = r.Empresa AND d.Numero = r.Numero)', 'dinero'],
         ],
-        'busqueda' => ['r.Numero', 'r.Tercero', 't.T12RazonSocial', 't.T12Nombre', 't.T12Apellido'],
+        'busqueda' => ['r.Numero', 'r.Tercero', contact_name('t')],
         'orden' => date_sql('r.Fecha') . ' DESC, CAST(r.Numero AS UNSIGNED) DESC',
         'titulo' => 'Remisión {Numero}',
         'nuevo' => ['/modulo/remisiones/nuevo', 'Nueva remisión'],
@@ -389,7 +389,7 @@ return [
             ['Total', 'q.T638Total', 'dinero'],
             ['IVA', 'q.T638TotalIVA', 'dinero'],
         ],
-        'busqueda' => ['q.T638NumFactura', 'q.T638CodTercero', 't.T12RazonSocial', 't.T12Nombre', 't.T12Apellido'],
+        'busqueda' => ['q.T638NumFactura', 'q.T638CodTercero', contact_name('t')],
         'orden' => date_sql('q.T638Fecha') . ' DESC, CAST(q.T638NumFactura AS UNSIGNED) DESC',
         'titulo' => 'Cotización {T638Prefijo}-{T638NumFactura}',
         'nuevo' => ['/modulo/cotizaciones/nuevo', 'Nueva cotización'],
@@ -432,9 +432,14 @@ return [
             ['Valor', 'a.T626Valor', 'dinero'],
             ['Observación', 'a.T626Observacion'],
         ],
-        'busqueda' => ['a.T626NumAbono', 'a.T626NumFactura', 'a.T626CodTercero', 't.T12RazonSocial', 't.T12Nombre', 't.T12Apellido'],
+        'busqueda' => ['a.T626NumAbono', 'a.T626NumFactura', 'a.T626CodTercero', contact_name('t')],
         'orden' => date_sql('a.T626Fecha') . ' DESC, CAST(a.T626NumAbono AS UNSIGNED) DESC',
         'titulo' => 'Abono {T626PrefijoAbono}-{T626NumAbono}',
+        'anular_cfg' => [
+            'ruta' => '/modulo/cobros/anular', 'campo' => 'T626Valor', 'valor' => '0', 'texto' => 'Anular abono',
+            'confirmar' => '¿Anular este abono? La factura vuelve a deberlo y se borra su asiento contable.',
+            'anulado' => 'Este abono está anulado.',
+        ],
         'nuevo' => ['/modulo/cobros/nuevo', 'Nuevo abono'],
     ],
 
@@ -454,9 +459,14 @@ return [
             ['Forma de pago', 'a.T628FormaPago'],
             ['Valor', 'a.T628Valor', 'dinero'],
         ],
-        'busqueda' => ['a.T628NumAbono', 'a.T628NumEntrada', 'a.T628CodTercero', 't.T12RazonSocial', 't.T12Nombre', 't.T12Apellido'],
+        'busqueda' => ['a.T628NumAbono', 'a.T628NumEntrada', 'a.T628CodTercero', contact_name('t')],
         'orden' => date_sql('a.T628Fecha') . ' DESC, CAST(a.T628NumAbono AS UNSIGNED) DESC',
         'titulo' => 'Abono de compra {T628PrefijoAbono}-{T628NumAbono}',
+        'anular_cfg' => [
+            'ruta' => '/modulo/pagos/anular', 'campo' => 'T628Valor', 'valor' => '0', 'texto' => 'Anular pago',
+            'confirmar' => '¿Anular este pago? La compra vuelve a deberlo y se borra su asiento contable.',
+            'anulado' => 'Este pago está anulado.',
+        ],
     ],
 
     'inventario' => [
@@ -516,7 +526,7 @@ return [
             ['Total', 'd.T611ValorTtFactura', 'dinero'],
             ['Anulado', 'd.T611Anular'],
         ],
-        'busqueda' => ['d.T611NumeroDoc', 'd.T611NumFactura', 'd.T611CodProveedor', 't.T12RazonSocial', 't.T12Nombre', 't.T12Apellido', 'x.T617Nombre'],
+        'busqueda' => ['d.T611NumeroDoc', 'd.T611NumFactura', 'd.T611CodProveedor', contact_name('t'), 'x.T617Nombre'],
         'orden' => date_sql('d.T611Fecha') . ' DESC, CAST(d.T611NumeroDoc AS UNSIGNED) DESC',
         'titulo' => 'Documento de almacén {T611NumeroDoc}',
         'hijos' => [[
@@ -643,7 +653,7 @@ return [
             ['Devengado', 'l.T140ValorDevengado', 'dinero'],
             ['Deducido', 'l.T140ValorDeducido', 'dinero'],
         ],
-        'busqueda' => ['l.T140Nit', 't.T12RazonSocial', 't.T12Nombre', 't.T12Apellido', 'p.T138Nombre', 'c.T137Nombre'],
+        'busqueda' => ['l.T140Nit', contact_name('t'), 'p.T138Nombre', 'c.T137Nombre'],
         'orden' => 'CAST(l.T140CodPeriodo AS UNSIGNED) DESC, ' . contact_name('t'),
         'titulo' => 'Liquidación {T140Nit} período {T140CodPeriodo}',
     ],
@@ -667,7 +677,7 @@ return [
             ['Sanción', 'x.T664TipoSancion'],
             ['Ciudad', 'c.T20Nombre'],
         ],
-        'busqueda' => ['x.T664NumeroCertificado', 'x.T664Infractor', 'x.T664ReciboPago', 't.T12Nombre', 't.T12Apellido', 't.T12RazonSocial'],
+        'busqueda' => ['x.T664NumeroCertificado', 'x.T664Infractor', 'x.T664ReciboPago', contact_name('t')],
         'orden' => 'CAST(x.T664NumeroCertificado AS UNSIGNED) DESC',
         'titulo' => 'Certificado {T664NumeroCertificado}',
     ],

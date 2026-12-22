@@ -40,6 +40,24 @@ function number_bytype(PDO $bd, string $company_id, string $type): string
     return $num;
 }
 
+// Round the cumulative base across accounts and add the already rounded taxes.
+function purchase_rounded_accounts(array $bases, array $taxes): array
+{
+    $raw_base = 0.0;
+    $rounded_base = 0.0;
+    $rounded_debits = [];
+    foreach ($bases as $acct => $value) {
+        $raw_base += $value;
+        $next = round($raw_base + HALF_CENT, 2);
+        $rounded_debits[$acct] = round($next - $rounded_base, 2);
+        $rounded_base = $next;
+    }
+    foreach ($taxes as $acct => $value) {
+        $rounded_debits[$acct] = round(($rounded_debits[$acct] ?? 0.0) + $value, 2);
+    }
+    return $rounded_debits;
+}
+
 // Accounting document of a purchase. The setup row is chosen by year, accounting group and type (process 1).
 function purchase_post(PDO $bd, string $company_id, string $type, string $supplier, array $lines, string $num, string $payment, bool $credit, float $withholding_amount, DateTimeImmutable $d): void
 {
@@ -48,6 +66,7 @@ function purchase_post(PDO $bd, string $company_id, string $type, string $suppli
     $group = $bd->prepare('SELECT T623CodGrupo FROM T623CONCEPTOxGRUPO WHERE T623CodEmpresa = ? AND T623CodConcepto = ? ORDER BY T623CodGrupo LIMIT 1');
     $registry_row = $bd->prepare("SELECT * FROM T620CONCEPTOCONTAB WHERE T620CodEmpresa = ? AND T620Agno = ? AND T620CodGrupo = ? AND T620CodProceso = '1' AND T620TipoTransaccion = ? LIMIT 1");
     $debits = [];
+    $taxes = [];
     $document_type = null;
     $credit_account = null;
     $withholding_account = '';
@@ -84,7 +103,7 @@ function purchase_post(PDO $bd, string $company_id, string $type, string $suppli
             if ($tax_account === '') {
                 throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
             }
-            $debits[$tax_account] = ($debits[$tax_account] ?? 0.0) + $l['iva'];
+            $taxes[$tax_account] = ($taxes[$tax_account] ?? 0.0) + $l['iva'];
         }
         $col = $credit ? 'T620Credito' : ($payment === PAY_BANK ? 'T620Banco' : ($payment === PAY_CASH ? 'T620Caja' : null));
         $account = $col === null ? '' : trim((string) $c[$col]);
@@ -94,15 +113,16 @@ function purchase_post(PDO $bd, string $company_id, string $type, string $suppli
         $credit_account = $account;
         $withholding_account = trim((string) $c['T620ReteRenta']);
     }
+    $rounded_debits = purchase_rounded_accounts($debits, $taxes);
     $entry_lines = [];
     $total = 0.0;
-    foreach ($debits as $acct => $value) {
-        $r = round($value, 2);
-        if ($r != 0) {
-            $entry_lines[] = [$acct, $r, 0.0, ' '];
-            $total += $r;
+    foreach ($rounded_debits as $acct => $value) {
+        if ($value != 0.0) {
+            $entry_lines[] = [$acct, $value, 0.0, ' '];
+            $total += $value;
         }
     }
+    $total = round($total, 2);
     if (!$entry_lines) {
         return;
     }
@@ -144,7 +164,10 @@ function purchase_lines(PDO $bd, string $company_id, array $input, bool $allow_d
     }
     $lines = [];
     $item_codes = array_values($input['articulo']);
-    if (!$item_codes || count($item_codes) > 200) {
+    if (count($item_codes) > DOCUMENT_MAX_LINES) {
+        return ['error' => 'El documento supera el máximo de ' . DOCUMENT_MAX_LINES . ' ítems.'];
+    }
+    if (!$item_codes) {
         return ['error' => 'Agregue al menos un ítem.'];
     }
     $sel = $bd->prepare('SELECT T603Codigo AS codigo, TRIM(T603Tipo) AS tipo FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Codigo = ?');
@@ -164,9 +187,9 @@ function purchase_lines(PDO $bd, string $company_id, array $input, bool $allow_d
         }
         $item_code = trim((string) $c['codigo']);
         $t = $c['tipo'];
-        $quantity = decimal_pos($input['cantidad'][$i] ?? null);
-        $cost = money_pos($input['valor'][$i] ?? null);
-        $rate = decimal_pos($input['iva'][$i] ?? '0', true);
+        $quantity = decimal_pos($input['cantidad'][$i] ?? null, exact: true);
+        $cost = money_pos($input['valor'][$i] ?? null, exact: true);
+        $rate = decimal_pos($input['iva'][$i] ?? '0', true, exact: true);
         if ($quantity === null || $quantity > 99999 || $cost === null || $rate === null || $rate > 100) {
             return ['error' => str_replace('{n}', (string) $n, 'Cantidad, valor o IVA no válido en el ítem {n}.')];
         }
@@ -234,9 +257,9 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
     }
     $withholding = 0.0;
     if ($withholding_percent !== '') {
-        $withholding = decimal_pos($withholding_percent, true) ?? -1.0;
+        $withholding = decimal_pos($withholding_percent, true, decimals: 4, exact: true) ?? -1.0;
         if ($withholding < 0 || $withholding > 100) {
-            return ['error' => 'Porcentaje de retención no válido.'];
+            return ['error' => 'La retención no es válida: use un porcentaje entre 0 y 100, con hasta 4 decimales.'];
         }
     }
     $st = $bd->prepare("SELECT 1 FROM T617TIPOTRANSACCION WHERE T617Codigo = ? AND T617Tipo = 'E' AND T617Nombre LIKE 'COMPRA%'");
@@ -280,7 +303,8 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
         $discount_total += $l['descuento'];
     }
     $net_total = $base_total - $discount_total;
-    $withholding_amount = round($net_total * $withholding / 100, 2);
+    $purchase_total = round($net_total + $vat_total + HALF_CENT, 2);
+    $withholding_amount = min($purchase_total, round($net_total * $withholding / 100, 2));
 
     $lock = number_lock($bd, 'compra', $company_id, $type);
     if ($lock === null) {
@@ -322,10 +346,10 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
         $header = [
             'T611CodEmpresa' => $company_id, 'T611Agno' => $year, 'T611TipoTransaccion' => $type, 'T611NumeroDoc' => $num, 'T611Fecha' => $date,
             'T611CodProveedor' => $tax_id, 'T611ValorBase' => num_legacy($base_total, 4), 'T611ValorIVA' => num_legacy($vat_total, 2),
-            'T611ValorDescuento' => num_legacy($discount_total, 2), 'T611ValorTtFactura' => num_legacy($net_total + $vat_total, 4), 'T611FormaPago' => $payment,
+            'T611ValorDescuento' => num_legacy($discount_total, 2), 'T611ValorTtFactura' => num_legacy($purchase_total, 2), 'T611FormaPago' => $payment,
             'T611FechaVence' => $due, 'T611Concepto' => ' ', 'T611Prefijo' => ' ', 'T611NumFactura' => $invoice, 'T611Anular' => 'N',
             'T611FechaPago' => ' ', 'T611ValorReteRenta' => num_legacy($withholding_amount, 2), 'T611ValorReteIVA' => '0', 'T611ValorReteICA' => '0',
-            'T611PorcRenta' => num_legacy($withholding, 2), 'T611PorcIVA' => '0', 'T611PorcICA' => '0', 'T611Consecutivo' => ' ', 'T611Digita' => $typed_by,
+            'T611PorcRenta' => num_legacy($withholding, 4), 'T611PorcIVA' => '0', 'T611PorcICA' => '0', 'T611Consecutivo' => ' ', 'T611Digita' => $typed_by,
             'T611Impresa' => 'N', 'T611OtroDescuento' => '0', 'T611Hora' => date('H:i'), 'T611FechaDevol' => ' ', 'T611Obra' => ' ',
             'T611Vendedor' => ' ', 'T611Conductor' => ' ', 'T611PorcOtro' => '0', 'T611CUFE' => ' ', 'T611PdfCufe' => ' ', 'T611PorcAUIAdmon' => '0',
             'T611AUIAdmon' => '0', 'T611PorcAUIImprevisto' => '0', 'T611AUIImprevisto' => '0', 'T611PorcAUIUtilidad' => '0', 'T611AUIUtilidad' => '0',
@@ -389,7 +413,8 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: purchase not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] purchase not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar la compra.'];
     } finally {
         number_unlock($bd, $lock);
@@ -425,7 +450,7 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => 'La compra ya está anulada.'];
         }
-        $st = $bd->prepare("SELECT COUNT(*) FROM T628ABONOCOMPRA WHERE T628CodEmpresa = ? AND T628TipoTransaccion = ? AND T628NumEntrada = ? AND T628AgnoFactura = ?");
+        $st = $bd->prepare("SELECT COUNT(*) FROM T628ABONOCOMPRA WHERE T628CodEmpresa = ? AND T628TipoTransaccion = ? AND T628NumEntrada = ? AND T628AgnoFactura = ? AND " . num_sql('T628Valor') . ' <> 0');
         $st->execute([$company_id, $type, $num, $year]);
         if ((int) $st->fetchColumn()) {
             $bd->rollBack();
@@ -559,7 +584,8 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: purchase not cancelled: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] purchase not cancelled');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo anular la compra.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $year, 'k2' => $type, 'k3' => $num], 'aviso' => 'La compra quedó anulada.'];

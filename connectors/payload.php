@@ -27,6 +27,46 @@ function payload_party_name(array $party): string
         payload_text($party['T12Apellido'] ?? ''), payload_text($party['T12Apellido2'] ?? '')], 'strlen')));
 }
 
+// How the invoice was paid, one entry per means with its DIAN code. The point of sale keeps each source; other invoices
+// keep their payment methods in the header. A credit invoice has no means yet (1, not defined).
+function payload_payments(PDO $bd, string $company_id, string $doc_prefix, string $num, array $invoice): array
+{
+    $total = payload_number($invoice['T604Total']);
+    if (payload_text($invoice['T604CodFormaPagoFE']) === '1') {
+        return [['means' => '1', 'amount' => $total]];
+    }
+    $sources = ['contado' => '10', 'nequi' => '47', 'bancolombia' => '47', 'daviplata' => '47', 'bbva' => '47', 'cuenta_corriente' => '47',
+        'bre_b' => '47', 'tarjeta_credito' => '48', 'tarjeta_debito' => '49', 'bono' => '71'];
+    $st = $bd->prepare('SELECT Fuente, Valor FROM SORI_POS_PAGO WHERE Empresa = ? AND Prefijo = ? AND Factura = ?');
+    $st->execute([$company_id, $doc_prefix, $num]);
+    $parts = [];
+    foreach ($st->fetchAll() as $row) {
+        $parts[] = [$sources[$row['Fuente']] ?? '1', payload_number($row['Valor'])];
+    }
+    if ($parts === []) {
+        $methods = ['1' => '10', '5' => '48', '10' => '20', '51' => '47'];
+        $st = $bd->prepare("SELECT T616Codigo FROM T616TIPOFORMAPAGO WHERE TRIM(T616Nombre) = 'BONO'");
+        $st->execute();
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $code) {
+            $methods[payload_text($code)] = '71';
+        }
+        foreach ([['T604CodFormaPago', 'T604TotalFormaPago1'], ['T604CodFormaPago2', 'T604TotalFormaPago2']] as [$method, $value]) {
+            if (payload_number($invoice[$value] ?? '') > 0) {
+                $parts[] = [$methods[payload_text($invoice[$method] ?? '')] ?? '1', payload_number($invoice[$value])];
+            }
+        }
+    }
+    $payments = [];
+    foreach ($parts as [$means, $amount]) {
+        $payments[$means] = round(($payments[$means] ?? 0.0) + $amount, 2);
+    }
+    // The means must add up to the invoice; if they do not, the whole total goes without a defined means
+    if (abs(array_sum($payments) - $total) > 0.005) {
+        return [['means' => '1', 'amount' => $total]];
+    }
+    return array_map(static fn($means) => ['means' => (string) $means, 'amount' => $payments[$means]], array_keys($payments));
+}
+
 // Payload of invoice prefix-number; throws RuntimeException listing every missing legal field
 function connector_payload(PDO $bd, string $company_id, string $doc_prefix, string $num): array
 {
@@ -52,7 +92,8 @@ function connector_payload(PDO $bd, string $company_id, string $doc_prefix, stri
     $st->execute([$company_id, $invoice['T604CodTercero']]);
     $customer = $st->fetch() ?: [];
     $st = $bd->prepare(
-        'SELECT d.*, (SELECT c.T603Nombre FROM T603CONCEPTO c WHERE c.T603CodEmpresa = d.T605CodEmpresa AND c.T603Codigo = d.T605CodConcepto LIMIT 1) AS nombre
+        'SELECT d.*, (SELECT c.T603Nombre FROM T603CONCEPTO c WHERE c.T603CodEmpresa = d.T605CodEmpresa AND c.T603Codigo = d.T605CodConcepto LIMIT 1) AS nombre,
+         (SELECT MAX(l.T630CodTipoIVA) FROM T630LISTAVALORES l WHERE l.T630CodEmpresa = d.T605CodEmpresa AND l.T630CodConcepto = d.T605CodConcepto) AS tipo_iva
          FROM T605FACTURADETALLE d WHERE d.T605CodEmpresa = ? AND d.T605Prefijo = ? AND d.T605NumFactura = ? ORDER BY CAST(d.T605Consecutivo AS UNSIGNED)'
     );
     $st->execute([$company_id, $doc_prefix, $num]);
@@ -75,7 +116,8 @@ function connector_payload(PDO $bd, string $company_id, string $doc_prefix, stri
         'document' => [
             'prefix' => $doc_prefix, 'number' => $num, 'date' => payload_text($invoice['T604Fecha']),
             'due_date' => payload_text($invoice['T604FechaVence']), 'currency' => payload_text($invoice['T604Moneda']),
-            'payment_form' => payload_text($invoice['T604CodFormaPagoFE']), 'payment_means' => payload_text($invoice['T604MedioPagoFE']),
+            'payment_form' => payload_text($invoice['T604CodFormaPagoFE']),
+            'payments' => payload_payments($bd, $company_id, $doc_prefix, $num, $invoice),
             'notes' => payload_text($invoice['T604Detalle']),
         ],
         'resolution' => $resolution,
@@ -107,6 +149,8 @@ function connector_payload(PDO $bd, string $company_id, string $doc_prefix, stri
             'quantity' => payload_number($row['T605Cantidad']), 'unit_value' => payload_number($row['T605Valor']),
             'discount' => payload_number($row['T605Descuento']), 'vat_rate' => payload_number($row['T605PorcIVA']),
             'vat_value' => payload_number($row['T605ValorIVA']), 'line_total' => $line_base,
+            // Excluded from VAT is not the same as exempt (0 %): T641TIPOIVA code 2
+            'vat_excluded' => payload_text($row['tipo_iva'] ?? '') === '2' && payload_number($row['T605PorcIVA']) == 0,
         ];
     }
     $payload['totals'] = [

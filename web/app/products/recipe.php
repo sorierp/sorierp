@@ -20,7 +20,7 @@ function recipe_add(PDO $bd, string $typed_by, string $code, array $input): arra
 {
     $company_id = company_code($bd);
     $item = field($input['insumo'] ?? '');
-    $qty = decimal_pos(field($input['cantidad'] ?? ''));
+    $qty = decimal_pos(field($input['cantidad'] ?? ''), exact: true);
     $note = field($input['observacion'] ?? '');
     $lookup = $bd->prepare('SELECT T603Codigo FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND T603Codigo = ? LIMIT 1');
     $lookup->execute([$company_id, $code]);
@@ -37,14 +37,13 @@ function recipe_add(PDO $bd, string $typed_by, string $code, array $input): arra
         return ['error' => 'Un producto no puede ser insumo de sí mismo.'];
     }
     if ($qty === null || $qty > 999999) {
-        return ['error' => 'Indique una cantidad mayor que cero.'];
+        return ['error' => 'Indique una cantidad positiva de hasta 999999 con máximo dos decimales.'];
     }
     if (text_len($note) > 255) {
         return ['error' => 'La observación supera los 255 caracteres.'];
     }
-    $bd->prepare('DELETE FROM T655CONCEPTORECETA WHERE T655CodEmpresa = ? AND T655CodConcepto = ? AND T655ConceptoReceta = ?')
-        ->execute([$company_id, $code, $item]);
-    $bd->prepare('INSERT INTO T655CONCEPTORECETA (T655CodEmpresa, T655CodConcepto, T655ConceptoReceta, T655Cantidad, T655Valor, T655Observacion) VALUES (?, ?, ?, ?, ?, ?)')
+    $bd->prepare('INSERT INTO T655CONCEPTORECETA (T655CodEmpresa, T655CodConcepto, T655ConceptoReceta, T655Cantidad, T655Valor, T655Observacion) VALUES (?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE T655Cantidad = VALUES(T655Cantidad), T655Valor = VALUES(T655Valor), T655Observacion = VALUES(T655Observacion)')
         ->execute([$company_id, $code, $item, num_legacy($qty, 2), '0', $note === '' ? ' ' : $note]);
     audit($bd, $typed_by, 'RECETA ' . $code . ' INSUMO ' . $item);
     return ['ok' => true];

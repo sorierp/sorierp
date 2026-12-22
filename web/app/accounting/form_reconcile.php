@@ -42,7 +42,7 @@ $pending = (float) ($totals['pending'] ?? 0);
         <p class="dim"><?= e('Marque lo que aparece en el extracto del banco. Lo que quede sin marcar es lo pendiente: cheques girados no cobrados y consignaciones en tránsito.') ?></p>
         <?php endif; ?>
         <table class="table"><thead><tr><th></th><th><?= e('Documento') ?></th><th><?= e('Fecha') ?></th><th><?= e('Tercero') ?></th><th><?= e('Débito') ?></th><th><?= e('Crédito') ?></th></tr></thead><tbody>
-            <?php foreach ($rows as $r): $key = $r['tipo'] . '|' . $r['numero'] . '|' . $r['consec']; $done = $r['conciliado'] !== '' && $r['conciliado'] !== RECONCILE_NONE; ?>
+            <?php foreach ($rows as $r): $key = $r['anio'] . '|' . $r['tipo'] . '|' . $r['numero'] . '|' . $r['consec']; $done = $r['conciliado'] !== '' && $r['conciliado'] !== RECONCILE_NONE; ?>
             <tr><td><input type="checkbox" name="marcar[]" value="<?= e($key) ?>"<?= $done ? ' checked' : '' ?><?= $can_save ? '' : ' disabled' ?>></td><td><?= e($r['tipo'] . '-' . $r['numero']) ?></td><td><?= e($r['fecha']) ?></td><td><?= e($r['nit']) ?></td>
                 <td class="num"><?= e($money((float) $r['debito'])) ?></td><td class="num"><?= e($money((float) $r['credito'])) ?></td></tr>
             <?php endforeach; ?>

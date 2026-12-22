@@ -116,6 +116,11 @@ $legacy_screens['horarios']['eliminar_cfg'] = ['ruta' => '/modulo/horarios/elimi
 $legacy_screens['mantenimiento']['nuevo'] = ['/modulo/mantenimiento/nuevo', 'Nueva orden de mantenimiento'];
 $legacy_screens['mantenimiento']['editar_cfg'] = ['ruta' => '/modulo/mantenimiento/editar', 'texto' => 'Editar orden'];
 $legacy_screens['mantenimiento']['eliminar_cfg'] = ['ruta' => '/modulo/mantenimiento/eliminar', 'texto' => 'Borrar orden', 'confirmar' => '¿Borrar esta orden de mantenimiento?'];
+$legacy_screens['recaudos']['anular_cfg'] = [
+    'ruta' => '/modulo/recaudos/anular', 'campo' => 'T132Valor', 'valor' => '0', 'texto' => 'Anular recaudo',
+    'confirmar' => '¿Anular este recaudo? Se borra su asiento contable.',
+    'anulado' => 'Este recaudo está anulado.',
+];
 $legacy_screens['recaudos']['nuevo'] = ['/modulo/recaudos/nuevo', 'Recaudo directo'];
 $legacy_screens['recaudos']['informe'] = ['/informes?informe=recaudos_tesoreria', 'Informe de recaudos'];
 $legacy_screens['recaudos']['hijos'] = [[
@@ -139,6 +144,11 @@ $legacy_screens['conciliacion']['extra'] = [['/modulo/conciliacion/traslado', 'T
 $legacy_screens['conciliacion']['informe'] = ['/informes?informe=banco_revision', 'Movimientos para conciliación'];
 $legacy_screens['presupuesto']['nuevo'] = ['/modulo/presupuesto/asignar', 'Asignar presupuesto'];
 $legacy_screens['presupuesto']['informe'] = ['/informes?informe=presupuesto_ejecucion', 'Ejecución presupuestal'];
+$legacy_screens['bonos']['anular_cfg'] = [
+    'ruta' => '/modulo/bonos/anular', 'campo' => 'T709Tipo', 'valor' => 'ANULADO', 'texto' => 'Anular bono',
+    'confirmar' => '¿Anular este bono? Ya no se podrá usar y se borra su asiento contable.',
+    'anulado' => 'Este bono está anulado.',
+];
 $legacy_screens['bonos']['nuevo'] = ['/modulo/bonos/nuevo', 'Emitir bono prepagado'];
 $legacy_screens['bonos']['informe'] = ['/informes?informe=bonos_saldos', 'Bonos con saldo'];
 return $legacy_screens;

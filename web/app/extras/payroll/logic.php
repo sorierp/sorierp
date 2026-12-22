@@ -40,6 +40,13 @@ function payroll_num(?string $s): float
     return (float) trim((string) $s);
 }
 
+// Typed amount with two decimals at most, or null: 200.000 is refused instead of read as 200
+function payroll_amount(string $s): ?float
+{
+    $s = str_replace(',', '.', $s);
+    return preg_match('/^\d+(\.\d{1,2})?$/D', $s) ? decimal_pos($s, true) : null;
+}
+
 function payroll_one(PDO $bd, string $sql, array $p = []): mixed
 {
     $st = $bd->prepare($sql);
@@ -180,7 +187,8 @@ function payroll_genperiods(PDO $bd, string $user, string $year, string $type): 
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: payroll periods not created: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] payroll periods not created');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudieron crear los períodos.'];
     } finally {
         payroll_unlock($bd);
@@ -418,10 +426,10 @@ function payroll_saveitem(PDO $bd, string $user, array $e): array
         if ($value === '') {
             $value = '0';
         }
-        if (decimal_pos($value, true) === null || strlen($value) > 15 || (decimal_pos($value, true) == 0.0 && (float) $value != 0.0)) {
-            return ['error' => 'El valor debe ser cero o desde 0,01.'];
+        if (payroll_amount($value) === null || strlen($value) > 15) {
+            return ['error' => 'Escriba el valor sin puntos de miles, por ejemplo 200000.'];
         }
-        $value = num_legacy(decimal_pos($value, true), 2);
+        $value = num_legacy(payroll_amount($value), 2);
         $formula = '';
     } else {
         $value = '0';
@@ -609,7 +617,7 @@ function payroll_staffvalues(array $map, array $f, array $codes, array $noveltie
 
 // NIT that receives the value of a concept for an employee. Null: the concept is not settled for this employee.
 // Without a pension fund (a pensioner) the pension concepts are not settled; without a cesantias fund the concept is settled with a blank
-// beneficiary. Both rules come from the settlements of the previous program (surtihogar_2023). Any other missing entity is an error.
+// beneficiary. Both rules come from the settlements of the previous program. Any other missing entity is an error.
 function payroll_payee(array $c, array $f): ?string
 {
     $b = trim((string) $c['T137NitBeneficiario']);
@@ -762,7 +770,8 @@ function payroll_settle(PDO $bd, string $user, string $code, string $tax_id): ar
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: payroll not settled: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] payroll not settled');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo liquidar.'];
     } finally {
         payroll_unlock($bd);
@@ -906,7 +915,8 @@ function payroll_saveaccounts(PDO $bd, string $user, string $year, string $conce
         $bd->commit();
     } catch (Throwable $ex) {
         $bd->rollBack();
-        error_log('sori: payroll accounts not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] payroll accounts not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar la parametrización.'];
     }
     return ['ok' => 'La parametrización contable del concepto ' . $c['T137Codigo'] . ' quedó guardada.'];
@@ -1043,7 +1053,8 @@ function payroll_post(PDO $bd, string $user, string $code): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: payroll not posted: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] payroll not posted');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo contabilizar.'];
     } finally {
         payroll_unlock($bd);
@@ -1131,10 +1142,10 @@ function payroll_savestaff(PDO $bd, string $user, array $e, bool $fresh_item): a
     if ($assigns === '') {
         $assigns = '0';
     }
-    if (decimal_pos($assigns, true) === null || strlen($assigns) > 15 || (decimal_pos($assigns, true) == 0.0 && (float) $assigns != 0.0)) {
-        return ['error' => 'La asignación básica debe ser cero o desde 0,01.'];
+    if (payroll_amount($assigns) === null || strlen($assigns) > 15) {
+        return ['error' => 'Escriba la asignación básica sin puntos de miles, por ejemplo 1500000.'];
     }
-    $assigns = num_legacy(decimal_pos($assigns, true), 2);
+    $assigns = num_legacy(payroll_amount($assigns), 2);
     if (payroll_date($ingreso) === null || ($retirement !== '' && payroll_date($retirement) === null)) {
         return ['error' => 'Las fechas de ingreso y retiro son dd/mm/aaaa; el retiro puede ir vacío.'];
     }
@@ -1204,10 +1215,10 @@ function payroll_savefixed(PDO $bd, string $user, string $tax_id, string $concep
     if ($c === null) {
         return ['error' => 'Elija un concepto que exista.'];
     }
-    if ($value !== null && (decimal_pos($value, true) === null || strlen($value) > 15 || (decimal_pos($value, true) == 0.0 && (float) $value != 0.0))) {
-        return ['error' => 'El valor debe ser cero o desde 0,01.'];
+    if ($value !== null && (payroll_amount($value) === null || strlen($value) > 15)) {
+        return ['error' => 'Escriba el valor sin puntos de miles, por ejemplo 200000.'];
     }
-    $value = $value === null ? null : num_legacy(decimal_pos($value, true), 2);
+    $value = $value === null ? null : num_legacy(payroll_amount($value), 2);
     // Delete and insert go together: if the insert fails the old setting stays
     return in_transaction($bd, function () use ($bd, $user, $company, $tax_id, $c, $value) {
         $bd->prepare('DELETE FROM T143CONFIGURAFUNCIONARIO WHERE T143CodEmpresa = ? AND T143Nit = ? AND T143CodConcepto = ?')->execute([$company, $tax_id, $c['T137Codigo']]);
@@ -1248,10 +1259,10 @@ function payroll_savenovelty(PDO $bd, string $user, string $period_row, string $
     if (text_len($obs) > 255) {
         return ['error' => 'La observación admite hasta 255 caracteres.'];
     }
-    if ($value !== null && (decimal_pos($value, true) === null || strlen($value) > 15 || (decimal_pos($value, true) == 0.0 && (float) $value != 0.0))) {
-        return ['error' => 'El valor debe ser cero o desde 0,01.'];
+    if ($value !== null && (payroll_amount($value) === null || strlen($value) > 15)) {
+        return ['error' => 'Escriba el valor sin puntos de miles, por ejemplo 200000.'];
     }
-    $value = $value === null ? null : num_legacy(decimal_pos($value, true), 2);
+    $value = $value === null ? null : num_legacy(payroll_amount($value), 2);
     if (!payroll_lock($bd)) {
         return ['error' => 'El sistema está ocupado. Intente de nuevo.'];
     }

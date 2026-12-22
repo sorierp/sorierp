@@ -12,9 +12,11 @@ $money = static fn(float $n): string => num_format($n, 2);
         <?= $preview['result'] >= 0 ? e('Utilidad') : e('Pérdida') ?>: <strong><?= e($money(abs($preview['result']))) ?></strong></p>
     <?php if ($preview['done'] !== null): ?>
         <p class="notice"><?= e('El año está cerrado con el documento ' . CLOSE_DOCTYPE . '-' . $preview['done'] . '.') ?></p>
+        <?php if (perm('contabilidad', 'borrar')): ?>
         <form method="post" action="/modulo/contabilidad/cierre" data-confirmar="<?= e('¿Borrar el documento de cierre? Las cuentas de resultados vuelven a tener saldo.') ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>"><input type="hidden" name="a" value="<?= e($year) ?>"><input type="hidden" name="accion" value="borrar">
             <button class="btn-small"><i class="fas fa-ban"></i> <?= e('Borrar el cierre') ?></button></form>
+        <?php endif; ?>
     <?php else: ?>
         <form method="post" action="/modulo/contabilidad/cierre"><input type="hidden" name="csrf" value="<?= e(csrf()) ?>"><input type="hidden" name="a" value="<?= e($year) ?>"><input type="hidden" name="accion" value="cerrar">
             <div class="form-grid">

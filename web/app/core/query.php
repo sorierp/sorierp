@@ -139,7 +139,7 @@ function query_build(array $schema, array $def): array
             return ['error' => 'Indique el valor de la condición ' . ($n + 1) . '.'];
         }
         if ($comparison) {
-            if (!is_numeric($c['der'])) {
+            if (!is_numeric($c['der']) || thousands_point($c['der'], 4)) {
                 return ['error' => 'La condición ' . ($n + 1) . ' compara con un número.'];
             }
             $where[] = $number($left) . " {$c['op']} ?";
@@ -171,7 +171,8 @@ function query_run(PDO $bd, array $query_def): array
         if ($bd->inTransaction()) {
             $bd->exec('ROLLBACK');
         }
-        error_log('sori: query builder query failed: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] query builder query failed');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'La consulta no se pudo ejecutar. Revise las tablas, los campos y el tiempo máximo de ' . QUERY_MAXSECS . ' segundos.'];
     }
     $cut = count($rows) > QUERY_MAXROWS;

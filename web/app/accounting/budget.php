@@ -12,7 +12,7 @@ function budget_account(PDO $bd, string $company, string $year, string $account,
 
 function budget_save(PDO $bd, string $user, string $year, string $account, string $amount): ?string
 {
-    if (!preg_match('/^\d{1,15}(?:\.\d+)?$/D', $amount)) {
+    if (!preg_match('/^\d{1,15}(?:\.\d+)?$/D', $amount) || thousands_point($amount)) {
         return 'Indique un importe igual o mayor que cero.';
     }
     try {

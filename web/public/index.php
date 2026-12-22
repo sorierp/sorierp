@@ -43,7 +43,7 @@ require __DIR__ . '/../app/expenses/expense.php';
 
 // Dates follow the time zone the installer detected on the server
 if (!@date_default_timezone_set(env()['TIMEZONE'] ?? 'UTC')) {
-    error_log('sori: invalid TIMEZONE in configuration');
+    error_log('ERROR: invalid TIMEZONE in configuration -abort');
     fail(500, 'Error de configuración');
 }
 
@@ -679,6 +679,7 @@ if ($route === '/modulo/contabilidad/cierre') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
         } else {
+            field($_POST['accion'] ?? '') !== 'borrar' || perm('contabilidad', 'borrar') || fail(403, 'Prohibido');
             $r = field($_POST['accion'] ?? '') === 'borrar' ? close_undo($bd, $u['usuario'], $year)
                 : close_year($bd, $u['usuario'], $year, field($_POST['tercero'] ?? ''), field($_POST['centro'] ?? '') ?: '00');
             if (isset($r['ok'])) {
@@ -1107,7 +1108,8 @@ if ($route === '/seguridad') {
                 try {
                     $security_notice = group_import(db_client(), $client_id, $perm_modules) . ' grupos traídos del programa anterior.';
                 } catch (Throwable $ex) {
-                    error_log('sori: groups of the previous program not imported: ' . $ex->getMessage());
+                    error_log('ERROR: [1/2] groups of the previous program not imported');
+                    error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
                     $error = 'No se pudieron traer los grupos del programa anterior.';
                 }
             }
@@ -1531,6 +1533,15 @@ $cancel_routes = ['/modulo/compras/anular' => ['purchase_cancel', 'compras'], '/
 if (extra_enabled('taller')) {
     $cancel_routes['/modulo/ordenes_trabajo/anular'] = ['svcorder_cancel', 'ordenes_trabajo'];
 }
+$money_cancel = ['cobros' => ['payment_cancel', 'payments/payment'], 'pagos' => ['provpay_cancel', 'purchases/provider_payment'],
+    'recaudos' => ['recaudo_cancel', 'recaudos/recaudo'], 'bonos' => ['bonus_cancel', 'bonos/bono']];
+foreach ($money_cancel as $money_module => [$money_function, $money_file]) {
+    $cancel_routes["/modulo/$money_module/anular"] = [$money_function, $money_module];
+    if ($route === "/modulo/$money_module/anular") {
+        require_once __DIR__ . '/../app/expenses/expense.php';
+        require_once __DIR__ . "/../app/$money_file.php";
+    }
+}
 if (isset($cancel_routes[$route]) && $method === 'POST') {
     perm($cancel_routes[$route][1], 'anular') || fail(403, 'Prohibido');
     [$cancel_fn, $cancel_module] = $cancel_routes[$route];
@@ -1543,7 +1554,8 @@ if (isset($cancel_routes[$route]) && $method === 'POST') {
     if (!empty($r['falta'])) {
         redirect('/modulo/' . $cancel_module);
     }
-    $keys = $r['claves'] ?? ['k0' => company_code(db_client()), 'k1' => field($_POST['k1'] ?? ''), 'k2' => field($_POST['k2'] ?? ''), 'k3' => field($_POST['k3'] ?? '')];
+    $keys = $r['claves'] ?? ['k0' => company_code(db_client()), 'k1' => field($_POST['k1'] ?? ''), 'k2' => field($_POST['k2'] ?? ''), 'k3' => field($_POST['k3'] ?? '')]
+        + (isset($_POST['k4']) ? ['k4' => field($_POST['k4'])] : []);
     redirect('/modulo/' . $cancel_module . '/ver?' . http_build_query($keys));
 }
 

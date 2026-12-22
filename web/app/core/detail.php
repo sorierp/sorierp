@@ -59,7 +59,7 @@ if ($back_query !== '') {
 $purchase = $module['id'] === 'compras' ? purchase_doc(db_client(), $vals[0], $vals[2], $vals[3], $vals[1]) : null;
 $purchase_actions = $module['id'] !== 'compras' || $purchase !== null;
 $cancel_cfg = $purchase_actions ? ($screen['anular_cfg'] ?? null) : null;
-$cancelled = $cancel_cfg !== null && trim((string) ($row[$cancel_cfg['campo']] ?? '')) === 'S';
+$cancelled = $cancel_cfg !== null && trim((string) ($row[$cancel_cfg['campo']] ?? '')) === ($cancel_cfg['valor'] ?? 'S');
 $can_cancel = $cancel_cfg !== null && !$cancelled && perm($module['id'], 'anular');
 $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $title): void { ?>
     <?php if ($is_invoice): ?>

@@ -54,9 +54,9 @@ function price_request_save(PDO $bd, string $user, array $input): array
         }
         $products->execute([$company, $code]);
         $code = $products->fetchColumn();
-        $units = decimal_pos($quantity);
-        $value = money_pos($estimate === '' ? '0' : $estimate, true);
-        $tax_rate = decimal_pos($rate === '' ? '0' : $rate, true);
+        $units = decimal_pos($quantity, exact: true);
+        $value = money_pos($estimate === '' ? '0' : $estimate, true, exact: true);
+        $tax_rate = decimal_pos($rate === '' ? '0' : $rate, true, exact: true);
         if ($code === false || $units === null || $units > 99999 || $value === null || $tax_rate === null || $tax_rate > 100) {
             return ['error' => 'Revise el artículo, la cantidad, el valor estimado y el IVA.'];
         }
@@ -64,7 +64,7 @@ function price_request_save(PDO $bd, string $user, array $input): array
             if ($quote === '') {
                 continue;
             }
-            $price = money_pos($quote, true);
+            $price = money_pos($quote, true, exact: true);
             if ($suppliers[$index + 1] === '' || $price === null) {
                 return ['error' => 'Indique un proveedor y un precio válido para cada alternativa.'];
             }

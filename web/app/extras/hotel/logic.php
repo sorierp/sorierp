@@ -121,6 +121,9 @@ function hotel_setstate(PDO $bd, string $user, string $room_code, string $state)
             if (!in_array($current, ['1', '4', '5'], true)) {
                 return ['error' => 'La habitación está ' . strtolower(HOTEL_STATES[$current][0] ?? 'en otro estado') . '; su estado cambia con la reserva, el ingreso o la salida.'];
             }
+            if ($state === '1' && hotel_pending_booking($bd, $room_code)) {
+                $state = '2';
+            }
             $bd->prepare('UPDATE T806HABITACION SET T806CodEstado = ? WHERE T806Codigo = ?')->execute([$state, $room_code]);
             audit($bd, $user, 'MODULO T806HABITACION', '2');
             return ['ok' => 'La habitación quedó ' . strtolower(HOTEL_STATES[$state][0]) . '.'];
@@ -235,7 +238,8 @@ function hotel_savebooking(PDO $bd, string $user, array $e): array
     if ($c('pago') !== '' && hotel_one($bd, 'SELECT 1 FROM T616TIPOFORMAPAGO WHERE T616Codigo = ?', [$c('pago')]) === null) {
         return ['error' => 'Forma de pago no válida.'];
     }
-    if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $c('hora') ?: '00:00')) {
+    $hour = $c('hora') === '' ? '00:00' : $c('hora');
+    if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $hour)) {
         return ['error' => 'La hora de llegada debe ser hh:mm.'];
     }
     if (text_len($c('observacion')) > 255) {
@@ -271,7 +275,7 @@ function hotel_savebooking(PDO $bd, string $user, array $e): array
             }
             $value = (string) $v;
         }
-        $value_n = money_pos($value, true);
+        $value_n = money_pos($value, true, exact: true);
         if ($value_n === null) {
             return ['error' => "Valor no válido en la habitación $room."];
         }
@@ -297,7 +301,7 @@ function hotel_savebooking(PDO $bd, string $user, array $e): array
         $number = hotel_next($bd, 'T822RESERVA', 'T822Numero');
         $bd->prepare('INSERT INTO T822RESERVA (T822Numero, T822Estado, T822CodTercero, T822CodPlan, T822Fecha, T822FechaLlegada, T822FechaSalida, T822HoraLlegada, T822FormaPago, T822Observacion, T822Digita, T822Empresa)'
             . " VALUES (?, '1', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            ->execute([$number, $c('tercero'), $c('plan'), $c('fecha'), $c('llegada'), $c('salida'), $c('hora') ?: '00:00', $c('pago') ?: ' ', $c('observacion') ?: ' ', substr($user, 0, 20), $company]);
+            ->execute([$number, $c('tercero'), $c('plan'), $c('fecha'), $c('llegada'), $c('salida'), $hour, $c('pago') ?: ' ', $c('observacion') === '' ? ' ' : $c('observacion'), substr($user, 0, 20), $company]);
         $ins = $bd->prepare('INSERT INTO T823RESERVAHABITACION (T823Numero, T823Consecutivo, T823CodTipoHabitacion, T823CodClaseHabitacion, T823CodHabitacion, T823Valor, T823NumAdulto, T823NumNino) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($lines as $i => $l) {
             $ins->execute([$number, (string) ($i + 1), $l['tipo'], $l['clase'], $l['hab'], num_legacy($l['valor'], 2), $l['adultos'], $l['ninos']]);
@@ -307,7 +311,8 @@ function hotel_savebooking(PDO $bd, string $user, array $e): array
         $bd->commit();
     } catch (Throwable $ex) {
         $bd->rollBack();
-        error_log('sori: booking not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] booking not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar la reserva.'];
     } finally {
         hotel_unlock($bd);
@@ -343,11 +348,16 @@ function hotel_cancelbooking(PDO $bd, string $user, string $number): array
     }
 }
 
+function hotel_pending_booking(PDO $bd, string $room): bool
+{
+    return hotel_one($bd, "SELECT 1 FROM T823RESERVAHABITACION l JOIN T822RESERVA r ON r.T822Numero = l.T823Numero WHERE l.T823CodHabitacion = ? AND r.T822Estado = '1' AND NOT EXISTS (SELECT 1 FROM T808REGISTRO g WHERE g.T808NumReserva = l.T823Numero AND g.T808CodHabitacion = l.T823CodHabitacion) LIMIT 1", [$room]) !== null;
+}
+
 // Set to free the booked rooms that have no other valid booking
 function hotel_freebooked(PDO $bd, array $rooms): void
 {
     foreach ($rooms as $h) {
-        if (hotel_one($bd, "SELECT 1 FROM T823RESERVAHABITACION l JOIN T822RESERVA r ON r.T822Numero = l.T823Numero WHERE l.T823CodHabitacion = ? AND r.T822Estado = '1' AND NOT EXISTS (SELECT 1 FROM T808REGISTRO g WHERE g.T808NumReserva = l.T823Numero AND g.T808CodHabitacion = l.T823CodHabitacion) LIMIT 1", [$h]) === null) {
+        if (!hotel_pending_booking($bd, $h)) {
             $bd->prepare("UPDATE T806HABITACION SET T806CodEstado = '1' WHERE T806Codigo = ? AND T806CodEstado = '2'")->execute([$h]);
         }
     }
@@ -415,7 +425,7 @@ function hotel_checkin(PDO $bd, string $user, array $e): array
         }
         $value = (string) $v;
     }
-    if (money_pos($value, true) === null) {
+    if (money_pos($value, true, exact: true) === null) {
         return ['error' => 'Valor no válido.'];
     }
     if (text_len($c('observacion')) > 255) {
@@ -471,7 +481,7 @@ function hotel_checkin(PDO $bd, string $user, array $e): array
         $folio = hotel_next($bd, 'T824FOLIO', 'T824NumFolio');
         $bd->prepare('INSERT INTO T808REGISTRO (T808Numero, T808CodPlan, T808NumReserva, T808CodTipoHabitacion, T808CodClaseHabitacion, T808CodHabitacion, T808Valor, T808NumAdulto, T808NumNino, T808NumAdicional, T808FechaLlegada, T808FechaSalida, T808Observacion)'
             . " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '0', ?, ?, ?)")
-            ->execute([$registry_row, $c('plan'), $booking ?: ' ', $h['T806CodTipoHabitacion'], $c('clase'), $room, num_legacy((float) $value, 2), $c('adultos'), $children, $c('llegada'), $c('salida'), $c('observacion') ?: ' ']);
+            ->execute([$registry_row, $c('plan'), $booking ?: ' ', $h['T806CodTipoHabitacion'], $c('clase'), $room, num_legacy((float) $value, 2), $c('adultos'), $children, $c('llegada'), $c('salida'), $c('observacion') === '' ? ' ' : $c('observacion')]);
         $ins = $bd->prepare("INSERT INTO T809REGISTROTERCERO (T809NumRegistro, T809CodTercero, T809CodClaseTercero, T809NumFolio, T809FechaLlegada, T809FechaSalida, T809CodMotivoViaje, T809CodDptoOrigen, T809CodCiudadOrigen, T809CodDptoDest, T809CodCiudadDest, T809Empresa) VALUES (?, ?, ' ', ?, ?, ?, ?, ' ', ' ', ' ', ' ', ?)");
         foreach ($guests as $tax_id) {
             $ins->execute([$registry_row, $tax_id, $folio, $c('llegada'), $c('salida'), $c('motivo') ?: ' ', $company]);
@@ -490,12 +500,51 @@ function hotel_checkin(PDO $bd, string $user, array $e): array
         $bd->commit();
     } catch (Throwable $ex) {
         $bd->rollBack();
-        error_log('sori: check-in not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] check-in not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el ingreso.'];
     } finally {
         hotel_unlock($bd);
     }
     return ['folio' => $folio, 'registro' => $registry_row];
+}
+
+// Undo a check-in entered by mistake: only an open folio without charges or prepayments. The record stays as cancelled.
+function hotel_cancelcheckin(PDO $bd, string $user, string $folio): array
+{
+    $company = company_code($bd);
+    $failure = 'No se pudo anular el ingreso.';
+    if (!hotel_lock($bd)) {
+        return ['error' => $failure . ' Intente de nuevo.'];
+    }
+    try {
+        return in_transaction($bd, function () use ($bd, $user, $folio, $company, $failure): array {
+            $st = $bd->prepare('SELECT T824Estado, T824NumRegistro, T824CodHabitacion FROM T824FOLIO WHERE T824NumFolio = ? FOR UPDATE');
+            $st->execute([$folio]);
+            $f = $st->fetch();
+            if (!$f || $f['T824Estado'] !== '1') {
+                return ['error' => 'El folio no existe o ya está cerrado.'];
+            }
+            if (hotel_one($bd, 'SELECT 1 FROM T825FOLIODETALLE WHERE T825NumFolio = ? LIMIT 1', [$folio]) !== null
+                || hotel_one($bd, 'SELECT 1 FROM T626ABONO WHERE T626CodEmpresa = ? AND T626Folio = ? LIMIT 1', [$company, $folio]) !== null) {
+                return ['error' => 'El folio tiene cargos o anticipos: registre la salida.'];
+            }
+            $booking = trim((string) hotel_one($bd, 'SELECT T808NumReserva FROM T808REGISTRO WHERE T808Numero = ?', [$f['T824NumRegistro']]));
+            $bd->prepare("UPDATE T824FOLIO SET T824Estado = '3', T824Anulado = 'S' WHERE T824NumFolio = ?")->execute([$folio]);
+            // Without its booking number the record no longer counts as the arrival of that booking
+            $bd->prepare("UPDATE T808REGISTRO SET T808NumReserva = ' ' WHERE T808Numero = ?")->execute([$f['T824NumRegistro']]);
+            if ($booking !== '') {
+                $bd->prepare("UPDATE T822RESERVA SET T822Estado = '1' WHERE T822Numero = ? AND T822Estado = '2'")->execute([$booking]);
+            }
+            $state = hotel_pending_booking($bd, $f['T824CodHabitacion']) ? '2' : '1';
+            $bd->prepare("UPDATE T806HABITACION SET T806CodEstado = ?, T806NumRegistro = ' ' WHERE T806Codigo = ? AND T806NumRegistro = ?")
+                ->execute([$state, $f['T824CodHabitacion'], $f['T824NumRegistro']]);
+            audit($bd, $user, 'MODULO T808REGISTRO', '3');
+            return ['ok' => 'El ingreso quedó anulado.'];
+        }, $failure);
+    } finally {
+        hotel_unlock($bd);
+    }
 }
 
 // ---------------------------------------------------------------- Folio
@@ -626,7 +675,8 @@ function hotel_addcharge(PDO $bd, string $user, string $folio, string $concept, 
         $bd->commit();
     } catch (Throwable $ex) {
         $bd->rollBack();
-        error_log('sori: charge not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] charge not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el cargo.'];
     }
     return ['ok' => 'El cargo quedó en el folio.'];
@@ -645,8 +695,12 @@ function hotel_foliototals(PDO $bd, string $folio): void
 function hotel_chargestay(PDO $bd, string $user, string $folio, string $concept, DateTimeImmutable $date): array
 {
     $f = hotel_readfolio($bd, $folio);
-    if ($f === null) {
-        return ['error' => 'El folio no existe.'];
+    if ($f === null || !$f['abierto']) {
+        return ['error' => 'El folio no existe o ya está cerrado.'];
+    }
+    $arrival = hotel_date((string) $f['llegada']);
+    if ($arrival === null || $date->format('Y-m-d') < $arrival->format('Y-m-d')) {
+        return ['error' => 'La fecha del alojamiento es anterior a la llegada del huésped o la llegada no es válida.'];
     }
     return hotel_addcharge($bd, $user, $folio, $concept, 1.0, hotel_num($f['valor_noche']), $date, true);
 }
@@ -720,6 +774,7 @@ function hotel_saveprepay(PDO $bd, string $user, string $folio, array $e): array
             return ['error' => 'El titular del folio no está identificado en Terceros.'];
         }
         $num = (string) hotel_one($bd, 'SELECT COALESCE(MAX(CAST(T626NumAbono AS UNSIGNED)), 0) + 1 FROM T626ABONO WHERE T626CodEmpresa = ? AND T626PrefijoAbono = ?', [$company, $prefix]);
+        $num = (string) max((int) $num, payment_entry_last($bd, $company, $today->format('Y'), '4', $prefix) + 1);
         $row = [
             'T626CodEmpresa' => $company, 'T626NumAbono' => $num, 'T626Prefijo' => ' ', 'T626NumFactura' => ' ', 'T626Fecha' => $today->format('d/m/Y'),
             'T626Valor' => num_legacy($value, 2), 'T626CodBanco' => $account, 'T626NumDoc' => ' ', 'T626CodTercero' => $holder,
@@ -730,18 +785,25 @@ function hotel_saveprepay(PDO $bd, string $user, string $folio, array $e): array
             'T626Hora' => date('H:i'), 'T626RetencionOtro' => '0', 'T626PorcRetencion' => '0', 'T626Referencia' => ' ',
         ];
         $bd->prepare('INSERT INTO T626ABONO (' . implode(', ', array_keys($row)) . ') VALUES (' . implode(', ', array_fill(0, count($row), '?')) . ')')->execute(array_values($row));
+        // The customer account takes the money now; the check-out invoice is charged to the same account
+        $online = (hotel_one($bd, 'SELECT T10ContabilidadAbono FROM T10EMPRESA WHERE T10CodEmpresa = ?', [$company]) ?: 'N') !== 'S';
+        $notice = $online ? payment_post($bd, $company, $holder, ['prefijo' => ' ', 'numero' => ' '], $num, $prefix, $account, $today, $value) : null;
         audit($bd, $user, 'ANTICIPO ' . $prefix . '-' . $num . ' FOLIO ' . $folio);
         $bd->commit();
+    } catch (DocError $ex) {
+        $bd->rollBack();
+        return ['error' => $ex->getMessage()];
     } catch (Throwable $ex) {
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: advance not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] advance not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el anticipo.'];
     } finally {
         number_unlock($bd, $lock);
     }
-    return ['ok' => "El anticipo $prefix-$num quedó guardado."];
+    return ['ok' => "El anticipo $prefix-$num quedó guardado." . ($notice === null ? '' : ' ' . $notice)];
 }
 
 // ---------------------------------------------------------------- Check-out
@@ -798,10 +860,12 @@ function hotel_checkout(PDO $bd, string $user, string $folio, array $e): array
     if ($f['total_abonos'] > 0 && !$v['credito']) {
         return ['error' => 'El folio tiene anticipos: elija una forma de pago a crédito para cruzarlos con la factura.'];
     }
-    if ($f['total_abonos'] > $v['total']) {
-        return ['error' => 'Los anticipos superan el total de la factura. La devolución del sobrante no está definida.'];
+    $saved = invoice_save($bd, $user, $input);
+    $excess = round($f['total_abonos'] - $v['total'], 2);
+    if (isset($saved['claves']) && $excess > 0) {
+        $saved['sobrante'] = $excess;
     }
-    return invoice_save($bd, $user, $input);
+    return $saved;
 }
 
 // Inside the invoice transaction: the folio closes with its number, prepayments move to the invoice and the room goes to cleaning
@@ -814,7 +878,7 @@ function hotel_invoice(PDO $bd, string $company, string $folio, string $prefix, 
     if ($f === null) {
         throw new DocError('El folio no existe o ya está cerrado.');
     }
-    if (round($total, 2) !== round($f['total_cargos'], 2) || $f['total_abonos'] > $total) {
+    if (round($total, 2) !== round($f['total_cargos'], 2)) {
         throw new DocError('El folio cambió mientras se facturaba. Revíselo e intente de nuevo.');
     }
     if (($vat_error = hotel_invoice_vat_error($f, $invoice_vat)) !== null) {

@@ -32,7 +32,7 @@
         <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
         <div class="form-grid">
             <label><?= e('Código del insumo') ?><input type="text" name="insumo" maxlength="20" value="<?= e((string) ($_POST['insumo'] ?? '')) ?>"></label>
-            <label><?= e('Cantidad') ?><input type="number" name="cantidad" min="0" step="any" value="<?= e((string) ($_POST['cantidad'] ?? '')) ?>"></label>
+            <label><?= e('Cantidad') ?><input type="number" name="cantidad" min="0" step="0.01" value="<?= e((string) ($_POST['cantidad'] ?? '')) ?>"></label>
             <label class="wide"><?= e('Observación') ?><input type="text" name="observacion" maxlength="255" value="<?= e((string) ($_POST['observacion'] ?? '')) ?>"></label>
         </div>
         <button type="submit" class="btn-principal"><?= e('Agregar') ?></button>

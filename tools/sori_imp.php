@@ -698,7 +698,7 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                 $rejected[] = ['factura', $prefix . '-' . $r['vtanum'], $prefix === '' || $number === '0' ? 'prefijo o número vacío' : 'factura repetida'];
                 continue;
             }
-            $keys[$key] = true;
+            $keys[$key] = money($r['vtavlrdes']) > 0;
             if (!in_array($prefix, $known, true)) {
                 insert_row($pdo, 'T629PREFIJO', ['T629Codigo' => $prefix, 'T629Nombre' => $names[$prefix] ?? $prefix]);
                 $known[] = $prefix;
@@ -746,8 +746,10 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
             $quantity = money($r['vtacant']);
             $base = money($r['vtavlruni']);
             $rate = money($r['vtaporiva']);
+            // Agil applies a line discount only when the invoice header has it too
+            $discount = $keys[$key] ? money($r['vtavlrdes']) : 0.0;
             $texts = ['T605Cantidad' => fit($quantity, $limit['T605Cantidad'], 2), 'T605Valor' => fit($base, $limit['T605Valor'], 4),
-                'T605ValorIVA' => fit(round($quantity * $base * $rate / 100, 2), $limit['T605ValorIVA'], 2), 'T605Descuento' => fit(money($r['vtavlrdes']), $limit['T605Descuento'], 2),
+                'T605ValorIVA' => fit(round(($quantity * $base - $discount) * $rate / 100, 2), $limit['T605ValorIVA'], 2), 'T605Descuento' => fit($discount, $limit['T605Descuento'], 2),
                 'T605PorcIVA' => fit($rate, $limit['T605PorcIVA'], 2), 'T605ValorCosto' => fit(money($r['vtacosto']), $limit['T605ValorCosto'], 4)];
             if (in_array(null, $texts, true)) {
                 $rejected[] = ['línea', $r['prfcod'] . '-' . (int) $r['vtanum'] . '/' . (int) $r['vtaconse'], 'un valor no cabe en la columna'];
@@ -986,11 +988,18 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                 }
                 $rkeys = [];
                 $head_year = [];
+                $head_number = [];
                 $batch = [];
+                // Agil numbers returns per prefix, SORI per year: a repeated number gets one above the highest of the file
+                $next = 0;
+                foreach (dbf_rows(find_ci($datos, $head_file)) as $r) {
+                    $next = max($next, (int) $r['devnum']);
+                }
                 foreach (dbf_rows(find_ci($datos, $head_file)) as $r) {
                     $number = (string) (int) $r['devnum'];
                     $date = DateTimeImmutable::createFromFormat('!d/m/Y', $r['devfec']);
-                    if ($number === '0' || $date === false || isset($rkeys[$number . '|' . $date->format('Y')])) {
+                    $source_key = $r['prfcod'] . '|' . $number;
+                    if ($number === '0' || $date === false || ($head_year[$source_key] ?? '') === $date->format('Y')) {
                         $rejected[] = ['devolución', $r['prfcod'] . '-' . $r['devnum'], 'número o fecha vacío, o repetida'];
                         continue;
                     }
@@ -1006,11 +1015,14 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                         $rejected[] = ['devolución', $r['prfcod'] . '-' . $number, 'un valor no cabe en la columna'];
                         continue;
                     }
-                    $rkeys[$number . '|' . $date->format('Y')] = true;
-                    $head_year[$r['prfcod'] . '|' . $number] = $date->format('Y');
+                    $stored = isset($rkeys[$number . '|' . $date->format('Y')]) ? (string) ++$next : $number;
+                    $rkeys[$stored . '|' . $date->format('Y')] = true;
+                    $head_year[$source_key] = $date->format('Y');
+                    $head_number[$source_key] = $stored;
                     $row = array_merge($doc_default, $texts, [
-                        'T611CodEmpresa' => $company, 'T611Agno' => $date->format('Y'), 'T611TipoTransaccion' => $rtype, 'T611NumeroDoc' => $number, 'T611Fecha' => $r['devfec'],
-                        'T611CodProveedor' => $r['tercod'], 'T611Concepto' => $rtype === '3' && $r['devobs'] !== '' ? $r['devobs'] : ' ',
+                        'T611CodEmpresa' => $company, 'T611Agno' => $date->format('Y'), 'T611TipoTransaccion' => $rtype, 'T611NumeroDoc' => $stored, 'T611Fecha' => $r['devfec'],
+                        'T611CodProveedor' => $r['tercod'],
+                        'T611Concepto' => trim(($stored === $number ? '' : 'Ágil ' . $r['prfcod'] . '-' . $number . '. ') . ($rtype === '3' ? $r['devobs'] : '')) ?: ' ',
                         'T611FormaPago' => '1', 'T611FechaVence' => $r['devfec'], 'T611Prefijo' => $rtype === '6' ? $r[$ref_prefix] : $type,
                         'T611NumFactura' => (string) (int) $r[$ref_number], 'T611Anular' => $r['devestado'] === '' ? 'N' : 'S', 'T611Digita' => 'AGIL', 'T611Moneda' => 'COP',
                     ]);
@@ -1031,7 +1043,8 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                         continue;
                     }
                     $quantity = money($r['devcant']);
-                    $base = money($r['devvlrbas']);
+                    // Customer returns keep the unit value in devvlr; in some of their lines devvlrbas is off by a factor and does not add up to the header
+                    $base = money($rtype === '6' ? $r['devvlr'] : $r['devvlrbas']);
                     $gross = $quantity * $base;
                     $discount = 0.0;
                     if ($rtype === '3') {
@@ -1049,7 +1062,7 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                     }
                     $line_no[$key] = ($line_no[$key] ?? 0) + 1;
                     $row = array_merge($mov_default, $texts, [
-                        'T612CodEmpresa' => $company, 'T612Agno' => $head_year[$key], 'T612TipoTransaccion' => $rtype, 'T612NumeroDoc' => $number, 'T612CodArticulo' => $r['procod'],
+                        'T612CodEmpresa' => $company, 'T612Agno' => $head_year[$key], 'T612TipoTransaccion' => $rtype, 'T612NumeroDoc' => $head_number[$key], 'T612CodArticulo' => $r['procod'],
                         'T612Consecutivo' => (string) $line_no[$key], 'T612CodCentro' => $r['bodcod'] ?: '00', 'T612Digita' => 'AGIL',
                     ]);
                     $batch[] = array_values($row);
@@ -1300,6 +1313,8 @@ if ($o === false || isset($o['help']) || !isset($o['client'], $o['name'], $o['so
     echo USAGE;
     exit(isset($o['help']) ? 0 : 1);
 }
+// Dates and messages follow the server time zone, as the web does; PHP on the command line defaults to UTC
+date_default_timezone_set(env()['TIMEZONE'] ?? 'UTC');
 $client_code = (string) $o['client'];
 $name = trim((string) $o['name']);
 $company = (string) ($o['company'] ?? '1');

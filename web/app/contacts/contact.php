@@ -150,7 +150,7 @@ function contact_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
         && ($fresh_item || !$row_exists('SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ? AND TRIM(T12Vendedor) = ?', [$company_id, $tax_id, $c('vendedor')]))) {
         return ['error' => 'Vendedor no válido.'];
     }
-    $credit_limit = $c('credito_limite') === '' ? 0.0 : (preg_match('/^\d{1,12}(\.\d+)?$/D', $c('credito_limite')) ? round((float) $c('credito_limite'), 2) : null);
+    $credit_limit = $c('credito_limite') === '' ? 0.0 : (preg_match('/^\d{1,12}(\.\d+)?$/D', $c('credito_limite')) && !thousands_point($c('credito_limite')) ? round((float) $c('credito_limite'), 2) : null);
     if ($credit_limit === null || $credit_limit > 999999999999) {
         return ['error' => 'Cupo no válido.'];
     }
@@ -222,7 +222,8 @@ function contact_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
         if ($ex->getCode() === '23000') {
             return ['error' => 'Ya existe un tercero con ese documento.'];
         }
-        error_log('sori: third party not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] third party not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el tercero.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $tax_id]];

@@ -93,16 +93,15 @@ function svctech_report(PDO $bd, string $from, string $to, string $tax_id): arra
     $company_id = company_code($bd);
     $service = static fn(string $item): string => "EXISTS (SELECT 1 FROM T603CONCEPTO p WHERE p.T603CodEmpresa = o.Empresa AND p.T603Codigo = $item AND TRIM(p.T603Tipo) = '2')";
     $net = num_sql('l.T605Cantidad') . ' * ' . num_sql('l.T605Valor');
-    $gross = '(' . $net . ' + ' . num_sql('l.T605ValorIVA') . ')';
     $returned = 'COALESCE(NULLIF(' . num_sql('m.T612ValorVenta') . ', 0), (SELECT ' . num_sql('rl.T605Valor') . ' FROM T605FACTURADETALLE rl
         WHERE rl.T605CodEmpresa = h.T611CodEmpresa AND rl.T605Prefijo = h.T611Prefijo AND rl.T605NumFactura = h.T611NumFactura
           AND TRIM(rl.T605CodConcepto) = TRIM(m.T612CodArticulo) LIMIT 1), 0)';
     $date = date_sql('f.T604Fecha');
     $st = $bd->prepare("SELECT o.Nit AS nit, " . contact_name('t') . " AS nombre, o.Orden AS orden, CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura) AS factura,
             f.T604Fecha AS fecha, o.Porcentaje AS porcentaje,
-            (SELECT COALESCE(SUM(IF($gross > 0, ($gross - " . num_sql('l.T605Descuento') . ") * $net / $gross, 0)), 0) FROM T605FACTURADETALLE l
+            (SELECT COALESCE(SUM($net - " . num_sql('l.T605Descuento') . "), 0) FROM T605FACTURADETALLE l
                 WHERE l.T605CodEmpresa = o.Empresa AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura AND " . $service('l.T605CodConcepto') . ") AS facturado,
-            (SELECT COALESCE(SUM(" . num_sql('m.T612Cantidad') . " * $returned), 0) FROM T611DOCUMENTO h JOIN T612MOVIMIENTO m ON m.T612CodEmpresa = h.T611CodEmpresa
+            (SELECT COALESCE(SUM(" . num_sql('m.T612Cantidad') . " * $returned - " . num_sql('m.T612ValorDescuento') . "), 0) FROM T611DOCUMENTO h JOIN T612MOVIMIENTO m ON m.T612CodEmpresa = h.T611CodEmpresa
                     AND m.T612Agno = h.T611Agno AND m.T612TipoTransaccion = h.T611TipoTransaccion AND m.T612NumeroDoc = h.T611NumeroDoc
                 WHERE h.T611CodEmpresa = o.Empresa AND h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S'
                     AND h.T611Prefijo = f.T604Prefijo AND h.T611NumFactura = f.T604NumFactura AND " . $service('m.T612CodArticulo') . ") AS devuelto

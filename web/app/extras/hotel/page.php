@@ -120,7 +120,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
                     <td><select name="clase[]"><?= $options_sel($options['clases'], (string) ($prior['clase'][$i] ?? '')) ?></select></td>
                     <td><input type="number" name="adultos[]" min="1" max="99" value="<?= e((string) ($prior['adultos'][$i] ?? '')) ?>"></td>
                     <td><input type="number" name="ninos[]" min="0" max="99" value="<?= e((string) ($prior['ninos'][$i] ?? '0')) ?>"></td>
-                    <td><input type="number" name="valor[]" min="0" step="any" value="<?= e((string) ($prior['valor'][$i] ?? '')) ?>"></td>
+                    <td><input type="number" name="valor[]" min="0" step="0.01" value="<?= e((string) ($prior['valor'][$i] ?? '')) ?>"></td>
                 </tr>
             <?php endfor; ?>
             </tbody>
@@ -147,7 +147,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
             <label><?= e('Clase') ?><select name="clase"><?= $options_sel($options['clases'], $v('clase')) ?></select></label>
             <label><?= e('Adultos') ?><input type="number" name="adultos" min="1" max="99" value="<?= e($v('adultos')) ?>" required></label>
             <label><?= e('Niños') ?><input type="number" name="ninos" min="0" max="99" value="<?= e($v('ninos', '0')) ?>"></label>
-            <label><?= e('Valor por noche (vacío = tarifa del plan)') ?><input type="number" name="valor" min="0" step="any" value="<?= e($v('valor')) ?>"></label>
+            <label><?= e('Valor por noche (vacío = tarifa del plan)') ?><input type="number" name="valor" min="0" step="0.01" value="<?= e($v('valor')) ?>"></label>
             <label><?= e('Llegada') ?><input type="text" name="llegada" value="<?= e($v('llegada', date('d/m/Y'))) ?>" maxlength="10"></label>
             <label><?= e('Salida') ?><input type="text" name="salida" value="<?= e($v('salida')) ?>" maxlength="10" required></label>
             <label><?= e('Motivo del viaje') ?><select name="motivo"><option value=""></option><?= $options_sel($options['motivos'], $v('motivo')) ?></select></label>
@@ -170,7 +170,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
 <?php elseif ($screen === 'folio'): ?>
     <h2><?= e('Folio') ?> <?= e($folio['T824NumFolio']) ?> — <?= e(trim((string) $folio['habitacion'])) ?></h2>
     <p><?= e('Titular:') ?> <?= e($folio['titular']) ?> · <?= e('Llegada') ?> <?= e($folio['llegada']) ?> · <?= e('Salida') ?> <?= e($folio['salida']) ?> ·
-        <?= e('Estado:') ?> <?= e($folio['abierto'] ? 'abierto' : 'cerrado, factura ' . $folio['T824NumFactura']) ?></p>
+        <?= e('Estado:') ?> <?= e($folio['abierto'] ? 'abierto' : ($folio['T824Estado'] === '3' ? 'ingreso anulado' : 'cerrado, factura ' . $folio['T824NumFactura'])) ?></p>
     <h3><?= e('Estado de cuenta') ?></h3>
     <table class="content-table">
         <thead><tr><th><?= e('Fecha') ?></th><th><?= e('Concepto') ?></th><th><?= e('Cantidad') ?></th><th><?= e('Total') ?></th></tr></thead>
@@ -194,7 +194,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
     <h3><?= e('Cargo de consumo (minibar, restaurante, lavandería)') ?></h3>
     <form method="post" action="/hotel/folio"><?= $token ?><input type="hidden" name="f" value="<?= e($folio['T824NumFolio']) ?>"><input type="hidden" name="accion" value="cargo">
         <label><?= e('Concepto') ?> <input type="text" name="concepto" maxlength="20" required></label>
-        <label><?= e('Cantidad') ?> <input type="number" name="cantidad" min="1" step="any" value="1" required></label>
+        <label><?= e('Cantidad') ?> <input type="number" name="cantidad" min="1" step="0.01" value="1" required></label>
         <button class="btn-small"><?= e('Cargar al folio') ?></button>
     </form>
     <h3><?= e('Abono (anticipo)') ?></h3>
@@ -208,6 +208,11 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         <button class="btn-small"><?= e('Guardar anticipo') ?></button>
     </form>
     <p><a class="btn-small" href="/hotel/salida?f=<?= e(urlencode($folio['T824NumFolio'])) ?>"><?= e('Salida (check-out)') ?></a></p>
+    <?php if (!$folio['lineas'] && !$folio['abonos'] && perm('hotel', 'anular')): ?>
+    <form method="post" action="/hotel/folio"><?= $token ?><input type="hidden" name="f" value="<?= e($folio['T824NumFolio']) ?>"><input type="hidden" name="accion" value="anular">
+        <button class="btn-small" data-confirmar="<?= e('¿Anular este ingreso?') ?>"><?= e('Anular ingreso') ?></button>
+    </form>
+    <?php endif; ?>
     <?php endif; ?>
 
 <?php elseif ($screen === 'salida'): ?>

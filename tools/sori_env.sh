@@ -12,7 +12,7 @@
 #
 ################################################################################
 
-load_env() {
+load_sori_env() {
     local conf_file="$1" allowed_keys="$2" env_key env_value env_line
     while IFS= read -r env_line || [[ -n "$env_line" ]]; do
         [[ "$env_line" =~ ^[[:space:]]*[#] ]] && continue

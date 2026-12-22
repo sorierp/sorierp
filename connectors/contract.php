@@ -5,6 +5,24 @@
 declare(strict_types=1);
 
 const CONNECTORS_ENVFILE = '/etc/sori/connectors.env';
+// Exception code of a sent invoice whose answer never arrived: the provider may have it
+const CONNECTOR_UNCONFIRMED = 1;
+// Exception code of an invoice the provider did not accept: the message is its reason, shown to the user
+const CONNECTOR_REFUSED = 2;
+
+// The reasons of a provider answer as one short line
+function connector_reasons(mixed $reasons): string
+{
+    $texts = [];
+    if (is_array($reasons)) {
+        array_walk_recursive($reasons, static function ($text) use (&$texts): void {
+            if (is_string($text) && trim($text) !== '') {
+                $texts[] = trim($text);
+            }
+        });
+    }
+    return mb_substr(implode(' · ', array_unique($texts)), 0, 300);
+}
 
 // Read connectors.env (PROVIDER=factus plus the keys of that provider; facture and comfiar are pending). Any malformed line aborts.
 function connectors_env(): array
@@ -49,8 +67,8 @@ function connector_name(): string
     return connectors_env()['PROVIDER'] ?? '';
 }
 
-// Send one invoice payload through the selected provider; each provider file defines connector_<name>_send(array $payload): array
-function connector_send(array $payload): array
+// Load the file of the selected provider and return its name
+function connector_load(): string
 {
     $name = connector_name();
     if ($name === '') {
@@ -60,6 +78,19 @@ function connector_send(array $payload): array
         throw new RuntimeException('Unknown electronic invoicing provider: ' . $name);
     }
     require_once __DIR__ . '/' . $name . '.php';
+    return $name;
+}
+
+// Does the provider have this invoice? Each provider file defines connector_<name>_issued(string $prefix, string $number): bool
+function connector_issued(string $prefix, string $number): bool
+{
+    return ('connector_' . connector_load() . '_issued')($prefix, $number);
+}
+
+// Send one invoice payload through the selected provider; each provider file defines connector_<name>_send(array $payload): array
+function connector_send(array $payload): array
+{
+    $name = connector_load();
     $result = ('connector_' . $name . '_send')($payload);
     foreach (['status', 'cufe', 'xml_base64', 'pdf_base64', 'raw_response'] as $key) {
         if (!array_key_exists($key, $result)) {

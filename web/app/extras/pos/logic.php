@@ -97,7 +97,7 @@ function pos_shift_totals(PDO $bd, string $shift): array
 // Cash given back during the shift: the cash returns of POS sales saved with this shift number.
 function pos_shift_returned(PDO $bd, array $shift): float
 {
-    $st = $bd->prepare('SELECT COALESCE(SUM(' . num_sql('h.T611ValorTtFactura') . " - COALESCE(r.Importe, 0)), 0) FROM T611DOCUMENTO h
+    $st = $bd->prepare('SELECT COALESCE(SUM(ROUND(' . num_sql('h.T611ValorTtFactura') . ", 2) - COALESCE(r.Importe, 0)), 0) FROM T611DOCUMENTO h
         JOIN SORI_POS_DEVOLUCION d ON d.Empresa = h.T611CodEmpresa AND d.Agno = h.T611Agno AND d.Numero = h.T611NumeroDoc
         LEFT JOIN SORI_BONOREINTEGRO r ON r.Empresa = h.T611CodEmpresa AND r.Agno = h.T611Agno AND r.Numero = h.T611NumeroDoc
         WHERE h.T611CodEmpresa = ? AND h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S' AND h.T611FormaPago = ? AND d.Turno = ?");
@@ -179,7 +179,8 @@ function pos_shift_write(PDO $bd, string $user, string $kind, callable $write): 
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: pos ' . $kind . ' not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] pos ' . $kind . ' not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar. Intente de nuevo.'];
     } finally {
         number_unlock($bd, $lock);
@@ -324,7 +325,8 @@ function pos_shift_close(PDO $bd, string $user, array $counts): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: pos shift not closed: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] pos shift not closed');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo cerrar el turno. Intente de nuevo.'];
     }
     return ['ok' => (string) $shift['Numero']];

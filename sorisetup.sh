@@ -3,19 +3,19 @@
 #
 ################################################################################
 #
-# sori -- SORI installer
-# FILE: sori.sh
+# sorisetup -- SORI installer
+# FILE: sorisetup.sh
 #
 # USAGE:
-# COMMAND                        ACTION
-# sudo bash sori.sh              Show the menu
-# sudo bash sori.sh --install    Install
-# sudo bash sori.sh --update     Update
-# sudo bash sori.sh --uninstall  Uninstall
-# sudo bash sori.sh --status     Show the status
-# sudo bash sori.sh --demo       Load the demo company (bd/demo.mdb)
+# COMMAND                             ACTION
+# sudo bash sorisetup.sh              Show the menu
+# sudo bash sorisetup.sh --install    Install
+# sudo bash sorisetup.sh --update     Update
+# sudo bash sorisetup.sh --uninstall  Uninstall
+# sudo bash sorisetup.sh --status     Show the status
+# sudo bash sorisetup.sh --demo       Load the demo company (bd/demo.mdb)
 #
-# LOG: sori.log (next to the script)
+# LOG: sorisetup.log (next to the script)
 #
 ################################################################################
 
@@ -33,7 +33,7 @@ fi
 
 # logging
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-log_file="${script_dir}/sori.log"
+log_file="${script_dir}/sorisetup.log"
 log() {
     local msg="$(date '+%Y-%m-%d %H:%M:%S') $1"
     echo "$msg" >> "$log_file" 2>/dev/null || true
@@ -139,7 +139,7 @@ env_settings=(EXTRAS=hotel,nomina,taller,registro SESSION_MAX=7200 LOGIN_ATTEMPT
               LOGIN_DAYS=1 DETAIL_ROWS=500)
 # Packages the project needs: web server, PHP, database, Access reader, backup tools
 project_pkgs=(apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php php-cli php-mysql php-mbstring mariadb-server mariadb-client
-              mdbtools curl zip unzip cron)
+              mdbtools curl zip unzip cron coreutils findutils util-linux diffutils grep sed openssl iproute2 logrotate)
 
 # ------------------------------------------------------------------------------
 # FUNCTIONS
@@ -232,6 +232,7 @@ check_sources() {
                        "${web_src}/app/extras/pos/layaway.php" \
                        "${web_src}/app/extras/pos/layaways.php" \
                        "${web_src}/app/extras/pos/receipt_mail.php" \
+                       "${web_src}/app/extras/pos/payment_sources.php" \
                        "${web_src}/app/extras/pos/vouchers.php" \
                        "${web_src}/app/extras/hotel/logic.php" \
                        "${web_src}/app/extras/hotel/page.php" \
@@ -300,6 +301,8 @@ check_sources() {
                        "${web_src}/public/resources/pos.css" \
                        "${web_src}/public/resources/pos.js" \
                        "${web_src}/public/resources/pos_receipt.js" \
+                       "${web_src}/public/resources/hotel_guests.js" \
+                       "${web_src}/public/resources/theme.js" \
                        "${web_src}/public/resources/order.js" \
                        "${web_src}/public/resources/sori.css" \
                        "${web_src}/public/resources/sori.js" \
@@ -320,6 +323,7 @@ check_sources() {
                        "${db_src}/control.sql" \
                        "${tools_src}/sori_env.sh" \
                        "${tools_src}/sori_imp.php" \
+                       "${tools_src}/hash.php" \
                        "${tools_src}/soribk.sh" \
                        "${connectors_src}/contract.php" \
                        "${connectors_src}/payload.php" \
@@ -364,6 +368,7 @@ write_env() {
     cat > "$env_file" <<EOF || abort "cannot write $env_file -abort"
 # =============================================================================
 # Database
+# Changing these defaults is not recommended
 DB_SOCKET=${db_socket}
 DB_NAME=${db_name}
 DB_USER=${db_user}
@@ -372,7 +377,9 @@ DB_PASS=${db_pass}
 # Settings
 TIMEZONE=${server_zone}
 $(printf '%s\n' "${env_settings[@]}")
+
 # Backup
+# Changing these defaults is not recommended
 BACKUP_DIR=${backup_dir}
 # =============================================================================
 EOF
@@ -418,8 +425,8 @@ Listen 127.0.0.1:${ui_port}
         php_admin_flag expose_php off
         php_admin_value max_input_vars 2000
     </IfModule>
-    ErrorLog \${APACHE_LOG_DIR}/sori-error.log
-    CustomLog \${APACHE_LOG_DIR}/sori-access.log combined
+    ErrorLog \${APACHE_LOG_DIR}/sori_error.log
+    CustomLog \${APACHE_LOG_DIR}/sori_access.log combined
 </VirtualHost>
 EOF
     info "sori.conf written"
@@ -442,10 +449,58 @@ reload_apache() {
     fi
 }
 
+# Weekly rotation of the backup log
+install_logrotate() {
+    local rotate_file="/etc/logrotate.d/sori"
+    local project_log="/var/log/sori.log"
+    if [ ! -f "$project_log" ]; then
+        touch "$project_log" || abort "cannot create $project_log -abort"
+    fi
+    chown root:adm "$project_log" && chmod 640 "$project_log" \
+        || abort "cannot set permissions on $project_log -abort"
+    cat > "$rotate_file" <<EOF || abort "cannot write $rotate_file -abort"
+$project_log {
+    weekly
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 640 root adm
+}
+EOF
+    chown root:root "$rotate_file" && chmod 644 "$rotate_file" \
+        || abort "cannot set permissions on $rotate_file -abort"
+    info "updated $rotate_file"
+}
+
+# Keep the monthly backup from running while the code changes
+pause_cron() {
+    local cron_file="/etc/cron.d/sori" backup_lock="/var/lock/soribk.lock"
+    if [ -f "$cron_file" ]; then
+        mv -T -- "$cron_file" "${cron_file}.update-disabled" \
+            || abort "cannot pause the backup cron -abort"
+        # A mark left by an earlier failed update stays until one succeeds
+        trap resume_cron EXIT
+        info "backup cron paused"
+    fi
+    (umask 077; : >> "$backup_lock") || abort "cannot open soribk.lock -abort"
+    exec 202>>"$backup_lock"
+    flock -w 600 202 || abort "a backup is still running -abort"
+}
+
+# Put the entry back when the update stops before the code changes
+resume_cron() {
+    local cron_file="/etc/cron.d/sori"
+    [ -f "${cron_file}.update-disabled" ] || return 0
+    mv -T -- "${cron_file}.update-disabled" "$cron_file" \
+        || warn "cannot restore the backup cron -alert"
+}
+
 # conflicting packages
 check_conflicts() {
     local role="$1"; shift
-    local found=()
+    local found=() dep_pkg
     for dep_pkg in "$@"; do
         if dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null | grep -q "ok installed"; then
             found+=("$dep_pkg")
@@ -487,6 +542,16 @@ install_packages() {
     fi
 }
 
+# Tables that only SORI has go into every client database
+update_client_tables() {
+    local client_db
+    while read -r client_db; do
+        [ -n "$client_db" ] || continue
+        mariadb "$client_db" < "${db_src}/tables.sql" \
+            || abort "cannot update the tables of $client_db -abort"
+    done <<< "$1"
+}
+
 do_install() {
     # Already installed? Checked before anything else
     if is_installed; then
@@ -511,7 +576,7 @@ do_install() {
     db_found="$(mariadb -N -e "SHOW DATABASES LIKE '${db_name}'")" \
         || abort "cannot check the database -abort"
     if [ -n "$user_found" ] && [ -z "$db_found" ]; then
-        abort "user ${db_user} already exists and is not from SORI -abort"
+        abort "user ${db_user} exists and is not from SORI -abort"
     fi
     db_pass="$(openssl rand -hex 16)"
     admin_pass="$(openssl rand -hex 8)"
@@ -529,7 +594,7 @@ EOF
     admin_found="$(mariadb -N "$db_name" -e "SELECT 1 FROM sori_usuarios WHERE usuario='admin'")" \
         || abort "cannot check the admin user -abort"
     if [ -z "$admin_found" ]; then
-        admin_hash="$(php -r 'echo password_hash(trim(fgets(STDIN)), PASSWORD_ARGON2ID);' <<< "$admin_pass")"
+        admin_hash="$(php "${tools_src}/hash.php" <<< "$admin_pass")"
         [ -n "$admin_hash" ] || abort "cannot hash the admin password -abort"
         mariadb "$db_name" <<EOF || abort "cannot create the admin user -abort"
 INSERT INTO sori_usuarios (cliente_id, usuario, nombre, clave_hash, rol)
@@ -537,6 +602,11 @@ VALUES (NULL, 'admin', 'Administrador', '${admin_hash}', 'admin');
 EOF
     fi
     info "database ${db_name} created"
+    # A reinstall over kept databases also brings their tables up to date
+    local kept_dbs
+    kept_dbs="$(mariadb -N -e "SHOW DATABASES LIKE '${db_name}\\_%'")" \
+        || abort "cannot list client databases -abort"
+    update_client_tables "$kept_dbs"
 
     # Files and configuration
     copy_code
@@ -544,6 +614,7 @@ EOF
     write_connectors_env
     bash "${install_dir}/tools/soribk.sh" --install \
         || abort "cannot register the backup cron -abort"
+    install_logrotate
 
     # Apache
     write_vhost
@@ -551,7 +622,7 @@ EOF
     reload_apache
     if ! curl -fsS -o /dev/null --retry 5 --retry-connrefused --retry-delay 1 \
             "http://127.0.0.1:${ui_port}/ingresar"; then
-        abort "the interface does not answer on port ${ui_port} -abort"
+        abort "no answer on port ${ui_port} -abort"
     fi
     info "sori installed"
     if [ -z "$admin_found" ]; then
@@ -573,26 +644,26 @@ do_update() {
 
     install_packages
     bash "${tools_src}/soribk.sh" || abort "backup failed -abort"
+    pause_cron
     # The site stays off while code and tables change; a failed update leaves it off
     a2dissite sori >/dev/null || abort "cannot disable the site -abort"
     reload_apache
     info "site paused"
+    # From here a failed update also leaves the backup cron off
+    trap - EXIT
     copy_code
     write_connectors_env
-    bash "${install_dir}/tools/soribk.sh" --install \
-        || abort "cannot register the backup cron -abort"
     mariadb "$db_name" < "${db_src}/control.sql" \
         || abort "cannot update the control tables -abort"
-    # Tables that only SORI has go into every client database
-    local client_db
-    while read -r client_db; do
-        [ -n "$client_db" ] || continue
-        mariadb "$client_db" < "${db_src}/tables.sql" \
-            || abort "cannot update the tables of $client_db -abort"
-    done <<< "$client_dbs"
+    update_client_tables "$client_dbs"
     ensure_vhost_input_limit
+    install_logrotate
     a2ensite sori >/dev/null || abort "cannot enable the site -abort"
     reload_apache
+    exec 202>&-
+    rm -f /etc/cron.d/sori.update-disabled || abort "cannot finish the cron pause -abort"
+    bash "${install_dir}/tools/soribk.sh" --install \
+        || abort "cannot register the backup cron -abort"
     info "sori updated"
 }
 
@@ -607,9 +678,10 @@ do_uninstall() {
             return 0
         fi
 
+        rm -f /etc/cron.d/sori.update-disabled
         bash "${install_dir}/tools/soribk.sh" --uninstall || warn "cannot remove the backup cron -alert"
         a2dissite sori >/dev/null 2>&1 || true
-        rm -f "$vhost_file"
+        rm -f "$vhost_file" /etc/logrotate.d/sori
         if apache2ctl configtest >/dev/null 2>&1; then
             systemctl reload apache2 || warn "cannot reload apache2 -alert"
         fi
@@ -708,7 +780,7 @@ show_menu() {
 # ACTIONS
 # ------------------------------------------------------------------------------
 
-info "sori start..."
+info "sorisetup start..."
 
 # Run the action given on the command line, or show the menu
 case "${1:-}" in
@@ -729,4 +801,4 @@ esac
 # END
 # ------------------------------------------------------------------------------
 
-info "sori done"
+info "sorisetup done"

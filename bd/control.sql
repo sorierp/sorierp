@@ -1,4 +1,4 @@
--- Tablas de control de SORI: clientes y usuarios. Cada cliente tiene su propia base de datos.
+-- SORI control tables: clients and users. Each client has its own database.
 -- FILE: bd/control.sql
 
 CREATE TABLE IF NOT EXISTS sori_clientes (

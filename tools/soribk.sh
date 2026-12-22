@@ -272,16 +272,17 @@ do_backup() {
 do_restore() {
     local copies=() copy_name stamp choice confirm entry i status
     local apache_was_active=0 dump_entries=() db_pass_sql
+    local installed_lib="${installed_path%/*}/sori_env.sh"
     local excludes=('var/tmp/*')
 
     if [[ ! -t 0 ]]; then
         log "ERROR: restore needs an interactive terminal -abort"
         exit 1
     fi
-    (umask 077; : >> /var/lock/sori.lock)
-    exec 204>>/var/lock/sori.lock
+    (umask 077; : >> /var/lock/sorisetup.lock)
+    exec 204>>/var/lock/sorisetup.lock
     if ! flock -n 204; then
-        log "ERROR: sori.sh is running; try again later -abort"
+        log "ERROR: sorisetup.sh is running; try again later -abort"
         exit 1
     fi
     mapfile -t copies < <(find "$backup_dir" -mindepth 1 -maxdepth 1 -type f -regextype posix-extended \
@@ -336,7 +337,9 @@ do_restore() {
             log "ERROR: [2/2] the restore was not started -abort"
             exit 1
         fi
-        if [[ "$entry" == "${installed_path#/}" && -f "$installed_path" ]]; then
+        # The installed script and its reader are kept or restored together
+        if [[ "$entry" == "${installed_path#/}" || "$entry" == "${installed_lib#/}" ]] \
+           && [[ -f "$installed_path" && -f "$installed_lib" ]]; then
             excludes+=("$entry")
         fi
         [[ "$entry" == var/tmp/*.sql ]] && dump_entries+=("$entry")
@@ -350,7 +353,7 @@ do_restore() {
         unset BACKUP_DIR DB_PASS
         umask 077
         unzip -p "${restore_tmp}/copy.zip" "${sori_env#/}" > "${restore_tmp}/sori.env" || exit 1
-        load_env "${restore_tmp}/sori.env" 'BACKUP_DIR|DB_PASS'
+        load_sori_env "${restore_tmp}/sori.env" 'BACKUP_DIR|DB_PASS'
         [[ -n ${DB_PASS:-} ]] || exit 1
         [ "${BACKUP_DIR:-}" = "$backup_dir" ]
     ) >/dev/null 2>&1; then
@@ -400,7 +403,7 @@ do_restore() {
         fi
     done
     # A reinstall gives the database user a new password: set the restored one
-    load_env "$sori_env" DB_PASS || true
+    load_sori_env "$sori_env" DB_PASS || true
     db_pass_sql="${DB_PASS:-}"
     db_pass_sql="${db_pass_sql//\\/\\\\}"
     db_pass_sql="${db_pass_sql//\'/\'\'}"
@@ -466,9 +469,10 @@ unset BACKUP_DIR
 if [ "${1:-}" = "--restore" ]; then
     BACKUP_DIR="/etc/bak/sori"
 else
-    load_env "$sori_env" "$env_keys" || { log "ERROR: cannot load sori.env -abort"; exit 1; }
+    load_sori_env "$sori_env" "$env_keys" || { log "ERROR: cannot load sori.env -abort"; exit 1; }
 fi
 
+# KEY CHECK
 backup_dir="/etc/bak/sori"
 if [[ "${BACKUP_DIR:-}" != "$backup_dir" ]] \
    || [[ "$(readlink -m -- "$backup_dir")" != "$backup_dir" ]]; then

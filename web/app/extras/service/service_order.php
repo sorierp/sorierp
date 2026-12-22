@@ -57,7 +57,7 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
         if ($concept === '') {
             continue;
         }
-        $quantity = decimal_pos($input['cantidad'][$i] ?? '');
+        $quantity = decimal_pos($input['cantidad'][$i] ?? '', exact: true);
         $value = money_pos($input['valor'][$i] ?? '', true);
         $discount = money_pos($input['descuento'][$i] ?? '0', true);
         if ($quantity === null || $value === null || $discount === null) {

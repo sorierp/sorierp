@@ -95,10 +95,16 @@ switch ($screen) {
         if ($post) {
             $action = field($_POST['accion'] ?? '');
             $today = new DateTimeImmutable('today');
+            if ($action === 'anular') {
+                perm('hotel', 'anular') || fail(403, 'Prohibido');
+                $r = hotel_cancelcheckin($bd, $u['usuario'], $number);
+                $notice($r['ok'] ?? $r['error']);
+                redirect(isset($r['ok']) ? '/hotel' : '/hotel/folio?f=' . urlencode($number));
+            }
             $r = match ($action) {
                 'alojamiento' => hotel_chargestay($bd, $u['usuario'], $number, field($_POST['concepto'] ?? ''), $today),
                 'cargo' => (static function () use ($bd, $u, $number, $today): array {
-                    $qty = decimal_pos(field($_POST['cantidad'] ?? ''));
+                    $qty = decimal_pos(field($_POST['cantidad'] ?? ''), exact: true);
                     return $qty === null ? ['error' => 'Cantidad no válida.']
                         : hotel_addcharge($bd, $u['usuario'], $number, field($_POST['concepto'] ?? ''), $qty, null, $today);
                 })(),
@@ -119,7 +125,8 @@ switch ($screen) {
         if ($post) {
             $r = hotel_checkout($bd, $u['usuario'], $number, $_POST);
             if (isset($r['claves'])) {
-                $notice('Salida registrada. La factura quedó guardada y la habitación está en limpieza.');
+                $notice('Salida registrada. La factura quedó guardada y la habitación está en limpieza.'
+                    . (isset($r['sobrante']) ? ' El cliente tiene ' . num_format($r['sobrante'], 2) . ' a favor: devuélvalo en Cobros, «Nuevo abono», con esta factura.' : ''));
                 redirect('/modulo/facturas/ver?' . http_build_query($r['claves']));
             }
             $data['error'] = $r['error'];

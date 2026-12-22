@@ -1,5 +1,5 @@
 -- SORI tables that the previous program does not have. Applied to every client database
--- (by sori_imp.php for a new client and by sori.sh --update for the existing ones).
+-- (by sori_imp.php for a new client and by sorisetup.sh --update for the existing ones).
 -- Safe to run again: tables are created only if missing and the stock rule only touches negative rows.
 -- Values keep the style of the previous program: text columns, dates as dd/mm/yyyy.
 

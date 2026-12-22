@@ -173,7 +173,8 @@ function payroll_advance_create(PDO $bd, string $user, array $e): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: payroll advance not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] payroll advance not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el vale.'];
     } finally {
         payroll_unlock($bd);
@@ -213,7 +214,8 @@ function payroll_advance_annul(PDO $bd, string $user, string $number): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: payroll advance not annulled: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] payroll advance not annulled');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo anular el vale.'];
     } finally {
         payroll_unlock($bd);

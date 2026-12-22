@@ -138,7 +138,8 @@ function expense_saveconcept(PDO $bd, string $user, string $year, array $e): arr
         $bd->commit();
     } catch (Throwable $ex) {
         $bd->rollBack();
-        error_log('sori: expense concept not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] expense concept not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el concepto.'];
     }
     return ['ok' => 'El concepto ' . $code . ' quedó guardado.'];
@@ -258,7 +259,7 @@ function expense_checkbase(PDO $bd, string $company, array $e, bool $needs_third
 function expense_value(array $e): ?float
 {
     $raw = field($e['valor'] ?? '');
-    $v = preg_match('/^\d{1,12}(\.\d+)?$/D', $raw) ? round((float) $raw, 2) : 0.0;
+    $v = preg_match('/^\d{1,12}(\.\d+)?$/D', $raw) && !thousands_point($raw) ? round((float) $raw, 2) : 0.0;
     return $v < 0.01 ? null : $v;
 }
 
@@ -367,7 +368,8 @@ function expense_cause(PDO $bd, string $user, array $e): array
         return ['error' => $ex->getMessage()];
     } catch (Throwable $ex) {
         $bd->inTransaction() && $bd->rollBack();
-        error_log('sori: expense cause not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] expense cause not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar la causación.'];
     } finally {
         number_unlock($bd, $lock);
@@ -531,7 +533,8 @@ function expense_pay(PDO $bd, string $user, array $e): array
         return ['error' => $ex->getMessage()];
     } catch (Throwable $ex) {
         $bd->inTransaction() && $bd->rollBack();
-        error_log('sori: expense payment not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] expense payment not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar el pago.'];
     } finally {
         number_unlock($bd, $lock);
@@ -649,4 +652,24 @@ function expense_banks(PDO $bd, string $year): array
     $st = $bd->prepare("SELECT T100CodCta AS codigo, TRIM(T100Nombre) AS nombre FROM T100CUENTA WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100Movimiento = 'S' AND T100CodCta LIKE '11%' ORDER BY T100CodCta");
     $st->execute([company_code($bd), $year]);
     return $st->fetchAll();
+}
+
+// Remove the entry of a cancelled money document. The header stays, marked as cancelled, so its number is not used again.
+function money_entry_void(PDO $bd, string $company, string $year, string $type, string $number): void
+{
+    $key = [$company, $year, $type, $number];
+    $st = $bd->prepare('SELECT 1 FROM T106MOVIMIENTO WHERE T106CodEmpresa = ? AND T106Agno = ? AND T106CodTipoDoc = ? AND T106NumeroDoc = ? AND '
+        . reconciled_date_sql('T106FechaConciliado', 'T106Fecha') . " >= '1900-01-02' LIMIT 1 FOR UPDATE");
+    $st->execute($key);
+    if ($st->fetchColumn()) {
+        throw new DocError('El movimiento ya está conciliado con el banco. Quite la conciliación primero.');
+    }
+    $bd->prepare('DELETE FROM T106MOVIMIENTO WHERE T106CodEmpresa = ? AND T106Agno = ? AND T106CodTipoDoc = ? AND T106NumeroDoc = ?')->execute($key);
+    $bd->prepare("UPDATE T104DOCUMENTO SET T104Anulado = 'S' WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND T104NumeroDoc = ?")->execute($key);
+}
+
+// The observation of a cancelled money document
+function cancelled_note(string $note): string
+{
+    return mb_substr(trim('ANULADO ' . trim($note)), 0, 255);
 }

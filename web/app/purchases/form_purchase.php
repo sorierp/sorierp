@@ -49,6 +49,9 @@ $o = $prior ?? [];
     <?php endif; ?>
     <?php endif; ?>
 
+    <?php if (count((array) ($o['articulo'] ?? [])) > DOCUMENT_MAX_LINES): ?>
+        <p class="error"><?= e('El documento supera el máximo de ' . DOCUMENT_MAX_LINES . ' ítems. No se puede cargar parcialmente.') ?></p>
+    <?php else: ?>
     <form method="post" action="<?= $order_doc ? '/modulo/pedidos/nuevo' : '/modulo/compras/nuevo' ?>">
         <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
         <?php if (!$order_doc && field($o['solicitud'] ?? '') !== ''): ?>
@@ -109,12 +112,12 @@ $o = $prior ?? [];
                 <tr><th><?= e('Código') ?></th><th><?= e('Cantidad') ?></th><th><?= e('Costo unitario (sin IVA)') ?></th><th><?= e('IVA %') ?></th><?php if (!$order_doc): ?><th><?= e('Descuento de la línea') ?></th><th><?= e('Lista de venta') ?></th><th><?= e('Precio de venta (IVA incluido)') ?></th><?php endif; ?></tr>
             </thead>
             <tbody>
-            <?php for ($i = 0; $i < min(200, max(8, count($o['articulo'] ?? []))); $i++): ?>
+            <?php for ($i = 0; $i < max(8, count((array) ($o['articulo'] ?? []))); $i++): ?>
                 <tr>
                     <td><input type="text" name="articulo[]" value="<?= e((string) ($o['articulo'][$i] ?? '')) ?>" maxlength="20" autocomplete="off"></td>
-                    <td><input type="number" name="cantidad[]" value="<?= e((string) ($o['cantidad'][$i] ?? '')) ?>" min="0" step="any"></td>
-                    <td><input type="number" name="valor[]" value="<?= e((string) ($o['valor'][$i] ?? '')) ?>" min="0" step="any"></td>
-                    <td><input type="number" name="iva[]" value="<?= e((string) ($o['iva'][$i] ?? '0')) ?>" min="0" max="100" step="any"></td>
+                    <td><input type="number" name="cantidad[]" value="<?= e((string) ($o['cantidad'][$i] ?? '')) ?>" min="0" step="0.01"></td>
+                    <td><input type="number" name="valor[]" value="<?= e((string) ($o['valor'][$i] ?? '')) ?>" min="0" step="0.01"></td>
+                    <td><input type="number" name="iva[]" value="<?= e((string) ($o['iva'][$i] ?? '0')) ?>" min="0" max="100" step="0.01"></td>
                     <?php if (!$order_doc): ?>
                     <td><input type="number" name="descuento[]" aria-label="<?= e('Descuento de la línea') ?>" value="<?= e((string) ($o['descuento'][$i] ?? '')) ?>" min="0" step="0.01"></td>
                     <td><select name="lista_venta[]"><option value=""></option><?php foreach ($options['listas'] as $li): ?><option value="<?= e(trim($li['codigo'])) ?>"<?= trim($li['codigo']) === (string) ($o['lista_venta'][$i] ?? '') ? ' selected' : '' ?>><?= e(trim($li['codigo'])) ?></option><?php endforeach; ?></select></td>
@@ -129,4 +132,5 @@ $o = $prior ?? [];
         <p class="dim"><?= e('Los totales se calculan al guardar.') ?></p>
         <button type="submit" class="btn-principal"><?= e($order_doc ? 'Guardar pedido' : 'Guardar compra') ?></button>
     </form>
+    <?php endif; ?>
 </div>

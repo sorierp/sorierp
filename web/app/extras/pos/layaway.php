@@ -164,7 +164,7 @@ function pos_layaway_create(PDO $bd, string $user, array $items, string $custome
         $row = $bd->prepare('INSERT INTO SORI_POS_APARTADO_LINEA (Empresa, Numero, Consecutivo, Concepto, Bodega, Lista, Cantidad, Precio, Descuento) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($v['articulos'] as $i => $it) {
             $row->execute([$company_id, $number, (string) ($i + 1), $it['codigo_articulo'], $it['bodega'], $it['lista'],
-                num_legacy($it['cantidad'], 2), num_legacy($it['precio'], 4), num_legacy($it['desc'], 2)]);
+                num_legacy($it['cantidad'], 2), num_legacy($it['precio'], 4), num_legacy($it['desc_con_iva'], 2)]);
         }
         pos_layaway_movement($bd, $user, $layaway, $shift, $source, min($value, $total));
         audit($bd, $user, 'APARTADO ' . $number . ' CREADO');
@@ -280,8 +280,8 @@ function pos_layaway_finish(PDO $bd, string $user, string $number): array
     foreach ($layaway['lineas'] as $line) {
         $input['articulo'][] = $line['Concepto'];
         $input['cantidad'][] = (string) (float) $line['Cantidad'];
-        $input['valor'][] = (string) (float) $line['Precio'];
-        $input['descuento'][] = (string) (float) $line['Descuento'];
+        $input['valor'][] = num_legacy((float) $line['Precio'], 2);
+        $input['descuento'][] = num_legacy((float) $line['Descuento'], 2);
         $input['lista'][] = $line['Lista'];
         $input['bodega'][] = $line['Bodega'];
     }

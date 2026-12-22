@@ -66,7 +66,7 @@ function remission_save(PDO $bd, string $typed_by, array $input): array
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($v['articulos'] as $i => $it) {
             $ins->execute([$company_id, $num, (string) ($i + 1), $it['codigo_articulo'], num_legacy($it['cantidad'], 2), num_legacy($it['base'], 4),
-                num_legacy($it['iva'], 6), num_legacy($it['tarifa'], 2), num_legacy($it['desc'], 2), $it['bodega'], num_legacy($it['costo'], 4)]);
+                num_legacy($it['iva'], 6), num_legacy($it['tarifa'], 2), num_legacy($it['desc'], 4), $it['bodega'], num_legacy($it['costo'], 4)]);
         }
         stock_out($bd, $company_id, $v['articulos']);
         audit($bd, $typed_by, 'REMISION ' . $num);
@@ -75,7 +75,8 @@ function remission_save(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: delivery note not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] delivery note not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar la remisión. Revise los datos e intente de nuevo; si sigue igual, avise al administrador.'];
     } finally {
         number_unlock($bd, $lock);
@@ -131,7 +132,8 @@ function remission_cancel(PDO $bd, string $typed_by, array $input): array
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: delivery note not cancelled: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] delivery note not cancelled');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo anular la remisión.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $num], 'aviso' => 'La remisión quedó anulada.'];
@@ -143,9 +145,9 @@ function remission_return(PDO $bd, string $typed_by, string $num, array $input):
     $company_id = company_code($bd);
     $asked = [];
     foreach ((array) ($input['devolver'] ?? []) as $consec => $q) {
-        $q = decimal_pos(field($q) === '' ? '0' : field($q), true);
+        $q = return_quantity(field($q));
         if ($q === null) {
-            return ['error' => 'Cantidad no válida.'];
+            return ['error' => 'Cantidad no válida. Use hasta dos decimales.'];
         }
         if ($q > 0) {
             $asked[field((string) $consec)] = $q;
@@ -192,7 +194,8 @@ function remission_return(PDO $bd, string $typed_by, string $num, array $input):
         if ($bd->inTransaction()) {
             $bd->rollBack();
         }
-        error_log('sori: delivery note return not saved: ' . $ex->getMessage());
+        error_log('ERROR: [1/2] delivery note return not saved');
+        error_log('ERROR: [2/2] ' . $ex->getMessage() . ' -abort');
         return ['error' => 'No se pudo guardar la devolución.'];
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $num], 'aviso' => 'La devolución quedó registrada.'];
@@ -260,7 +263,7 @@ function remission_forinvoice(PDO $bd, string|array $selection): array
             $form['articulo'][] = $l['Concepto'];
             $form['cantidad'][] = num_legacy($open, 2);
             $form['valor'][] = num_legacy(round((float) $l['Valor'] * (1 + $rate / 100), 2), 2);
-            $form['descuento'][] = num_legacy(round((float) $l['Descuento'] * $open / (float) $l['Cantidad'], 2), 2);
+            $form['descuento'][] = num_legacy(discount_with_vat($open, (float) $l['Valor'], $rate, (float) $l['ValorIVA'] * $open / (float) $l['Cantidad'], (float) $l['Descuento'] * $open / (float) $l['Cantidad']), 2);
             $form['bodega'][] = trim((string) $l['Bodega']);
             $form['remision_linea'][] = $number . ':' . $l['Consecutivo'];
             $form['remision_iva'][] = num_legacy($rate, 2);
@@ -340,7 +343,7 @@ function remission_apply(PDO $bd, array &$v, array $input): ?string
             return 'El producto ' . $it['codigo_articulo'] . ' tiene precios distintos en las remisiones. Factúrelas por separado.';
         }
         $vat = round((float) $l['ValorIVA'] * $it['cantidad'] / (float) $l['Cantidad'], 6);
-        $desc = round((float) $l['Descuento'] * $it['cantidad'] / (float) $l['Cantidad'], 2);
+        $desc = round((float) $l['Descuento'] * $it['cantidad'] / (float) $l['Cantidad'], 4);
         $v['articulos'][$i] = [...$it, 'base' => $base, 'iva' => $vat, 'desc' => $desc, 'tarifa' => (float) $l['PorcIVA'],
             'costo' => (float) $l['Costo'], 'bodega' => trim((string) $l['Bodega']), 'remision_numero' => $number, 'remision_linea' => $consec, 'tipo' => trim((string) $l['Tipo'])];
         $total += $it['cantidad'] * $base + $vat - $desc;

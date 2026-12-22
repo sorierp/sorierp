@@ -1,3 +1,5 @@
+/* Hotel guest fields
+ * FILE: public/resources/hotel_guests.js */
 (() => {
     const fields = document.getElementById('hotel-huespedes');
     const add = document.getElementById('hotel-agregar-huesped');

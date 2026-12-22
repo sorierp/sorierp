@@ -41,13 +41,15 @@ function perm_user(): array
     if ($u['rol'] === 'admin') {
         return $permissions = ['*' => true];
     }
-    $st = db()->prepare('SELECT p.modulo, p.permiso FROM sori_grupo_permisos p JOIN sori_usuario_grupos g ON g.grupo_id = p.grupo_id WHERE g.usuario_id = ?');
+    $st = db()->prepare('SELECT p.modulo, p.permiso FROM sori_usuario_grupos g LEFT JOIN sori_grupo_permisos p ON p.grupo_id = g.grupo_id WHERE g.usuario_id = ?');
     $st->execute([(int) $u['id']]);
     $rows = $st->fetchAll(PDO::FETCH_NUM);
     if ($rows) {
         $permissions = [];
         foreach ($rows as [$module, $permission]) {
-            $permissions[$module][$permission] = true;
+            if ($module !== null) {
+                $permissions[$module][$permission] = true;
+            }
         }
         return $permissions;
     }
@@ -230,7 +232,12 @@ function user_update(int $client_id, int $user_id, int $own_id, string $name, st
     db()->beginTransaction();
     db()->prepare('UPDATE sori_usuarios SET nombre = ?, rol = ?, activo = ? WHERE cliente_id = ? AND id = ?')->execute([$name, $role, $activo ? 1 : 0, $client_id, $user_id]);
     if ($clave !== '') {
-        db()->prepare('UPDATE sori_usuarios SET clave_hash = ? WHERE cliente_id = ? AND id = ?')->execute([password_hash($clave, PASSWORD_ARGON2ID), $client_id, $user_id]);
+        $pass_hash = password_hash($clave, PASSWORD_ARGON2ID);
+        db()->prepare('UPDATE sori_usuarios SET clave_hash = ? WHERE cliente_id = ? AND id = ?')->execute([$pass_hash, $client_id, $user_id]);
+        // Whoever changes their own password stays signed in
+        if ($user_id === $own_id) {
+            $_SESSION['usuario']['marca'] = password_mark($pass_hash);
+        }
     }
     db()->prepare('DELETE FROM sori_usuario_grupos WHERE usuario_id = ?')->execute([$user_id]);
     $ins = db()->prepare('INSERT INTO sori_usuario_grupos (usuario_id, grupo_id) VALUES (?, ?)');
