@@ -93,6 +93,7 @@ function debitnote_post(PDO $bd, string $company_id, array $purchase, array $lin
     $date = $d->format('d/m/Y');
     $group = $bd->prepare('SELECT T623CodGrupo FROM T623CONCEPTOxGRUPO WHERE T623CodEmpresa = ? AND T623CodConcepto = ? ORDER BY T623CodGrupo LIMIT 1');
     $registry_row = $bd->prepare("SELECT * FROM T620CONCEPTOCONTAB WHERE T620CodEmpresa = ? AND T620Agno = ? AND T620CodGrupo = ? AND T620CodProceso = '2' AND T620TipoTransaccion = '3' LIMIT 1");
+    $purchase_row = $bd->prepare("SELECT * FROM T620CONCEPTOCONTAB WHERE T620CodEmpresa = ? AND T620Agno = ? AND T620CodGrupo = ? AND T620CodProceso = '1' AND T620TipoTransaccion = ? LIMIT 1");
     $credits = [];
     $taxes = [];
     $base_accounts = [];
@@ -115,21 +116,29 @@ function debitnote_post(PDO $bd, string $company_id, array $purchase, array $lin
             throw new DocError('Los ítems usan tipos de documento contable distintos.');
         }
         $document_type = $td;
-        $idx = null;
+        // The return setup books its own rates; any other goes back to the accounts the purchase used
+        $source = $c;
+        $slot = null;
         for ($k = 1; $k <= 4; $k++) {
             if (trim((string) $c["T620Cuenta$k"]) !== '' && abs((float) $c["T620PorcIVA$k"] - $l['tarifa']) < 0.01) {
-                $idx = $k;
+                $slot = [$k, trim((string) $c["T620CuentaImp$k"])];
                 break;
             }
         }
-        if ($idx === null) {
+        if ($slot === null) {
+            $purchase_row->execute([$company_id, $year, $g, $purchase['tipo']]);
+            $source = $purchase_row->fetch() ?: [];
+            $slot = $source ? vat_slot($bd, $company_id, $year, $source, (float) $l['tarifa']) : null;
+        }
+        if ($slot === null) {
             throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
         }
-        $acct = trim((string) $c["T620Cuenta$idx"]);
+        [$idx, $rate_account] = $slot;
+        $acct = trim((string) $source["T620Cuenta$idx"]);
         $credits[$acct] = ($credits[$acct] ?? 0.0) + ($l['base_neta'] ?? $l['cantidad'] * $l['costo']);
         $base_accounts[$acct] = true;
         if ($l['iva'] > 0) {
-            $tax_account = trim((string) $c["T620CuentaImp$idx"]);
+            $tax_account = $rate_account;
             if ($tax_account === '') {
                 throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
             }
@@ -210,8 +219,11 @@ function stock_outreturn(PDO $bd, string $company_id, array $lines): void
         [$item, $center] = explode('|', $k);
         $sel->execute([$company_id, $item, $center]);
         $r = $sel->fetch();
-        if (round((float) ($r['T637CantEntrada'] ?? 0) - (float) ($r['T637CantSalida'] ?? 0) - $quantity, 4) < 0) {
-            throw new DocError(str_replace('{c}', $item, 'No hay existencias suficientes de {c} para devolver.'));
+        // Goods set aside by POS layaways stay
+        $reserved = layaway_reserved($bd, $company_id, $item, $center);
+        if (round((float) ($r['T637CantEntrada'] ?? 0) - (float) ($r['T637CantSalida'] ?? 0) - $reserved - $quantity, 4) < 0) {
+            throw new DocError(str_replace('{c}', $item, 'No hay existencias suficientes de {c} para devolver.')
+                . ($reserved > 0 ? ' Hay ' . num_format($reserved, 2) . ' apartadas.' : ''));
         }
     }
     stock_move($bd, $company_id, $lines, 'out');

@@ -29,6 +29,67 @@ function field(mixed $v): string
 }
 
 // Number as the previous database stores it: 4950000, 48275.86, 301724.1379
+// Put an account the plan does not list into it, so reports show its name. It takes the flags of an account of its family
+// and the name of its parent, plus the suffix. False when the family has no account to copy.
+function account_ensure(PDO $bd, string $company, string $year, string $code, string $suffix = ''): bool
+{
+    $listed = $bd->prepare('SELECT COUNT(*) FROM T100CUENTA WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100CodCta = ?');
+    $listed->execute([$company, $year, $code]);
+    if ((int) $listed->fetchColumn()) {
+        return true;
+    }
+    foreach ([6, 4] as $length) {
+        $parent = substr($code, 0, $length);
+        $st = $bd->prepare('SELECT * FROM T100CUENTA WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100CodCta LIKE ? AND LENGTH(T100CodCta) > ? ORDER BY LENGTH(T100CodCta) = ? DESC, LENGTH(T100CodCta) DESC, T100CodCta LIMIT 1');
+        $st->execute([$company, $year, $parent . '%', $length, strlen($code)]);
+        $account = $st->fetch();
+        if (!$account) {
+            continue;
+        }
+        $name = $bd->prepare('SELECT T100Nombre FROM T100CUENTA WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100CodCta = ?');
+        $name->execute([$company, $year, $parent]);
+        $account['T100Nombre'] = trim(trim((string) ($name->fetchColumn() ?: $account['T100Nombre'])) . ' ' . $suffix);
+        $account['T100CodCta'] = $code;
+        $account['T100Movimiento'] = 'S';
+        // Budget and the other codes belong to the copied account only
+        foreach (['T100Presupuesto' => '0', 'T100CodAlterno' => ' ', 'T100NombreNIIF' => ' ', 'T100CodigoNIIF' => ' ', 'T100Nit' => ' '] as $column => $blank) {
+            $account[$column] = $blank;
+        }
+        $bd->prepare('INSERT IGNORE INTO T100CUENTA (`' . implode('`, `', array_keys($account)) . '`) VALUES (' . implode(', ', array_fill(0, count($account), '?')) . ')')
+            ->execute(array_values($account));
+        return true;
+    }
+    return false;
+}
+
+// Where a tax rate is booked in a setup row: [slot 1 to 4, tax account], or null. A rate the row does not have (5% in
+// the sample setup) takes the income, inventory and cost accounts of its highest rate and its own tax account beside it.
+function vat_slot(PDO $bd, string $company, string $year, array $row, float $rate): ?array
+{
+    $top = null;
+    for ($k = 1; $k <= 4; $k++) {
+        if (trim((string) $row["T620Cuenta$k"]) === '') {
+            continue;
+        }
+        $configured = (float) $row["T620PorcIVA$k"];
+        if (abs($configured - $rate) < 0.01) {
+            return [$k, trim((string) $row["T620CuentaImp$k"])];
+        }
+        if (trim((string) $row["T620CuentaImp$k"]) !== '' && ($top === null || $configured > (float) $row["T620PorcIVA$top"])) {
+            $top = $k;
+        }
+    }
+    if ($top === null || $rate < 1 || $rate > 99 || floor($rate) !== $rate) {
+        return null;
+    }
+    $parent = substr(trim((string) $row["T620CuentaImp$top"]), 0, 6);
+    $code = $parent . sprintf('%02d', $rate);
+    if (!account_ensure($bd, $company, $year, $code, (int) $rate . '%')) {
+        return null;
+    }
+    return [$top, $code];
+}
+
 function num_legacy(float $n, int $decimals): string
 {
     $s = number_format($n, $decimals, '.', '');
@@ -682,6 +743,9 @@ function post_document(PDO $bd, string $company_id, string $year, string $type, 
     $ins = $bd->prepare('INSERT INTO T106MOVIMIENTO (T106CodEmpresa, T106Agno, T106CodTipoDoc, T106NumeroDoc, T106CodCta, T106ConsecCta, T106Fecha, T106CodCentro,
             T106Nit, T106Referencia, T106Detalle, T106ValorDebito, T106ValorCredito, T106CodSubTipoDoc, T106SubNumeroDoc, T106FechaConciliado, Anterior, Nuevo)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    foreach (array_unique(array_column($lines, 'cta')) as $account) {
+        account_ensure($bd, $company_id, $year, (string) $account);
+    }
     foreach (array_values($lines) as $i => $l) {
         $ins->execute([$company_id, $year, $type, $number, $l['cta'], (string) ($first + $i), $date, $l['center'] ?? '00', $l['nit'], $l['ref'] ?? ' ', $l['detail'] ?? ' ',
             $l['debit'], $l['credit'], $l['sub'] ?? ' ', $l['subnum'] ?? ' ', '01/01/1900', '', '']);

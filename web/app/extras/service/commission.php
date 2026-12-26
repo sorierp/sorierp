@@ -44,8 +44,13 @@ function svctech_credit_adjustments(PDO $bd, string $company, string $prefix, st
         (Empresa, Prefijo, Factura, Agno, Nota, Nit, Fecha, Base, Porcentaje, Valor, Estado, Sentido, LiquidacionOrigen)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', 'D',
             (SELECT Liquidacion FROM SORI_TEC_LIQ_LINEA WHERE Empresa = ? AND Nit = ? AND Prefijo = ? AND Factura = ?))");
+    // Each return rounds the running total, so returning everything takes back exactly the commission
+    $prior = $bd->prepare("SELECT COALESCE(SUM(Base * Porcentaje / 100), 0) AS exacto, COALESCE(-SUM(Valor), 0) AS ajustado
+        FROM SORI_TEC_AJUSTE WHERE Empresa = ? AND Nit = ? AND Prefijo = ? AND Factura = ? AND Sentido = 'D'");
     foreach ($totals as $nit => $amount) {
-        $value = round($amount['value'], 2);
+        $prior->execute([$company, $nit, $prefix, $invoice]);
+        $done = $prior->fetch();
+        $value = round(round((float) $done['exacto'] + $amount['value'], 2) - (float) $done['ajustado'], 2);
         if ($value > 0) {
             $insert->execute([$company, $prefix, $invoice, $year, $note, $nit, $date, $amount['base'], $amount['rate'], -$value,
                 $company, $nit, $prefix, $invoice]);

@@ -8,7 +8,7 @@ FILE: README.md
   <sub><sup>Sistema de Operaciones y Recursos Integrales</sup></sub>
 </h1>
 
-[![status-experimental](https://img.shields.io/badge/status-experimental-orange.svg)](https://github.com/sorierp)
+[![status-beta](https://img.shields.io/badge/status-beta-magenta.svg)](https://github.com/sorierp)
 
 Muchos sistemas de gestión empresarial son aplicaciones de escritorio que utilizan una arquitectura cliente-servidor. En los sistemas que dependen de Escritorio remoto, cada equipo cliente abre una sesión en el servidor donde se ejecuta la aplicación. Para habilitar ese acceso, la empresa se ve forzada a instalar Windows Server y a pagar licencias de acceso al servidor (CAL) y licencias de Escritorio remoto (RDS CAL), ambas disponibles por usuario o por dispositivo. Este esquema limita la escalabilidad del negocio. Según la modalidad elegida, cada usuario o equipo que se incorpora añade un costo de licenciamiento, de modo que crecer resulta más caro y la operación diaria sigue dependiendo de una infraestructura de código cerrado.
 

@@ -8,6 +8,23 @@ document.addEventListener('submit', function (ev) {
     }
 });
 
+/* A second click while a form is being saved does not save it twice. It runs on window, after every other check */
+window.addEventListener('submit', function (ev) {
+    const form = ev.target;
+    if (ev.defaultPrevented || form.method !== 'post' || form.hasAttribute('target') || ev.submitter?.hasAttribute('data-repetir')) {
+        return;
+    }
+    if (form.dataset.enviado) {
+        ev.preventDefault();
+        return;
+    }
+    form.dataset.enviado = '1';
+    setTimeout(function () { delete form.dataset.enviado; }, 30000);
+});
+window.addEventListener('pageshow', function () {
+    document.querySelectorAll('form[data-enviado]').forEach(function (form) { delete form.dataset.enviado; });
+});
+
 /* A number typed with a thousands point (950.000) is stopped before it is sent */
 document.addEventListener('click', function (ev) {
     const button = ev.target.closest('button, input[type="submit"]');

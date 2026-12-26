@@ -102,6 +102,7 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
     $invoice_flag = ($input['facturar'] ?? '') === 'S' ? 'S' : 'N';
     $delivered = ($input['entregado'] ?? '') === 'S' ? 'S' : 'N';
 
+    $kept = [];
     $bd->beginTransaction();
     try {
         if ($number === null) {
@@ -122,16 +123,23 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
                 throw new RuntimeException('La orden está facturada o anulada y no se puede cambiar.');
             }
             $bd->prepare('DELETE FROM T647ORDENDETALLE WHERE T647CodEmpresa = ? AND T647OrdenTrabajo = ?')->execute([$company_id, $number]);
+            // The columns this screen does not edit stay with the line of the same item
+            foreach ($current['lineas'] as $old) {
+                $kept[trim((string) $old['T647CodConcepto'])][] = $old;
+            }
         }
         $bd->prepare('UPDATE T646ORDENTRABAJO SET T646Fecha = ?, T646CodTercero = ?, T646Elaboro = ?, T646Responsable = ?, T646Proyecto = ?, T646Detalle = ?,'
             . ' T646Placa = ?, T646Marca = ?, T646Modelo = ?, T646Facturar = ?, T646InformeEntregado = ?, T646Total = ?, T646Saldo = ?'
             . ' WHERE T646CodEmpresa = ? AND T646OrdenTrabajo = ?')
             ->execute([$c('fecha'), $c('tercero'), $c('vendedor'), $c('responsable'), $c('proyecto'), $c('detalle'),
                 $c('placa'), $c('marca'), $c('modelo'), $invoice_flag, $delivered, num_legacy($total, 2), num_legacy($total, 2), $company_id, $number]);
-        $ins = $bd->prepare('INSERT INTO T647ORDENDETALLE (T647CodEmpresa, T647OrdenTrabajo, T647Consecutivo, T647CodConcepto, T647Cantidad, T647ListaValor, T647Valor, T647Descuento, T647Observacion)'
-            . " VALUES (?, ?, ?, ?, ?, '1', ?, ?, ?)");
         foreach ($lines as $i => [$concept, $quantity, $value, $discount, $remark]) {
-            $ins->execute([$company_id, $number, (string) ($i + 1), $concept, num_legacy($quantity, 2), num_legacy($value, 2), num_legacy($discount, 2), $remark]);
+            $row = array_merge(array_shift($kept[$concept]) ?? ['T647ListaValor' => '1'], [
+                'T647CodEmpresa' => $company_id, 'T647OrdenTrabajo' => $number, 'T647Consecutivo' => (string) ($i + 1), 'T647CodConcepto' => $concept,
+                'T647Cantidad' => num_legacy($quantity, 2), 'T647Valor' => num_legacy($value, 2), 'T647Descuento' => num_legacy($discount, 2), 'T647Observacion' => $remark,
+            ]);
+            $bd->prepare('INSERT INTO T647ORDENDETALLE (' . implode(', ', array_keys($row)) . ') VALUES (' . implode(', ', array_fill(0, count($row), '?')) . ')')
+                ->execute(array_values($row));
         }
         svctech_assign($bd, $number, ...$technician);
         audit($bd, $user, 'MODULO T646ORDENTRABAJO', $fresh ? '1' : '2');

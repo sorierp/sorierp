@@ -96,7 +96,7 @@ while (count($conditions) < min(QUERY_MAXCONDS, count($definition['condiciones']
         <p class="dim"><?= e('Con varias tablas, relaciónelas con una condición entre campos. Mayor y menor comparan números.') ?></p>
 
         <button type="submit" name="accion" value="consultar" class="btn-principal"><i class="fas fa-play"></i> <?= e('Consultar') ?></button>
-        <button type="submit" name="accion" value="csv" class="btn-small"><?= e('Descargar CSV') ?></button>
+        <button type="submit" name="accion" value="csv" class="btn-small" data-repetir><?= e('Descargar CSV') ?></button>
         <?php if (perm('consultador', 'grabar')): ?>
             <label><?= e('Guardar como') ?> <input type="text" name="nombre" maxlength="100"></label>
             <button type="submit" name="accion" value="guardar" class="btn-small"><?= e('Guardar consulta') ?></button>

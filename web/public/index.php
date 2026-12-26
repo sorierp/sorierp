@@ -41,6 +41,14 @@ foreach (['registro' => ['registry/registry.php'], 'taller' => ['service/service
 }
 require __DIR__ . '/../app/expenses/expense.php';
 
+// A list sent where one value is expected is a tampered request: stop before anything is saved
+set_error_handler(static function (int $level, string $message): bool {
+    if ($message === 'Array to string conversion') {
+        fail(400, 'Solicitud no válida.');
+    }
+    return false;
+}, E_WARNING);
+
 // Dates follow the time zone the installer detected on the server
 if (!@date_default_timezone_set(env()['TIMEZONE'] ?? 'UTC')) {
     error_log('ERROR: invalid TIMEZONE in configuration -abort');
@@ -124,6 +132,10 @@ if ($route === '/admin/cliente' && $method === 'POST') {
     csrf_valid() || fail(403, 'Prohibido');
     foreach (support_clients() as $c) {
         if ($c['codigo_cliente'] === (string) ($_POST['cliente'] ?? '')) {
+            // A page opened on another client cannot save into this one
+            if (($_SESSION['soporte_cliente']['codigo'] ?? null) !== $c['codigo_cliente']) {
+                unset($_SESSION['csrf']);
+            }
             $_SESSION['soporte_cliente'] = ['id' => (int) $c['id'], 'codigo' => $c['codigo_cliente'], 'nombre' => $c['nombre']];
             redirect('/');
         }

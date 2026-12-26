@@ -250,7 +250,8 @@ function login(string $user, string $clave): ?string
     }
     $forget_attempt();
     session_regenerate_id(true);
-    unset($_SESSION['soporte_cliente']);
+    // A page opened under the previous account cannot save into this one
+    unset($_SESSION['soporte_cliente'], $_SESSION['csrf']);
     $_SESSION['usuario'] = [
         'id' => (int) $row['id'],
         'usuario' => $row['usuario'],

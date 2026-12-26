@@ -51,8 +51,12 @@ function contact_read(PDO $bd, string $company_id, string $tax_id): ?array
     $t = static fn(string $c): string => trim((string) $r[$c]);
     $st = $bd->prepare('SELECT T13CodTipoTer FROM T13TERCEROPORTIPO WHERE T13CodEmpresa = ? AND T13Nit = ?');
     $st->execute([$company_id, $tax_id]);
+    // Older data holds companies with only their business name, as a natural person or without document type
+    $company_only = $t('T12Nombre') === '' && $t('T12RazonSocial') !== '';
+    $person_type = $company_only ? '1' : $t('T12TipoPersona');
     return [
-        'nit' => $t('T12Nit'), 'digito_verificacion' => $t('T12Dv'), 'documento_tipo' => $t('T12TipoDoc'), 'tipo_persona' => $t('T12TipoPersona'),
+        'nit' => $t('T12Nit'), 'digito_verificacion' => $t('T12Dv'),
+        'documento_tipo' => $t('T12TipoDoc') !== '' ? $t('T12TipoDoc') : ($person_type === '1' ? '31' : '13'), 'tipo_persona' => $person_type,
         'nombre' => $t('T12Nombre'), 'segundo_nombre' => $t('T12Nombre2'), 'apellido' => $t('T12Apellido'), 'segundo_apellido' => $t('T12Apellido2'),
         'empresa_nombre' => $t('T12RazonSocial'), 'departamento' => $t('T12CodDpto'), 'ciudad' => $t('T12CodCiudad'), 'direccion' => $t('T12Direccion'),
         'telefono' => $t('T12Telefono'), 'celular' => $t('T12Celular1'), 'correo' => $t('T12EMail'), 'sexo' => $t('T12Sexo'),
@@ -133,7 +137,9 @@ function contact_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
         }
     }
     // Regime codes seen in the data: 0 none, 1 common, 2 simplified, 3 large taxpayer
-    if (!in_array($c('regimen'), ['0', '1', '2', '3'], true)) {
+    // A code from older data stays valid for the third party that already has it
+    if (!in_array($c('regimen'), ['0', '1', '2', '3'], true)
+        && ($fresh_item || !$row_exists('SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ? AND TRIM(T12TipoRegimen) = ?', [$company_id, $tax_id, $c('regimen')]))) {
         return ['error' => 'Régimen no válido.'];
     }
     if ($c('profesion') !== '' && !$row_exists('SELECT 1 FROM T57PROFESION WHERE T57Codigo = ?', [$c('profesion')])) {

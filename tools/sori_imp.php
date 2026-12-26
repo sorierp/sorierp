@@ -1704,6 +1704,19 @@ if ($template) {
 [$joined, $kept] = join_invoice_lines($pdo);
 out("Repeated invoice lines joined: $joined" . ($kept ? " ($kept groups too large to join)" : ''));
 
+// Some vouchers use auxiliary accounts that the chart does not list: they are added so the reports show their name
+require_once is_file(__DIR__ . '/../app/core/write.php') ? __DIR__ . '/../app/core/write.php' : __DIR__ . '/../web/app/core/write.php';
+$unlisted = $pdo->query('SELECT DISTINCT m.T106CodEmpresa, m.T106Agno, m.T106CodCta FROM T106MOVIMIENTO m
+    LEFT JOIN T100CUENTA a ON a.T100CodEmpresa = m.T106CodEmpresa AND a.T100Agno = m.T106Agno AND a.T100CodCta = m.T106CodCta
+    WHERE a.T100CodCta IS NULL')->fetchAll(PDO::FETCH_NUM);
+$added = 0;
+foreach ($unlisted as [$account_company, $account_year, $account]) {
+    $added += (int) account_ensure($pdo, (string) $account_company, (string) $account_year, (string) $account);
+}
+if ($unlisted) {
+    out("Accounts used by vouchers added to the chart: $added of " . count($unlisted));
+}
+
 // Fresh statistics let the database use the indexes on the rows just loaded
 try {
     foreach ($target as $table) {

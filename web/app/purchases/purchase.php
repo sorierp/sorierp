@@ -86,20 +86,14 @@ function purchase_post(PDO $bd, string $company_id, string $type, string $suppli
             throw new DocError('Los ítems usan tipos de documento contable distintos.');
         }
         $document_type = $td;
-        $idx = null;
-        for ($k = 1; $k <= 4; $k++) {
-            if (trim((string) $c["T620Cuenta$k"]) !== '' && abs((float) $c["T620PorcIVA$k"] - $l['tarifa']) < 0.01) {
-                $idx = $k;
-                break;
-            }
-        }
+        [$idx, $rate_account] = vat_slot($bd, $company_id, $year, $c, (float) $l['tarifa']) ?? [null, ''];
         if ($idx === null) {
             throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
         }
         $acct = trim((string) $c["T620Cuenta$idx"]);
         $debits[$acct] = ($debits[$acct] ?? 0.0) + ($l['base_neta'] ?? $l['cantidad'] * $l['costo']);
         if ($l['iva'] > 0) {
-            $tax_account = trim((string) $c["T620CuentaImp$idx"]);
+            $tax_account = $rate_account;
             if ($tax_account === '') {
                 throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
             }

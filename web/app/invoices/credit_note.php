@@ -91,7 +91,22 @@ function creditnote_post(PDO $bd, string $company_id, string $doc_prefix, array 
                 break;
             }
         }
+        // A rate the return setup lacks: the usual returns account, and the tax account the sale used
+        $return_account = $idx === null ? '' : trim((string) $c["T620Cuenta$idx"]);
+        $tax_account = $idx === null ? '' : trim((string) $c["T620CuentaImp$idx"]);
         if ($idx === null) {
+            $sale_row->execute([$company_id, $year, $g, $doc_prefix]);
+            $sold_row = $sale_row->fetch() ?: [];
+            [$idx, $tax_account] = ($sold_row ? vat_slot($bd, $company_id, $year, $sold_row, (float) $l['tarifa']) : null) ?? [null, ''];
+            $top_rate = -1.0;
+            for ($k = 1; $k <= 4; $k++) {
+                if (trim((string) $c["T620Cuenta$k"]) !== '' && (float) $c["T620PorcIVA$k"] > $top_rate) {
+                    $top_rate = (float) $c["T620PorcIVA$k"];
+                    $return_account = trim((string) $c["T620Cuenta$k"]);
+                }
+            }
+        }
+        if ($idx === null || $return_account === '') {
             throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
         }
         $cost = $l['cantidad'] * $l['costo'];
@@ -102,27 +117,24 @@ function creditnote_post(PDO $bd, string $company_id, string $doc_prefix, array 
         }
         if ($cost > 0) {
             $pair = null;
-            for ($k = 1; $s && $k <= 4; $k++) {
-                if (trim((string) $s["T620Cuenta$k"]) !== '' && abs((float) $s["T620PorcIVA$k"] - $l['tarifa']) < 0.01) {
-                    $suffix = $k === 1 ? '' : (string) ($k - 1);
-                    $pair = [trim((string) $s["T620CostoDeb$suffix"]), trim((string) $s["T620CostoCred$suffix"])];
-                    break;
-                }
+            $sold_slot = $s ? vat_slot($bd, $company_id, $year, $s, (float) $l['tarifa']) : null;
+            if ($sold_slot !== null) {
+                $suffix = $sold_slot[0] === 1 ? '' : (string) ($sold_slot[0] - 1);
+                $pair = [trim((string) $s["T620CostoDeb$suffix"]), trim((string) $s["T620CostoCred$suffix"])];
             }
             if ($pair === null || $pair[0] === '' || $pair[1] === '') {
                 throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta de costo para el ítem {n}.'));
             }
             $costs[$pair[0] . '|' . $pair[1]] = ($costs[$pair[0] . '|' . $pair[1]] ?? 0.0) + $cost;
         }
-        $acct = trim((string) $c["T620Cuenta$idx"]);
+        $acct = $return_account;
         $debits[$acct] = ($debits[$acct] ?? 0.0) + $l['cantidad'] * $l['base'] - $l['desc'];
         $base_accounts[$acct] = true;
-        if ($l['iva'] > 0) {
-            $tax_account = trim((string) $c["T620CuentaImp$idx"]);
+        if ($l['iva_asiento'] > 0) {
             if ($tax_account === '') {
                 throw new DocError(str_replace('{n}', (string) ($n + 1), 'No hay cuenta contable para el IVA del ítem {n}.'));
             }
-            $debits[$tax_account] = ($debits[$tax_account] ?? 0.0) + $l['iva'];
+            $debits[$tax_account] = ($debits[$tax_account] ?? 0.0) + $l['iva_asiento'];
         }
         // The account that returns the money: credit, card or cash
         $col = $credit ? 'T620Credito' : ($payment === PAY_BANK ? 'T620Banco' : ($payment === PAY_CASH ? 'T620Caja' : null));
@@ -361,13 +373,17 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
             $invoice_base += (float) $l['cantidad'] * (float) $l['valor'] - (float) $l['descuento'];
             $invoice_vat += (float) $l['iva'];
         }
-        $st = $bd->prepare("SELECT m.T612CodArticulo AS codigo_articulo, m.T612ValorVenta AS valor, m.T612Cantidad AS cantidad, m.T612CodCentro AS bodega FROM T612MOVIMIENTO m
+        $returned_vat = [];
+        $st = $bd->prepare("SELECT m.T612CodArticulo AS codigo_articulo, m.T612ValorVenta AS valor, m.T612Cantidad AS cantidad, m.T612CodCentro AS bodega,
+                m.T612ValorIVA AS iva, m.T612PorcIVA AS tarifa FROM T612MOVIMIENTO m
             JOIN T611DOCUMENTO h ON h.T611CodEmpresa = m.T612CodEmpresa AND h.T611Agno = m.T612Agno
                  AND h.T611TipoTransaccion = m.T612TipoTransaccion AND h.T611NumeroDoc = m.T612NumeroDoc
             WHERE h.T611TipoTransaccion = '6' AND COALESCE(h.T611Anular, 'N') <> 'S' AND h.T611CodEmpresa = ? AND h.T611Prefijo = ? AND h.T611NumFactura = ?");
         $st->execute([$company_id, $doc_prefix, $invoice_num]);
         foreach ($st->fetchAll() as $r) {
             $k = $price_key($r['codigo_articulo'], $r['valor'], $r['bodega']);
+            $tax_rate = (string) (float) $r['tarifa'];
+            $returned_vat[$tax_rate] = ($returned_vat[$tax_rate] ?? 0.0) + (float) $r['iva'];
             if (isset($at_price[$k])) {
                 $at_price[$k] -= (float) $r['cantidad'];
             }
@@ -406,10 +422,17 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
         $base_total = 0.0;
         $vat_total = 0.0;
         $discount_total = 0.0;
-        foreach ($lines as $l) {
+        // The tax booked by each return rounds the running total, so returning everything takes back the invoice's tax
+        $vat_booked = 0.0;
+        foreach ($lines as $i => $l) {
             $base_total += $l['cantidad'] * $l['base'];
             $discount_total += $l['desc'];
             $vat_total += $l['iva'];
+            $tax_rate = (string) (float) $l['tarifa'];
+            $before = $returned_vat[$tax_rate] ?? 0.0;
+            $returned_vat[$tax_rate] = $before + $l['iva'];
+            $lines[$i]['iva_asiento'] = round(round($returned_vat[$tax_rate], 2) - round($before, 2), 2);
+            $vat_booked += $lines[$i]['iva_asiento'];
         }
 
         // Each return is paid to cents. The last one reconciles the invoice's remaining value.
@@ -458,7 +481,7 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
 
         $header = [
             'T611CodEmpresa' => $company_id, 'T611Agno' => $year, 'T611TipoTransaccion' => '6', 'T611NumeroDoc' => $num, 'T611Fecha' => $date,
-            'T611CodProveedor' => $f['tercero'], 'T611ValorBase' => num_legacy($base_total, 4), 'T611ValorIVA' => num_legacy($vat_total, 2),
+            'T611CodProveedor' => $f['tercero'], 'T611ValorBase' => num_legacy($base_total, 4), 'T611ValorIVA' => num_legacy($vat_booked, 2),
             'T611ValorDescuento' => num_legacy($discount_total, 2), 'T611ValorTtFactura' => num_legacy($return_total, 2), 'T611FormaPago' => $payment,
             'T611FechaVence' => $due, 'T611Concepto' => ' ', 'T611Prefijo' => $doc_prefix, 'T611NumFactura' => $invoice_num, 'T611Anular' => 'N',
             'T611FechaPago' => ' ', 'T611ValorReteRenta' => num_legacy($withheld['renta'], 2), 'T611ValorReteIVA' => num_legacy($withheld['iva'], 2), 'T611ValorReteICA' => num_legacy($withheld['ica'], 2), 'T611PorcRenta' => '0',

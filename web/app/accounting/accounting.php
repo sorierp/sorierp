@@ -434,8 +434,17 @@ function close_year(PDO $bd, string $typed_by, string $year, string $tax_id, str
             throw new DocError('El balance de prueba del ejercicio no cuadra. Diferencia: ' . num_format((float) $balance, 2) . '.');
         }
         $pick = static fn(string $prefix): ?string => expense_one($bd, "SELECT T100CodCta FROM T100CUENTA WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100Movimiento = 'S' AND T100CodCta LIKE ? ORDER BY T100CodCta LIMIT 1", [$company_id, $year, $prefix . '%']);
-        $profit_account = $pick('3605');
-        $loss_account = $pick('3610');
+        // The standard chart lists 360505 and 361005 as headings: with no auxiliary under 3605 or 3610, they receive the entry
+        $result_account = static function (string $prefix, string $default) use ($bd, $company_id, $year, $pick): ?string {
+            $found = $pick($prefix);
+            if ($found !== null || !account_ensure($bd, $company_id, $year, $default)) {
+                return $found;
+            }
+            $bd->prepare("UPDATE T100CUENTA SET T100Movimiento = 'S' WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100CodCta = ?")->execute([$company_id, $year, $default]);
+            return $default;
+        };
+        $profit_account = $result_account('3605', '360505');
+        $loss_account = $result_account('3610', '361005');
         if ($profit_account === null || $loss_account === null) {
             throw new DocError('Faltan las cuentas auxiliares de utilidad (3605) y de pérdida (3610) en el plan de cuentas.');
         }

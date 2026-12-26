@@ -186,24 +186,19 @@ function invoice_post(PDO $bd, array $v, string $num): void
         $document_type = $td;
 
         // The tax rate of the item chooses the income, tax and cost accounts: rates 1 to 4 of the row
-        $idx = null;
-        for ($k = 1; $k <= 4; $k++) {
-            if (trim((string) $c["T620Cuenta$k"]) !== '' && abs((float) $c["T620PorcIVA$k"] - $it['tarifa']) < 0.01) {
-                $idx = $k;
-                break;
-            }
-        }
+        [$idx, $rate_account] = vat_slot($bd, $company_id, $year, $c, (float) $it['tarifa']) ?? [null, ''];
         if ($idx === null) {
             throw new DocError(str_replace('{n}', $n, 'No hay cuenta contable para el IVA del ítem {n}.'));
         }
         $net = $it['cantidad'] * $it['base'] - $it['desc'];
         $credits[trim((string) $c["T620Cuenta$idx"])] = ($credits[trim((string) $c["T620Cuenta$idx"])] ?? 0.0) + $net;
         if ($it['iva'] > 0) {
-            $tax_account = trim((string) $c["T620CuentaImp$idx"]);
+            $tax_account = $rate_account;
             if ($tax_account === '') {
                 throw new DocError(str_replace('{n}', $n, 'No hay cuenta contable para el IVA del ítem {n}.'));
             }
             $credits[$tax_account] = ($credits[$tax_account] ?? 0.0) + $it['iva'];
+            $tax_accounts[$tax_account] = true;
         }
         $cost = $it['cantidad'] * $it['costo'];
         if ($cost > 0) {
@@ -229,12 +224,17 @@ function invoice_post(PDO $bd, array $v, string $num): void
 
     // Lines. Credits are rounded to cents on the running sum, so they add up to the invoice total and the document balances.
     $lines = [];
+    // Taxes are rounded first, so the ledger carries the tax printed on the invoice and the income takes the loose cent
     $total = 0.0;
     $running = 0.0;
-    foreach ($credits as $acct => $value) {
+    $cents = [];
+    foreach (array_intersect_key($credits, $tax_accounts ?? []) + $credits as $acct => $value) {
         $running += $value;
-        $r = round(round($running + HALF_CENT, 2) - $total, 2);
+        $cents[$acct] = round(round($running + HALF_CENT, 2) - $total, 2);
         $total = round($running + HALF_CENT, 2);
+    }
+    foreach ($credits as $acct => $value) {
+        $r = $cents[$acct];
         if ($r != 0) {
             $lines[] = [$acct, 0.0, $r, '0'];
         }

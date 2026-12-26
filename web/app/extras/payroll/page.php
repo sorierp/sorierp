@@ -68,7 +68,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
     <table class="table">
         <thead><tr><th><?= e('Código') ?></th><th><?= e('Nombre') ?></th><th><?= e('Tipo') ?></th><th><?= e('Naturaleza') ?></th><th><?= e('Valor o fórmula') ?></th><th><?= e('Beneficiario') ?></th><th></th></tr></thead>
         <tbody>
-        <?php foreach ($concepts as $c): $es_f = trim($c['T137Tipo']) === 'F'; ?>
+        <?php foreach ($concepts as $c): $es_f = trim($c['T137Tipo']) === '1'; ?>
             <tr><td><?= e(trim($c['T137Codigo'])) ?></td><td><?= e(trim($c['T137Nombre'])) ?></td><td><?= e($es_f ? 'Fórmula' : 'Valor') ?></td>
                 <td><?= e(explode(' ', $natures[payroll_nature($c)])[0]) ?></td>
                 <td><?= e($es_f ? trim($c['T137Formula']) : trim($c['T137Valor'])) ?></td>
@@ -85,7 +85,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
     <form method="post" action="/nomina/concepto"><?= $token ?><input type="hidden" name="codigo" value="<?= e($code) ?>">
         <div class="form-grid">
             <label><?= e('Nombre') ?><input type="text" name="nombre" maxlength="50" value="<?= e($v('nombre')) ?>" required></label>
-            <label><?= e('Tipo') ?><select name="tipo"><option value="V"<?= $v('tipo') === 'V' ? ' selected' : '' ?>><?= e('Valor') ?></option><option value="F"<?= $v('tipo') === 'F' ? ' selected' : '' ?>><?= e('Fórmula') ?></option></select></label>
+            <label><?= e('Tipo') ?><select name="tipo"><option value="0"<?= $v('tipo') === '0' ? ' selected' : '' ?>><?= e('Valor') ?></option><option value="1"<?= $v('tipo') === '1' ? ' selected' : '' ?>><?= e('Fórmula') ?></option></select></label>
             <label><?= e('Valor (si es de tipo valor)') ?><input type="text" name="valor" maxlength="15" value="<?= e($v('valor', '0')) ?>"></label>
             <label><?= e('Fórmula, por ejemplo REDONDEAR[CPTO_1/30*CPTO_2:0]') ?><input type="text" name="formula" maxlength="200" value="<?= e($v('formula')) ?>"></label>
             <label><?= e('Naturaleza') ?><select name="naturaleza"><?php foreach ($natures as $k => $t): ?><option value="<?= e($k) ?>"<?= $v('naturaleza') === $k ? ' selected' : '' ?>><?= e($t) ?></option><?php endforeach; ?></select></label>

@@ -6,17 +6,6 @@
     if (!formulario) {
         return;
     }
-    var enviado = false;
-    formulario.addEventListener('submit', function (ev) {
-        if (enviado) {
-            ev.preventDefault();
-            return;
-        }
-        enviado = true;
-    });
-    window.addEventListener('pageshow', function () {
-        enviado = false;
-    });
     var articulos = document.getElementById('articulos');
     var plantilla = document.getElementById('registro');
     var idioma = 'es-CO';

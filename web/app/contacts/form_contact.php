@@ -41,8 +41,11 @@ $route = $edit ? '/modulo/terceros/editar' : '/modulo/terceros/nuevo';
             </label>
             <label><?= e('Régimen') ?>
                 <select name="regimen">
-                <?php $rg = $v('regimen', '0'); foreach (['0' => 'Sin definir', '1' => 'Común', '2' => 'Simplificado', '3' => 'Gran contribuyente'] as $k => $n): ?>
-                    <option value="<?= e($k) ?>"<?= $k === $rg ? ' selected' : '' ?>><?= e($n) ?></option>
+                <?php $rg = $v('regimen', '0'); $regimes = ['0' => 'Sin definir', '1' => 'Común', '2' => 'Simplificado', '3' => 'Gran contribuyente'];
+                // A code from older data is offered as it is, so saving does not replace it
+                $regimes += [$rg => 'Otro (' . $rg . ')'];
+                foreach ($regimes as $k => $n): ?>
+                    <option value="<?= e((string) $k) ?>"<?= (string) $k === $rg ? ' selected' : '' ?>><?= e($n) ?></option>
                 <?php endforeach; ?>
                 </select>
             </label>

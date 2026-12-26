@@ -479,7 +479,8 @@ function payroll_saveitem(PDO $bd, string $user, array $e): array
                 if ($r === payroll_code($code)) {
                     return ['error' => 'La fórmula no puede usar el propio concepto.'];
                 }
-                if (!isset($map[$r])) {
+                // Older formulas name deleted concepts, which count as zero: one already saved keeps them
+                if (!isset($map[$r]) && ($fresh_item || $formula !== trim((string) $map[payroll_code($code)]['T137Formula']))) {
                     return ['error' => 'La fórmula usa el concepto ' . $r . ', que no existe.'];
                 }
             }
@@ -1071,15 +1072,17 @@ function payroll_receipt(PDO $bd, string $period_row, string $tax_id): ?array
     if ($p === null) {
         return null;
     }
-    $st = $bd->prepare("SELECT l.*, c.T137Nombre AS nombre FROM T140LIQUIDACION l
+    $st = $bd->prepare("SELECT l.*, c.T137Nombre AS nombre, TRIM(c.T137Imprimir) AS imprimir FROM T140LIQUIDACION l
         JOIN T137CONCEPTONOMINA c ON c.T137CodEmpresa = l.T140CodEmpresa AND c.T137Codigo = l.T140CodConcepto
-        WHERE l.T140CodEmpresa = ? AND l.T140CodPeriodo = ? AND l.T140Nit = ? AND TRIM(c.T137Imprimir) = 'S'
+        WHERE l.T140CodEmpresa = ? AND l.T140CodPeriodo = ? AND l.T140Nit = ?
         ORDER BY CAST(l.T140CodConcepto AS UNSIGNED)");
     $st->execute([$company, $p['T138Codigo'], $tax_id]);
-    $lines = $st->fetchAll();
-    if (!$lines) {
+    $liquidated = $st->fetchAll();
+    if (!$liquidated) {
         return null;
     }
+    // A settlement with no concept to print still has its receipt, with zero totals
+    $lines = array_values(array_filter($liquidated, static fn(array $l): bool => $l['imprimir'] === 'S'));
     $st = $bd->prepare('SELECT ' . contact_name('t') . ' AS nombre FROM T12TERCERO t WHERE t.T12CodEmpresa = ? AND t.T12Nit = ?');
     $st->execute([$company, $tax_id]);
     $st2 = $bd->prepare('SELECT T10Nombre, T10Nit FROM T10EMPRESA WHERE T10CodEmpresa = ?');

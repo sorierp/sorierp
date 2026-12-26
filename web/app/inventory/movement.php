@@ -100,7 +100,8 @@ function movement_lines(PDO $bd, string $company_id, array $input, string $kind,
 }
 
 // Message if any warehouse lacks stock for the exits, or null. Two lines of the same item and warehouse add up.
-function movement_stock(PDO $bd, string $company_id, array $lines): ?string
+// Goods set aside by POS layaways stay, unless the exit records what a physical count did not find.
+function movement_stock(PDO $bd, string $company_id, array $lines, bool $keep_reserved = true): ?string
 {
     $st = $bd->prepare('SELECT ' . num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida')
         . ' FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE');
@@ -109,8 +110,11 @@ function movement_stock(PDO $bd, string $company_id, array $lines): ?string
         $k = $l['codigo_articulo'] . '|' . $l['bodega'];
         $order_doc[$k] = ($order_doc[$k] ?? 0.0) + $l['cantidad'];
         $st->execute([$company_id, $l['codigo_articulo'], $l['bodega']]);
-        if (round((float) $st->fetchColumn() - $order_doc[$k], 4) < 0) {
-            return str_replace('{n}', (string) ($i + 1), 'No hay existencias suficientes para el ítem {n}.');
+        $on_hand = (float) $st->fetchColumn();
+        $reserved = $keep_reserved ? layaway_reserved($bd, $company_id, $l['codigo_articulo'], $l['bodega']) : 0.0;
+        if (round($on_hand - $reserved - $order_doc[$k], 4) < 0) {
+            return str_replace('{n}', (string) ($i + 1), 'No hay existencias suficientes para el ítem {n}.')
+                . ($reserved > 0 ? ' Hay ' . num_format($reserved, 2) . ' apartadas.' : '');
         }
     }
     return null;
@@ -164,7 +168,7 @@ function movement_date(string $date): DateTimeImmutable|string
 
 // Save an inventory entry or exit. One transaction: if anything fails, nothing is saved.
 // Returns ['claves' => ['tipo' => ..., 'numero' => ...], 'aviso' => text] or ['error' => message].
-function movement_save(PDO $bd, string $typed_by, array $input, string $kind, int $max_lines = 200, bool $purchase = true, int $quantity_decimals = 2): array
+function movement_save(PDO $bd, string $typed_by, array $input, string $kind, int $max_lines = 200, bool $purchase = true, int $quantity_decimals = 2, bool $counted = false): array
 {
     $company_id = company_code($bd);
     $audit_user = $typed_by;
@@ -201,7 +205,7 @@ function movement_save(PDO $bd, string $typed_by, array $input, string $kind, in
         $bd->beginTransaction();
         $message = period_locked($bd, $company_id, $d);
         if ($message === null && $kind === 'salida') {
-            $message = movement_stock($bd, $company_id, $lines);
+            $message = movement_stock($bd, $company_id, $lines, !$counted);
         }
         if ($message !== null) {
             $bd->rollBack();
@@ -408,7 +412,7 @@ function count_apply(PDO $bd, string $typed_by, array $input): array
         $done[] = count($in['articulo']) . ' con entrada por ajuste';
     }
     if ($out['articulo']) {
-        $r = movement_save($bd, $typed_by, $base + ['tipo' => $exit_type] + $out, 'salida', 300, quantity_decimals: 4);
+        $r = movement_save($bd, $typed_by, $base + ['tipo' => $exit_type] + $out, 'salida', 300, quantity_decimals: 4, counted: true);
         if (isset($r['error'])) {
             return ['error' => ($done ? 'La entrada por ajuste ya se guardó. ' : '') . $r['error']];
         }
