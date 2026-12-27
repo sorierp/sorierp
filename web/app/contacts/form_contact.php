@@ -8,6 +8,13 @@ $person_type = $v('tipo_persona', '0');
 $department_selected = $v('departamento', $options['empresa']['departamento']);
 $city_selected = $v('ciudad', $options['empresa']['ciudad']);
 $types_selected = (array) ($o['tipos'] ?? []);
+// A third party without a listed city keeps what it has until another one is chosen
+if ($edit && !array_filter($options['ciudades'], static fn(array $x): bool => $x['codigo'] === $city_selected && $x['departamento'] === $department_selected)) {
+    $options['ciudades'][] = ['codigo' => $city_selected, 'departamento' => $department_selected, 'nombre' => 'Sin ciudad'];
+    if (!in_array($department_selected, array_column($options['departamentos'], 'codigo'), true)) {
+        $options['departamentos'][] = ['codigo' => $department_selected, 'nombre' => 'Sin departamento'];
+    }
+}
 $route = $edit ? '/modulo/terceros/editar' : '/modulo/terceros/nuevo';
 ?>
 <div class="area-content">

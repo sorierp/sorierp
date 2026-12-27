@@ -71,6 +71,7 @@ function pos_tip_cancel(PDO $bd, string $prefix, string $number): void
     if (!$tip) {
         return;
     }
+    money_reconciled_stop($bd, $company_id, (string) $tip['Agno'], (string) $tip['TipoDoc'], (string) $tip['Documento']);
     $key = [$company_id, $tip['Agno'], $tip['TipoDoc'], $tip['Documento']];
     $bd->prepare("DELETE FROM T106MOVIMIENTO WHERE T106CodEmpresa = ? AND T106Agno = ? AND T106CodTipoDoc = ? AND T106NumeroDoc = ?")->execute($key);
     $bd->prepare("DELETE FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND T104NumeroDoc = ? AND T104Aplicacion = 'PROPINA'")->execute($key);

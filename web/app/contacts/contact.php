@@ -113,6 +113,11 @@ function contact_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
     $st = $bd->prepare('SELECT T20Nombre FROM T20CIUDAD WHERE T20CodDpto = ? AND T20Codigo = ?');
     $st->execute([$department, $city]);
     $city_name = $st->fetchColumn();
+    // An existing third party may keep a city that is not in the list
+    if ($city_name === false && !$fresh_item
+        && $row_exists('SELECT 1 FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ? AND TRIM(T12CodDpto) = ? AND TRIM(T12CodCiudad) = ?', [$company_id, $tax_id, $department, $city])) {
+        $city_name = '';
+    }
     if ($city_name === false) {
         return ['error' => 'Departamento o ciudad no válidos.'];
     }
@@ -182,7 +187,7 @@ function contact_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
         'T12TipoDoc' => $document_type, 'T12TipoPersona' => $person_type, 'T12Nombre' => $empty_if_empty($person_type === '0' ? $c('nombre') : ''),
         'T12Nombre2' => $empty_if_empty($person_type === '0' ? $c('segundo_nombre') : ''), 'T12Apellido' => $empty_if_empty($person_type === '0' ? $c('apellido') : ''),
         'T12Apellido2' => $empty_if_empty($person_type === '0' ? $c('segundo_apellido') : ''), 'T12RazonSocial' => $empty_if_empty($company_name),
-        'T12CodDpto' => $department, 'T12CodCiudad' => $city, 'T12Direccion' => $address, 'T12Telefono' => $empty_if_empty($c('telefono')),
+        'T12CodDpto' => $empty_if_empty($department), 'T12CodCiudad' => $empty_if_empty($city), 'T12Direccion' => $empty_if_empty($address), 'T12Telefono' => $empty_if_empty($c('telefono')),
         'T12Celular1' => $empty_if_empty($c('celular')), 'T12EMail' => $empty_if_empty($c('correo')), 'T12Sexo' => $empty_if_empty($c('sexo')), 'T12FechaNace' => $empty_if_empty($birth_date),
         'T12Observacion' => $empty_if_empty($c('observacion')), 'T12TipoRegimen' => $c('regimen'), 'T12Profesion' => $empty_if_empty($c('profesion')),
         'T12CodCalifica' => $empty_if_empty($c('calificacion')), 'T12Cupo' => num_legacy($credit_limit, 2), 'T12CupoFacturas' => $invoice_limit,

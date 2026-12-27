@@ -409,6 +409,7 @@ CREATE TABLE IF NOT EXISTS SORI_TEC_AJUSTE (
     Fecha date NOT NULL,
     Base decimal(15,4) NOT NULL,
     Porcentaje decimal(5,2) NOT NULL,
+    ComisionExacta decimal(27,12) DEFAULT NULL,
     Valor decimal(17,2) NOT NULL,
     Estado varchar(12) NOT NULL,
     Sentido char(1) NOT NULL,
@@ -448,3 +449,5 @@ CREATE TABLE IF NOT EXISTS SORI_DEVCOMPRAFAVOR (
     Importe    decimal(17,2) NOT NULL,
     PRIMARY KEY (Empresa, Agno, Devolucion)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE SORI_TEC_AJUSTE ADD COLUMN IF NOT EXISTS ComisionExacta decimal(27,12) DEFAULT NULL AFTER Porcentaje;

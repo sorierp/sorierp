@@ -101,7 +101,12 @@ switch ($screen) {
                 $notice($r['ok'] ?? $r['error']);
                 redirect(isset($r['ok']) ? '/hotel' : '/hotel/folio?f=' . urlencode($number));
             }
+            if (in_array($action, ['anular_cargo', 'anular_anticipo'], true)) {
+                perm('hotel', 'anular') || fail(403, 'Prohibido');
+            }
             $r = match ($action) {
+                'anular_cargo' => hotel_cancelcharge($bd, $u['usuario'], $number, field($_POST['linea'] ?? '')),
+                'anular_anticipo' => hotel_cancelprepay($bd, $u['usuario'], $number, field($_POST['prefijo'] ?? ''), field($_POST['numero'] ?? '')),
                 'alojamiento' => hotel_chargestay($bd, $u['usuario'], $number, field($_POST['concepto'] ?? ''), $today),
                 'cargo' => (static function () use ($bd, $u, $number, $today): array {
                     $qty = decimal_pos(field($_POST['cantidad'] ?? ''), exact: true);

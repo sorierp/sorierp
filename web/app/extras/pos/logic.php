@@ -368,7 +368,8 @@ function pos_authority_error(PDO $bd, array $items, array $saved = []): ?string
         $price = (float) $price;
         $listed = (float) $p['valor'];
         $kept = array_filter($agreed[$code]['prices'] ?? [], static fn($x) => abs($x - $price) < 0.005);
-        if (!$kept && (abs($price - $listed) >= 0.005 || $listed <= 0)) {
+        // The screen shows the list price in cents: 1.005 comes back as 1.01
+        if (!$kept && ((abs($price - $listed) >= 0.005 && abs($price - round($listed, 2)) >= 0.001) || $listed <= 0)) {
             return 'No puede cambiar el precio de ' . $p['nombre'] . '.';
         }
     }

@@ -526,7 +526,7 @@ function hotel_cancelcheckin(PDO $bd, string $user, string $folio): array
                 return ['error' => 'El folio no existe o ya está cerrado.'];
             }
             if (hotel_one($bd, 'SELECT 1 FROM T825FOLIODETALLE WHERE T825NumFolio = ? LIMIT 1', [$folio]) !== null
-                || hotel_one($bd, 'SELECT 1 FROM T626ABONO WHERE T626CodEmpresa = ? AND T626Folio = ? LIMIT 1', [$company, $folio]) !== null) {
+                || hotel_one($bd, 'SELECT 1 FROM T626ABONO WHERE T626CodEmpresa = ? AND T626Folio = ? AND ' . num_sql('T626Valor') . ' <> 0 LIMIT 1', [$company, $folio]) !== null) {
                 return ['error' => 'El folio tiene cargos o anticipos: registre la salida.'];
             }
             $booking = trim((string) hotel_one($bd, 'SELECT T808NumReserva FROM T808REGISTRO WHERE T808Numero = ?', [$f['T824NumRegistro']]));
@@ -680,6 +680,81 @@ function hotel_addcharge(PDO $bd, string $user, string $folio, string $concept, 
         return ['error' => 'No se pudo guardar el cargo.'];
     }
     return ['ok' => 'El cargo quedó en el folio.'];
+}
+
+// Remove a wrong charge from an open folio. The rounding of the remaining lines is redone, so they still add up to the invoice.
+function hotel_cancelcharge(PDO $bd, string $user, string $folio, string $line): array
+{
+    return in_transaction($bd, function () use ($bd, $user, $folio, $line): array {
+        if (hotel_one($bd, 'SELECT T824Estado FROM T824FOLIO WHERE T824NumFolio = ? FOR UPDATE', [$folio]) !== '1') {
+            return ['error' => 'El folio no existe o ya está cerrado.'];
+        }
+        $st = $bd->prepare('DELETE FROM T825FOLIODETALLE WHERE T825NumFolio = ? AND T825Consecutivo = ?');
+        $st->execute([$folio, $line]);
+        if ($st->rowCount() !== 1) {
+            return ['error' => 'El cargo no existe.'];
+        }
+        $st = $bd->prepare('SELECT T825Consecutivo, T825Cantidad, T825Valor, T825ValorIVA FROM T825FOLIODETALLE WHERE T825NumFolio = ? ORDER BY CAST(T825Consecutivo AS UNSIGNED)');
+        $st->execute([$folio]);
+        $upd = $bd->prepare('UPDATE T825FOLIODETALLE SET T825ValorTotal = ? WHERE T825NumFolio = ? AND T825Consecutivo = ?');
+        $gross = 0.0;
+        $total = 0.0;
+        foreach ($st->fetchAll() as $l) {
+            $gross += hotel_num($l['T825Cantidad']) * hotel_num($l['T825Valor']) + hotel_num($l['T825ValorIVA']);
+            $next = round($gross + HALF_CENT, 2);
+            $upd->execute([num_legacy(round($next - $total, 2), 2), $folio, $l['T825Consecutivo']]);
+            $total = $next;
+        }
+        hotel_foliototals($bd, $folio);
+        audit($bd, $user, 'MODULO T825FOLIODETALLE', '3');
+        return ['ok' => 'El cargo quedó anulado.'];
+    }, 'No se pudo anular el cargo.');
+}
+
+// Cancel a prepayment of an open folio: it keeps its number with value zero and its entry is removed
+function hotel_cancelprepay(PDO $bd, string $user, string $folio, string $prefix, string $num): array
+{
+    $company = company_code($bd);
+    return in_transaction($bd, function () use ($bd, $user, $company, $folio, $prefix, $num): array {
+        if (hotel_one($bd, 'SELECT T824Estado FROM T824FOLIO WHERE T824NumFolio = ? FOR UPDATE', [$folio]) !== '1') {
+            return ['error' => 'El folio no existe o ya está cerrado.'];
+        }
+        $where = "T626CodEmpresa = ? AND T626Folio = ? AND T626PrefijoAbono = ? AND T626NumAbono = ? AND TRIM(T626NumFactura) = ''";
+        $key = [$company, $folio, $prefix, $num];
+        $st = $bd->prepare("SELECT * FROM T626ABONO WHERE $where FOR UPDATE");
+        $st->execute($key);
+        $a = $st->fetch();
+        $value = $a ? round((float) $a['T626Valor'], 2) : 0.0;
+        if ($value == 0.0) {
+            return ['error' => 'El anticipo no existe o ya está anulado.'];
+        }
+        $date = hotel_date(trim((string) $a['T626Fecha']));
+        if ($date === null) {
+            return ['error' => 'La fecha del anticipo no es válida.'];
+        }
+        $locked = period_locked($bd, $company, $date);
+        if ($locked !== null) {
+            return ['error' => $locked];
+        }
+        $st = $bd->prepare("SELECT DISTINCT h.T104CodTipoDoc FROM T104DOCUMENTO h JOIN T106MOVIMIENTO m
+                ON m.T106CodEmpresa = h.T104CodEmpresa AND m.T106Agno = h.T104Agno AND m.T106CodTipoDoc = h.T104CodTipoDoc AND m.T106NumeroDoc = h.T104NumeroDoc
+            WHERE h.T104CodEmpresa = ? AND h.T104Agno = ? AND h.T104NumeroDoc = ? AND h.T104Aplicacion = 'FACTURACIO' AND h.T104Fecha = ?
+                AND COALESCE(h.T104Anulado, 'N') <> 'S' AND TRIM(m.T106Nit) = ? AND TRIM(m.T106CodSubTipoDoc) = ''
+                AND ? IN (" . num_sql('m.T106ValorDebito') . ', ' . num_sql('m.T106ValorCredito') . ")
+                AND h.T104CodTipoDoc IN (SELECT TRIM(T620CodTipoDocContab) FROM T620CONCEPTOCONTAB WHERE T620CodEmpresa = ? AND T620CodProceso = '4' AND T620TipoTransaccion = ?)");
+        $st->execute([$company, $date->format('Y'), $num, $date->format('d/m/Y'), trim((string) $a['T626CodTercero']), num_legacy(abs($value), 2), $company, $prefix]);
+        $types = $st->fetchAll(PDO::FETCH_COLUMN);
+        if (count($types) > 1) {
+            return ['error' => 'No se pudo identificar el asiento del anticipo.'];
+        }
+        if ($types) {
+            money_entry_void($bd, $company, $date->format('Y'), $types[0], $num);
+        }
+        $bd->prepare("UPDATE T626ABONO SET T626Valor = '0', T626Observacion = ? WHERE $where")
+            ->execute([cancelled_note((string) $a['T626Observacion']), ...$key]);
+        audit($bd, $user, "ANULADO ANTICIPO $prefix-$num FOLIO $folio", '3');
+        return ['ok' => 'El anticipo quedó anulado.' . ($types ? '' : ' No se encontró su asiento: revise Contabilidad.')];
+    }, 'No se pudo anular el anticipo.');
 }
 
 // Recompute the folio totals from its lines
@@ -847,7 +922,7 @@ function hotel_checkout(PDO $bd, string $user, string $folio, array $e): array
         return ['error' => 'El folio no tiene cargos.'];
     }
     $input = hotel_checkoutdata($f, $e);
-    $v = doc_validate($bd, $input, $company);
+    $v = doc_validate($bd, $input, $company, quoted: agreed_prices($bd, $input));
     if (isset($v['error'])) {
         return $v;
     }

@@ -407,17 +407,39 @@ EOF
     info "connectors.env written"
 }
 
+# Private subnets of the local network: those outside the default route, if there are any
+lan_nets() {
+    local def_ifs
+    def_ifs="$(ip -4 route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | tr '\n' ' ')"
+    ip -4 route show scope link | awk -v def=" $def_ifs" '
+        $2 == "dev" && $1 ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)[0-9.]*\/[0-9]+$/ \
+            && $3 !~ /^(docker|br-|veth|virbr|tun|tap|wg|tailscale|zt)/ {
+            if (index(def, " " $3 " ")) wan = wan " " $1; else lan = lan " " $1
+        }
+        END { print substr(lan != "" ? lan : wan, 2) }'
+}
+
+# Access rules of the site: this machine and the local network
+access_rules() {
+    local nets
+    nets="$(lan_nets)"
+    printf '        Require local'
+    [ -z "$nets" ] || printf '\n        Require ip %s' "$nets"
+}
+
 write_vhost() {
+    local rules
+    rules="$(access_rules)"
     cat > "$vhost_file" <<EOF || abort "cannot write $vhost_file -abort"
-# SORI interface. It listens only on the local machine; publish it with a tunnel.
-Listen 127.0.0.1:${ui_port}
-<VirtualHost 127.0.0.1:${ui_port}>
+# SORI interface for this machine and the local network; do not expose it to the internet.
+Listen ${ui_port}
+<VirtualHost *:${ui_port}>
     ServerName localhost
     DocumentRoot ${install_dir}/public
     <Directory ${install_dir}/public>
         Options -Indexes -MultiViews
         AllowOverride None
-        Require all granted
+${rules}
         FallbackResource /index.php
     </Directory>
     <IfModule mod_php.c>
@@ -432,7 +454,17 @@ EOF
     info "sori.conf written"
 }
 
-ensure_vhost_input_limit() {
+update_vhost() {
+    local rules
+    rules="$(access_rules)"
+    sed -i -e "s/^Listen 127\.0\.0\.1:${ui_port}[[:space:]]*$/Listen ${ui_port}/" \
+        -e "s/^<VirtualHost 127\.0\.0\.1:${ui_port}>/<VirtualHost *:${ui_port}>/" \
+        -e "s/^# SORI interface\. It listens only on the local machine.*$/# SORI interface for this machine and the local network; do not expose it to the internet./" \
+        -e "\\|^[[:space:]]*<Directory ${install_dir}/public>[[:space:]]*$|,\\|^[[:space:]]*</Directory>|{
+            /^[[:space:]]*Require[[:space:]]\+\(all granted\|local\|ip[[:space:]].*\)[[:space:]]*$/d
+            /^[[:space:]]*<\/Directory>/i\\${rules//$'\n'/\\n}
+        }" "$vhost_file" \
+        || abort "cannot update the access rules in sori.conf -abort"
     if ! grep -Eq '^[[:space:]]*php_(admin_)?value[[:space:]]+max_input_vars[[:space:]]' "$vhost_file"; then
         sed -i '/^[[:space:]]*<IfModule mod_php\.c>[[:space:]]*$/a\        php_admin_value max_input_vars 2000' "$vhost_file" \
             || abort "cannot update PHP input limit in sori.conf -abort"
@@ -656,7 +688,7 @@ do_update() {
     mariadb "$db_name" < "${db_src}/control.sql" \
         || abort "cannot update the control tables -abort"
     update_client_tables "$client_dbs"
-    ensure_vhost_input_limit
+    update_vhost
     install_logrotate
     a2ensite sori >/dev/null || abort "cannot enable the site -abort"
     reload_apache
@@ -718,10 +750,10 @@ do_status() {
     [ -e /etc/apache2/sites-enabled/sori.conf ] && info "site sori enabled in apache2" || warn "site sori is not enabled in apache2 -alert"
     systemctl is-active --quiet apache2 && info "apache2 active" || warn "apache2 is not active -alert"
     systemctl is-active --quiet mariadb && info "mariadb active" || warn "mariadb is not active -alert"
-    if ss -ltn 2>/dev/null | awk -v p="127.0.0.1:${ui_port}" '$4 == p {f=1} END {exit !f}'; then
-        info "interface listening on 127.0.0.1:${ui_port}"
+    if ss -ltnH "sport = :${ui_port}" 2>/dev/null | grep -q .; then
+        info "interface listening on port ${ui_port}"
     else
-        warn "nothing listens on 127.0.0.1:${ui_port} -alert"
+        warn "nothing listens on port ${ui_port} -alert"
     fi
     [ -f /etc/cron.d/sori ] && info "backup cron registered" || warn "no backup cron -alert"
     local client_total

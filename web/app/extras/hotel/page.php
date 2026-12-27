@@ -173,14 +173,19 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         <?= e('Estado:') ?> <?= e($folio['abierto'] ? 'abierto' : ($folio['T824Estado'] === '3' ? 'ingreso anulado' : 'cerrado, factura ' . $folio['T824NumFactura'])) ?></p>
     <h3><?= e('Estado de cuenta') ?></h3>
     <table class="content-table">
-        <thead><tr><th><?= e('Fecha') ?></th><th><?= e('Concepto') ?></th><th><?= e('Cantidad') ?></th><th><?= e('Total') ?></th></tr></thead>
+        <thead><tr><th><?= e('Fecha') ?></th><th><?= e('Concepto') ?></th><th><?= e('Cantidad') ?></th><th><?= e('Total') ?></th><th></th></tr></thead>
         <tbody>
+        <?php $may_cancel = $folio['abierto'] && $writes && perm('hotel', 'anular');
+        $cancel_form = static fn(string $action, array $fields, string $question): string => '<form method="post" action="/hotel/folio">' . $token
+            . '<input type="hidden" name="f" value="' . e($folio['T824NumFolio']) . '"><input type="hidden" name="accion" value="' . e($action) . '">'
+            . implode('', array_map(static fn($n, $v): string => '<input type="hidden" name="' . e($n) . '" value="' . e($v) . '">', array_keys($fields), $fields))
+            . '<button class="btn-small" data-confirmar="' . e($question) . '">' . e('Anular') . '</button></form>'; ?>
         <?php foreach ($folio['lineas'] as $l): ?>
-            <tr><td><?= e($l['T825Fecha']) ?></td><td><?= e(trim($l['T825CodConcepto'] . ' ' . $l['nombre'])) ?></td><td class="num"><?= e(trim($l['T825Cantidad'])) ?></td><td class="num"><?= $money((float) $l['T825ValorTotal']) ?></td></tr>
+            <tr><td><?= e($l['T825Fecha']) ?></td><td><?= e(trim($l['T825CodConcepto'] . ' ' . $l['nombre'])) ?></td><td class="num"><?= e(trim($l['T825Cantidad'])) ?></td><td class="num"><?= $money((float) $l['T825ValorTotal']) ?></td><td><?= $may_cancel ? $cancel_form('anular_cargo', ['linea' => $l['T825Consecutivo']], '¿Anular este cargo?') : '' ?></td></tr>
         <?php endforeach; ?>
         <tr><th colspan="3"><?= e('Total de cargos') ?></th><td class="num"><?= $money($folio['total_cargos']) ?></td></tr>
         <?php foreach ($folio['abonos'] as $a): ?>
-            <tr><td><?= e($a['T626Fecha']) ?></td><td><?= e('Anticipo') ?> <?= e($a['T626PrefijoAbono'] . '-' . $a['T626NumAbono']) ?></td><td></td><td class="num">-<?= $money((float) $a['T626Valor']) ?></td></tr>
+            <tr><td><?= e($a['T626Fecha']) ?></td><td><?= e('Anticipo') ?> <?= e($a['T626PrefijoAbono'] . '-' . $a['T626NumAbono']) ?></td><td></td><td class="num">-<?= $money((float) $a['T626Valor']) ?></td><td><?= $may_cancel && (float) $a['T626Valor'] != 0.0 ? $cancel_form('anular_anticipo', ['prefijo' => $a['T626PrefijoAbono'], 'numero' => $a['T626NumAbono']], '¿Anular este anticipo?') : '' ?></td></tr>
         <?php endforeach; ?>
         <tr><th colspan="3"><?= e('Saldo por pagar') ?></th><td class="num"><?= $money($folio['saldo']) ?></td></tr>
         </tbody>
@@ -208,7 +213,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         <button class="btn-small"><?= e('Guardar anticipo') ?></button>
     </form>
     <p><a class="btn-small" href="/hotel/salida?f=<?= e(urlencode($folio['T824NumFolio'])) ?>"><?= e('Salida (check-out)') ?></a></p>
-    <?php if (!$folio['lineas'] && !$folio['abonos'] && perm('hotel', 'anular')): ?>
+    <?php if (!$folio['lineas'] && $folio['total_abonos'] == 0.0 && perm('hotel', 'anular')): ?>
     <form method="post" action="/hotel/folio"><?= $token ?><input type="hidden" name="f" value="<?= e($folio['T824NumFolio']) ?>"><input type="hidden" name="accion" value="anular">
         <button class="btn-small" data-confirmar="<?= e('¿Anular este ingreso?') ?>"><?= e('Anular ingreso') ?></button>
     </form>

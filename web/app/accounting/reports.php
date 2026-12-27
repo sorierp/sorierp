@@ -689,7 +689,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                      WHERE m.T106CodEmpresa = c.empresa AND COALESCE(h.T104Anulado, 'N') <> 'S'";
             $account_filter = "AND (c.codigo = '' OR LEFT(m.T106CodCta, CHAR_LENGTH(c.codigo)) = c.codigo)";
             // The result of earlier years that were not closed is one equity line
-            $ledger_account = "IF(m.T106Agno < '$year' AND LEFT(m.T106CodCta, 1) NOT IN ('1', '2', '3'), '3-ANTERIOR', m.T106CodCta)";
+            $ledger_account = "IF(m.T106Agno < '$year' AND LEFT(m.T106CodCta, 1) IN ('4', '5', '6', '7'), '3-ANTERIOR', m.T106CodCta)";
             $ledger_name = "IF($ledger_account = '3-ANTERIOR', 'Resultado de ejercicios anteriores sin cerrar', MAX(a.T100Nombre))";
             $ledger_filter = "AND (c.codigo = '' OR LEFT($ledger_account, CHAR_LENGTH(c.codigo)) = c.codigo)";
             $ledger_having = "HAVING SUM(m.T106Agno = '$year') > 0 OR ABS(SUM($deb - $cre)) > 0.004";
@@ -889,7 +889,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             break;
         case 'cierre_caja':
             $columns = [['Vendedor'], ['Efectivo', 'numero'], ['Otros medios de pago', 'numero'], ['Crédito', 'numero'], ['Bonos', 'numero'], ['Apartados', 'numero'], ['Total ventas', 'numero'], ['Abonos recibidos', 'numero'], ['Reintegros de apartados', 'numero'], ['Devoluciones en efectivo', 'numero']];
-            $note = 'Las ventas del POS se distribuyen por sus fuentes de pago. Las demás ventas se distribuyen por las formas de pago de la factura. El código 1 se cuenta como efectivo. «Apartados» son ventas pagadas antes con abonos, que cuentan como «Abonos recibidos» el día en que entran. Los reintegros de apartados se muestran en su propia columna. «Devoluciones en efectivo» es el dinero entregado por devoluciones de clientes en el período y se resta del efectivo al cuadrar la caja. Los gastos del día no se incluyen.';
+            $note = 'Las ventas del POS se distribuyen por sus fuentes de pago. Las demás ventas se distribuyen por las formas de pago de la factura. El código 1 se cuenta como efectivo. «Apartados» son ventas pagadas antes con abonos, que cuentan como «Abonos recibidos» el día en que entran. Los anticipos de folios de hotel, aunque el folio siga abierto, y los bonos prepagados vendidos también cuentan en «Abonos recibidos» el día en que entra el dinero. Los reintegros de apartados se muestran en su propia columna. «Devoluciones en efectivo» es el dinero entregado por devoluciones de clientes en el período y se resta del efectivo al cuadrar la caja. Los gastos del día no se incluyen.';
             $layaway_amount = num_sql('ab.Valor');
             $payment_date = date_sql('a.T626Fecha');
             $bonus_payments = bonus_payment_codes_sql();
@@ -924,6 +924,15 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                         AND f.T604Prefijo = a.T626Prefijo AND f.T604NumFactura = a.T626NumFactura AND f.T604CodTercero = a.T626CodTercero
                     JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago AND p.T616Cartera = 'S'
                     CROSS JOIN c WHERE a.T626CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND $payment_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('f.T604Vendedor', $filters, $params) . "
+                    UNION ALL
+                    SELECT a.T626Vendedor, 0, 0, 0, 0, 0, " . num_sql('a.T626Valor') . ", 0, 0
+                    FROM T626ABONO a CROSS JOIN c WHERE a.T626CodEmpresa = c.empresa AND TRIM(a.T626NumFactura) = '' AND TRIM(a.T626Folio) NOT IN ('', '0')
+                        AND " . num_sql('a.T626Valor') . " <> 0 AND $payment_date BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller('a.T626Vendedor', $filters, $params) . "
+                    UNION ALL
+                    SELECT ' ', 0, 0, 0, 0, 0, " . num_sql('b.T709Valor') . ", 0, 0
+                    FROM T709BONO b CROSS JOIN c WHERE b.T709CodEmpresa = c.empresa AND b.T709Tipo = 'PREPAGADO'
+                        AND NOT EXISTS (SELECT 1 FROM SORI_BONOSALDO s WHERE s.Empresa = b.T709CodEmpresa AND s.Bono = b.T709Numero)
+                        AND " . date_sql('b.T709Fecha') . " BETWEEN c.fecha_desde AND c.fecha_hasta" . report_seller("' '", $filters, $params) . "
                     UNION ALL
                     SELECT ap.Vendedor, 0, 0, 0, 0, 0, GREATEST($layaway_amount, 0), GREATEST(-($layaway_amount), 0), 0
                     FROM SORI_POS_ABONO ab JOIN SORI_POS_APARTADO ap ON ap.Empresa = ab.Empresa AND ap.Numero = ab.Apartado
@@ -1288,9 +1297,9 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $columns = [['Cuenta'], ['Nombre']];
             $cells = '';
             $balances = $kind === 'libro_comparativo_saldos';
-            $natural = "IF(LEFT(m.T106CodCta, 1) IN ('1', '5', '6', '7'), $deb - $cre, $cre - $deb)";
-            // The balances of accounts 1 to 3 come from earlier years; the result accounts start every year at zero
-            $years = $balances ? "$ledger_years AND (m.T106Agno = '$year' OR LEFT(m.T106CodCta, 1) IN ('1', '2', '3'))" : "m.T106Agno = '$year'";
+            $natural = "IF(LEFT(m.T106CodCta, 1) IN ('1', '5', '6', '7', '8'), $deb - $cre, $cre - $deb)";
+            // Balance and memorandum accounts carry earlier years; the result accounts start every year at zero
+            $years = $balances ? "$ledger_years AND (m.T106Agno = '$year' OR LEFT(m.T106CodCta, 1) NOT IN ('4', '5', '6', '7'))" : "m.T106Agno = '$year'";
             for ($month = $semester_start; $month < $semester_start + 6; $month++) {
                 $columns[] = [$month_names[$month], 'numero'];
                 // A month after the end date has no balance yet

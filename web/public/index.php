@@ -446,6 +446,18 @@ if ($route === '/api/buscar') {
             default => [],
         };
     }
+    // Invoicing a quote or a work order: the screen shows their prices
+    if ($type === 'articulo') {
+        $quoted = agreed_prices(db_client(), [
+            'cotizacion' => perm('cotizaciones') ? field($_GET['cotizacion'] ?? '') : '',
+            'orden_trabajo' => perm('ordenes_trabajo') ? field($_GET['orden_trabajo'] ?? '') : '',
+        ]);
+        foreach ($res as $i => $item) {
+            if (!$item['precio_libre'] && ($quoted[$item['codigo']] ?? 0) > 0) {
+                $res[$i]['precio'] = $quoted[$item['codigo']];
+            }
+        }
+    }
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode($res, JSON_UNESCAPED_UNICODE);
     exit;
@@ -674,6 +686,8 @@ if ($route === '/modulo/productos/nuevo' || $route === '/modulo/productos/editar
             $error = $r['error'];
             $prior = $_POST;
         }
+        // An unchecked box is not sent: it is redrawn unchecked, not with its default
+        $prior += ['activo' => 'N', 'precio_libre' => 'N', 'allows_descuento' => 'N'];
     }
     view('products/form_product', ['u' => $u, 'module' => $module, 'options' => product_options(db_client()), 'prior' => $prior, 'error' => $error, 'edit' => $edit]);
     exit;
@@ -1027,6 +1041,12 @@ if (extra_enabled('taller') && ($route === '/modulo/ordenes_trabajo/nuevo' || $r
         $prior = $_POST;
     }
     $sellers = doc_options(db_client(), 'T604FACTURA', 'T604Prefijo')['vendedores'];
+    // The seller of the order stays selectable after becoming inactive
+    if ($number !== null && !in_array($order['T646Elaboro'], array_column($sellers, 'codigo'), true)) {
+        $st = db_client()->prepare("SELECT T625Codigo AS codigo, CONCAT(TRIM(T625Nombre), ' (inactivo)') AS nombre FROM T625VENDEDOR WHERE T625Codigo = ?");
+        $st->execute([$order['T646Elaboro']]);
+        $sellers = [...$sellers, ...$st->fetchAll()];
+    }
     $technicians = svctech_list(db_client());
     // The technician of the order stays selectable after leaving the list
     $assigned = $number === null ? null : svctech_order(db_client(), $number);

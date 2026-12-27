@@ -41,18 +41,20 @@ function svctech_credit_adjustments(PDO $bd, string $company, string $prefix, st
         }
     }
     $insert = $bd->prepare("INSERT INTO SORI_TEC_AJUSTE
-        (Empresa, Prefijo, Factura, Agno, Nota, Nit, Fecha, Base, Porcentaje, Valor, Estado, Sentido, LiquidacionOrigen)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', 'D',
+        (Empresa, Prefijo, Factura, Agno, Nota, Nit, Fecha, Base, Porcentaje, ComisionExacta, Valor, Estado, Sentido, LiquidacionOrigen)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', 'D',
             (SELECT Liquidacion FROM SORI_TEC_LIQ_LINEA WHERE Empresa = ? AND Nit = ? AND Prefijo = ? AND Factura = ?))");
     // Each return rounds the running total, so returning everything takes back exactly the commission
-    $prior = $bd->prepare("SELECT COALESCE(SUM(Base * Porcentaje / 100), 0) AS exacto, COALESCE(-SUM(Valor), 0) AS ajustado
+    $prior = $bd->prepare("SELECT COALESCE(SUM(COALESCE(ComisionExacta, Base * Porcentaje / 100)), 0) AS exacto, COALESCE(-SUM(Valor), 0) AS ajustado
         FROM SORI_TEC_AJUSTE WHERE Empresa = ? AND Nit = ? AND Prefijo = ? AND Factura = ? AND Sentido = 'D'");
     foreach ($totals as $nit => $amount) {
         $prior->execute([$company, $nit, $prefix, $invoice]);
         $done = $prior->fetch();
-        $value = round(round((float) $done['exacto'] + $amount['value'], 2) - (float) $done['ajustado'], 2);
-        if ($value > 0) {
-            $insert->execute([$company, $prefix, $invoice, $year, $note, $nit, $date, $amount['base'], $amount['rate'], -$value,
+        $exact = round((float) $done['exacto'] + $amount['value'], 9);
+        $value = max(0.0, round(round($exact, 2) - (float) $done['ajustado'], 2));
+        // Keep the base even when this return contributes no rounded cents yet.
+        if ($amount['base'] > 0) {
+            $insert->execute([$company, $prefix, $invoice, $year, $note, $nit, $date, $amount['base'], $amount['rate'], number_format($amount['value'], 12, '.', ''), -$value,
                 $company, $nit, $prefix, $invoice]);
         }
     }
@@ -66,7 +68,7 @@ function svctech_adjustment_action(PDO $bd, string $user, string $id, string $ac
     }
     return in_transaction($bd, static function () use ($bd, $user, $id, $action, $reason): array {
         $company = company_code($bd);
-        $st = $bd->prepare("SELECT * FROM SORI_TEC_AJUSTE WHERE Empresa = ? AND Id = ? AND Sentido = 'D' FOR UPDATE");
+        $st = $bd->prepare("SELECT * FROM SORI_TEC_AJUSTE WHERE Empresa = ? AND Id = ? AND Sentido = 'D' AND Valor < 0 FOR UPDATE");
         $st->execute([$company, $id]);
         $adjustment = $st->fetch();
         if (!$adjustment || $adjustment['Estado'] === 'revertido' || ($action !== 'revertir' && $adjustment['Estado'] !== 'pendiente')) {
@@ -194,7 +196,7 @@ function svctech_commission_records(PDO $bd): array
 {
     $company = company_code($bd);
     $adjustments = $bd->prepare("SELECT a.*, COALESCE((SELECT SUM(l.Valor) FROM SORI_TEC_LIQ_LINEA l WHERE l.Ajuste = a.Id), 0) AS Aplicado
-        FROM SORI_TEC_AJUSTE a WHERE a.Empresa = ? ORDER BY a.Id DESC");
+        FROM SORI_TEC_AJUSTE a WHERE a.Empresa = ? AND (a.Sentido <> 'D' OR a.Valor <> 0) ORDER BY a.Id DESC");
     $adjustments->execute([$company]);
     $settlements = $bd->prepare('SELECT s.*, s.Total + COALESCE((SELECT SUM(l.Valor) FROM SORI_TEC_LIQ_LINEA l
         WHERE l.Liquidacion = s.Id AND l.Posterior = 1), 0) AS Neto FROM SORI_TEC_LIQUIDACION s WHERE s.Empresa = ? ORDER BY s.Id DESC');

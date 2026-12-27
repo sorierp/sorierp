@@ -198,6 +198,7 @@ function payroll_advance_annul(PDO $bd, string $user, string $number): array
         if ($locked !== null) {
             throw new PayrollError($locked);
         }
+        money_reconciled_stop($bd, $company, (string) $v['Agno'], (string) $v['TipoDoc'], (string) $v['Documento']);
         $key = [$company, $v['Agno'], $v['TipoDoc'], $v['Documento']];
         $bd->prepare('DELETE FROM T106MOVIMIENTO WHERE T106CodEmpresa = ? AND T106Agno = ? AND T106CodTipoDoc = ? AND T106NumeroDoc = ?')->execute($key);
         $bd->prepare("DELETE FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND T104NumeroDoc = ? AND T104Aplicacion = 'VALE'")->execute($key);
@@ -207,7 +208,7 @@ function payroll_advance_annul(PDO $bd, string $user, string $number): array
         audit($bd, $user, 'ANULACION NOMINA VALE ' . $number, '3');
         $bd->commit();
         return ['ok' => 'El vale ' . $number . ' quedó anulado. Vuelva a liquidar el período.'];
-    } catch (PayrollError $ex) {
+    } catch (PayrollError | DocError $ex) {
         $bd->rollBack();
         return ['error' => $ex->getMessage()];
     } catch (Throwable $ex) {

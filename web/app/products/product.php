@@ -90,9 +90,15 @@ function product_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
         $rate = num_legacy($p, 2);
     }
     $prices = [];
+    $stored = $fresh_item ? [] : (product_read($bd, $company_id, $code)['precio'] ?? []);
     foreach (PRICE_LISTS as $price_list) {
         $v = field($input['precio'][$price_list] ?? '');
         if ($v === '') {
+            continue;
+        }
+        // An imported price may have more decimals than a typed one: unchanged, it stays as it is
+        if (isset($stored[$price_list]) && is_numeric($v) && (float) $v === (float) $stored[$price_list]) {
+            $prices[$price_list] = $stored[$price_list];
             continue;
         }
         $n = money_pos($v, true);

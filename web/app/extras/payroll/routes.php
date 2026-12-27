@@ -46,7 +46,8 @@ switch ($screen) {
                 redirect('/nomina/periodos');
             }
             $data['error'] = $r['error'];
-            $prior = $_POST;
+            // An unchecked box is not sent: it is redrawn unchecked, not with its default
+            $prior = $_POST + ['periodico' => 'N'];
         }
         $data += ['prior' => $prior, 'code' => $code];
         break;

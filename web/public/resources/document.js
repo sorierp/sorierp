@@ -14,8 +14,13 @@
         return n.toLocaleString(idioma, { maximumFractionDigits: 2 });
     }
 
+    var cotizacion = formulario.querySelector('[name="cotizacion"]');
+    var orden = formulario.querySelector('[name="orden_trabajo"]');
+
     function buscar(tipo, q, lista, bodega) {
-        return fetch('/api/buscar?tipo=' + tipo + '&q=' + encodeURIComponent(q) + '&lista=' + encodeURIComponent(lista || '1') + '&bodega=' + encodeURIComponent(bodega || ''), { credentials: 'same-origin' })
+        return fetch('/api/buscar?tipo=' + tipo + '&q=' + encodeURIComponent(q) + '&lista=' + encodeURIComponent(lista || '1') + '&bodega=' + encodeURIComponent(bodega || '')
+            + '&cotizacion=' + encodeURIComponent(cotizacion ? cotizacion.value : '')
+            + '&orden_trabajo=' + encodeURIComponent(orden ? orden.value : ''), { credentials: 'same-origin' })
             .then(function (r) { return r.ok ? r.json() : []; })
             .catch(function () { return []; });
     }
@@ -53,7 +58,8 @@
             var ivaLinea = tarifa > 0 ? Math.round((bruto - cantidad * base) * 1e6) / 1e6 : 0;
             var sub = bruto - desc;
             // The discount is typed with VAT: its part of the tax is taken off
-            ivaLinea = Math.max(0, ivaLinea - (desc - Math.round(desc / (1 + tarifa / 100) * 10000) / 10000));
+            var descuentoBase = Math.min(cantidad * base, Math.max(desc - ivaLinea, Math.round(desc / (1 + tarifa / 100) * 10000) / 10000));
+            ivaLinea = Math.max(0, ivaLinea - (desc - descuentoBase));
             if (registro.dataset.remissionBase !== undefined) {
                 var baseRemision = cantidad * Number(registro.dataset.remissionBase);
                 ivaLinea = Math.round(Number(registro.dataset.remissionVat) * cantidad * 1e6) / 1e6;

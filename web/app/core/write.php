@@ -263,12 +263,12 @@ function vat_in_price(float $quantity, float $price, float $base, float $rate): 
 }
 
 // Split a discount typed with VAT: the line VAT left after it and the discount without VAT. The line total stays the same.
-function discount_split(float $vat, float $rate, float $typed): array
+function discount_split(float $base, float $vat, float $rate, float $typed): array
 {
     if ($rate <= 0) {
         return ['iva' => $vat, 'desc' => $typed];
     }
-    $net = round($typed / (1 + $rate / 100), 4);
+    $net = min($base, max($typed - $vat, round($typed / (1 + $rate / 100), 4)));
     return ['iva' => max(0.0, round($vat - ($typed - $net), 6)), 'desc' => $net];
 }
 
@@ -282,7 +282,7 @@ function discount_with_vat(float $quantity, float $base, float $rate, float $vat
 // Check the quote or invoice form and compute its items and totals.
 // Returns ['error' => message] or the data to save. Only the choices are taken from the browser:
 // totals, taxes and prices come from the database and the items.
-function doc_validate(PDO $bd, array $input, string $company_id, string $module = 'facturas', bool $from_remission = false, bool $agreed = false): array
+function doc_validate(PDO $bd, array $input, string $company_id, string $module = 'facturas', bool $from_remission = false, bool $agreed = false, array $quoted = []): array
 {
     $doc_prefix = field($input['prefijo'] ?? '');
     $st = $bd->prepare('SELECT COUNT(*) FROM T629PREFIJO WHERE T629Codigo = ?');
@@ -403,10 +403,17 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         $item_code = trim((string) $c['codigo']);
         $rate = vat_rate($c['iva_tipo'], $c['iva']);
         // The list price, VAT included. It changes only when the item allows it.
-        $price = (float) $c['valor'];
+        $price = round((float) $c['valor'], 4);
         // An agreed price (layaway) stays, whatever the list says today
-        if ($agreed || $c['precio_libre'] === 'S') {
-            $price = money_pos(field($input['valor'][$i] ?? ''), true) ?? -1.0;
+        if ($agreed) {
+            // Saved with the layaway, up to 4 decimals: it is not typed text
+            $price = (float) field($input['valor'][$i] ?? '');
+        } elseif ($c['precio_libre'] === 'S') {
+            // The list price sent back unchanged is not typed text, even with 3 decimals
+            $typed = field($input['valor'][$i] ?? '');
+            $price = is_numeric($typed) && (float) $typed === $price ? $price : money_pos($typed, true) ?? -1.0;
+        } elseif (($quoted[$item_code] ?? 0) > 0) {
+            $price = $quoted[$item_code];
         }
         if ($price < 0 || ($price == 0 && $c['precio_libre'] !== 'S')) {
             return ['error' => str_replace('{n}', (string) $n, 'Valor no válido en el ítem {n}.')];
@@ -450,7 +457,7 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         ];
     }
     foreach ($from_remission ? [] : $items as $k => $it) {
-        $it = $items[$k] = [...$it, 'desc_con_iva' => $it['desc'], ...discount_split($it['iva'], $it['tarifa'], $it['desc'])];
+        $it = $items[$k] = [...$it, 'desc_con_iva' => $it['desc'], ...discount_split($it['cantidad'] * $it['base'], $it['iva'], $it['tarifa'], $it['desc'])];
         $total += $it['cantidad'] * $it['base'] + $it['iva'] - $it['desc'];
         $total_vat += $it['iva'];
         $total_discount += $it['desc'];
@@ -573,6 +580,38 @@ function quote_forinvoice(PDO $bd, string $doc_prefix, string $number): array
         $form['bodega'][] = $warehouse === '' ? '00' : $warehouse;
     }
     return $form['articulo'] ? ['anterior' => $form] : ['error' => 'La cotización no tiene ítems.'];
+}
+
+// Prices by item, VAT included, of the quote, work order or hotel folio being invoiced: the invoice keeps them
+function agreed_prices(PDO $bd, array $input): array
+{
+    if (($quote = field($input['cotizacion'] ?? '')) !== '') {
+        return quote_prices($bd, $quote);
+    }
+    $prices = [];
+    if (extra_enabled('taller') && ($order = field($input['orden_trabajo'] ?? '')) !== '') {
+        foreach (svcorder_read($bd, company_code($bd), $order)['lineas'] ?? [] as $l) {
+            $prices[trim((string) $l['T647CodConcepto'])] = round((float) $l['T647Valor'], 2);
+        }
+    } elseif (extra_enabled('hotel') && ($folio = field($input['folio_hotel'] ?? '')) !== '') {
+        foreach (hotel_readfolio($bd, $folio)['lineas'] ?? [] as $l) {
+            $prices[trim((string) $l['T825CodConcepto'])] = round(hotel_num($l['T825Valor']) * (1 + hotel_num($l['T825PorcIVA']) / 100), 2);
+        }
+    }
+    return $prices;
+}
+
+function quote_prices(PDO $bd, string $quote): array
+{
+    [$doc_prefix, $number] = array_pad(explode('-', $quote, 2), 2, '');
+    $st = $bd->prepare('SELECT TRIM(T639CodConcepto), T639Valor, T639PorcIVA FROM T639CONTIZADETALLE
+        WHERE T639CodEmpresa = ? AND T639Prefijo = ? AND T639NumFactura = ?');
+    $st->execute([company_code($bd), $doc_prefix, $number]);
+    $prices = [];
+    foreach ($st->fetchAll(PDO::FETCH_NUM) as [$code, $base, $rate]) {
+        $prices[$code] = round((float) $base * (1 + (float) $rate / 100), 2);
+    }
+    return $prices;
 }
 
 // Save a quote: header, items and audit line, in a single transaction.
@@ -721,7 +760,7 @@ function ledger_start(PDO $bd, string $company_id, string $year): string
         WHERE h.T104CodEmpresa = ? AND h.T104Agno <= ? AND h.T104Fecha = CONCAT('01/01/', h.T104Agno) AND COALESCE(h.T104Anulado, 'N') <> 'S'
           AND COALESCE(h.T104Aplicacion, '') NOT IN ('FACTURACIO', 'RECAUDO', 'BONO', 'VALE', 'APARTADO', 'PROPINA', 'NOMINA')
         GROUP BY h.T104Agno, h.T104CodTipoDoc, h.T104NumeroDoc
-        HAVING SUM(" . num_sql('m.T106ValorDebito') . ") > 0 AND SUM(LEFT(m.T106CodCta, 1) NOT IN ('1', '2', '3')) = 0
+        HAVING SUM(" . num_sql('m.T106ValorDebito') . ") > 0 AND SUM(LEFT(m.T106CodCta, 1) IN ('4', '5', '6', '7')) = 0
         ORDER BY h.T104Agno DESC LIMIT 1");
     $st->execute([$company_id, $year]);
     return (string) ($st->fetchColumn() ?: '0000');

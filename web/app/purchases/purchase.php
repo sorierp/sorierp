@@ -560,6 +560,7 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
             throw new DocError('No se pudo identificar el asiento de la compra. La compra sigue activa.');
         }
         if ($matches) {
+            money_reconciled_stop($bd, $company_id, $year, (string) reset($matches), $num);
             $clave = [$company_id, $year, reset($matches), $num];
             $bd->prepare('DELETE FROM T106MOVIMIENTO WHERE T106CodEmpresa = ? AND T106Agno = ? AND T106CodTipoDoc = ? AND T106NumeroDoc = ?')->execute($clave);
             $bd->prepare('DELETE FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND T104NumeroDoc = ?')->execute($clave);

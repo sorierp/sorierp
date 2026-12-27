@@ -227,6 +227,7 @@ function expense_post(PDO $bd, string $company, string $year, string $type, stri
 
 function expense_unpost(PDO $bd, string $company, string $year, string $type, string $number): void
 {
+    money_reconciled_stop($bd, $company, $year, $type, $number);
     $key = [$company, $year, $type, $number];
     $bd->prepare('DELETE FROM T106MOVIMIENTO WHERE T106CodEmpresa = ? AND T106Agno = ? AND T106CodTipoDoc = ? AND T106NumeroDoc = ?')->execute($key);
     $bd->prepare('DELETE FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND T104NumeroDoc = ?')->execute($key);
@@ -654,8 +655,8 @@ function expense_banks(PDO $bd, string $year): array
     return $st->fetchAll();
 }
 
-// Remove the entry of a cancelled money document. The header stays, marked as cancelled, so its number is not used again.
-function money_entry_void(PDO $bd, string $company, string $year, string $type, string $number): void
+// An entry already reconciled with the bank cannot be removed
+function money_reconciled_stop(PDO $bd, string $company, string $year, string $type, string $number): void
 {
     $key = [$company, $year, $type, $number];
     $st = $bd->prepare('SELECT 1 FROM T106MOVIMIENTO WHERE T106CodEmpresa = ? AND T106Agno = ? AND T106CodTipoDoc = ? AND T106NumeroDoc = ? AND '
@@ -664,6 +665,13 @@ function money_entry_void(PDO $bd, string $company, string $year, string $type, 
     if ($st->fetchColumn()) {
         throw new DocError('El movimiento ya está conciliado con el banco. Quite la conciliación primero.');
     }
+}
+
+// Remove the entry of a cancelled money document. The header stays, marked as cancelled, so its number is not used again.
+function money_entry_void(PDO $bd, string $company, string $year, string $type, string $number): void
+{
+    money_reconciled_stop($bd, $company, $year, $type, $number);
+    $key = [$company, $year, $type, $number];
     $bd->prepare('DELETE FROM T106MOVIMIENTO WHERE T106CodEmpresa = ? AND T106Agno = ? AND T106CodTipoDoc = ? AND T106NumeroDoc = ?')->execute($key);
     $bd->prepare("UPDATE T104DOCUMENTO SET T104Anulado = 'S' WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND T104NumeroDoc = ?")->execute($key);
 }

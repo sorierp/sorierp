@@ -363,7 +363,7 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
     if (field($input['folio_hotel'] ?? '') !== '' && !perm('hotel', 'grabar')) {
         return ['error' => 'El usuario no puede facturar folios del hotel.'];
     }
-    $v = doc_validate($bd, $input, $company_id, 'facturas', $from_remission, !empty($pos['agreed']));
+    $v = doc_validate($bd, $input, $company_id, 'facturas', $from_remission, !empty($pos['agreed']), agreed_prices($bd, $input));
     if (isset($v['error'])) {
         return $v;
     }
@@ -582,7 +582,9 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
         }
         $st = $bd->prepare('SELECT COUNT(*) FROM T626ABONO WHERE T626CodEmpresa = ? AND T626Prefijo = ? AND T626NumFactura = ? AND ' . num_sql('T626Valor') . ' <> 0');
         $st->execute([$company_id, $doc_prefix, $num]);
-        if ((int) $st->fetchColumn() || (float) trim((string) $f['T604ValorPagado']) > (float) trim((string) $f['T604Retencion']) + (float) trim((string) $f['T604ReteIVA']) + (float) trim((string) $f['T604ReteICA'])) {
+        // Paid starts as the sum of the withholdings; rounded, so cents do not look like a payment
+        $withheld = (float) trim((string) $f['T604Retencion']) + (float) trim((string) $f['T604ReteIVA']) + (float) trim((string) $f['T604ReteICA']);
+        if ((int) $st->fetchColumn() || round((float) trim((string) $f['T604ValorPagado']), 2) > round($withheld, 2)) {
             $bd->rollBack();
             return ['error' => 'La factura tiene abonos y no se puede anular.'];
         }
@@ -724,6 +726,7 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
             throw new DocError('No se pudo identificar el asiento de la factura. La factura sigue activa.');
         }
         if ($matches) {
+            money_reconciled_stop($bd, $company_id, $year, (string) reset($matches), $num);
             $clave = [$company_id, $year, reset($matches), $num];
             $bd->prepare('DELETE FROM T106MOVIMIENTO WHERE T106CodEmpresa = ? AND T106Agno = ? AND T106CodTipoDoc = ? AND T106NumeroDoc = ?')->execute($clave);
             $bd->prepare('DELETE FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND T104NumeroDoc = ?')->execute($clave);

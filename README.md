@@ -112,7 +112,7 @@ etc/
 │   └── sori                            # respaldo mensual [0644 root:root]
 ├── apache2/
 │   ├── sites-available/
-│   │   └── sori.conf                   # sitio en 127.0.0.1:10600 [0644 root:root]
+│   │   └── sori.conf                   # sitio en el puerto 10600 [0644 root:root]
 │   └── sites-enabled/
 │       └── sori.conf                   # enlace a ../sites-available/sori.conf
 └── sori/                               # carpeta de configuración [0750 root:www-data]
@@ -153,7 +153,10 @@ var/
 
 > El instalador muestra una línea por cada hecho, con el mismo texto en `sorisetup.log`, junto al script. La contraseña del usuario de plataforma `admin` se muestra una sola vez.
 > Cada cliente migrado recibe su propio usuario, con el nombre del código del cliente, y su contraseña también se muestra una sola vez.
-> Abre `http://127.0.0.1:10600` e inicia sesión.
+> Abre `http://127.0.0.1:10600` en el servidor e inicia sesión.
+> Desde otro equipo de la red local, usa `http://IP-DEL-SERVIDOR:10600`.
+> Solo entran las redes privadas del servidor. Si hay varias, se excluye la que sale a internet. Si la red cambia, ejecuta `sudo bash sorisetup.sh --update`.
+> Dentro de la red local no hay HTTPS: las contraseñas y los datos viajan sin cifrar. El instalador no configura el cortafuegos.
 
 > **⚠️ ADVERTENCIA -- Datos de migración:** `--anonymize` reemplaza números de identificación, nombres, direcciones, teléfonos y correos de terceros, y deja en blanco las claves, tokens y licencias de la empresa. Los campos de texto libre, como las notas de factura, no se depuran. Sin `--anonymize`, los datos se copian tal cual, incluidos los números de identificación reales.
 
@@ -390,7 +393,7 @@ Compressing...
 
 ### Instalación
 
-<ul><li>No pregunta nada. Instala los paquetes que falten: <code>apache2</code>, <code>apache2-bin</code>, <code>apache2-data</code>, <code>apache2-doc</code>, <code>apache2-utils</code>, <code>libapache2-mod-php</code>, <code>php-cli</code>, <code>php-mysql</code>, <code>php-mbstring</code>, <code>mariadb-server</code>, <code>mariadb-client</code>, <code>mdbtools</code>, <code>curl</code>, <code>zip</code>, <code>unzip</code>, <code>cron</code>, <code>coreutils</code>, <code>findutils</code>, <code>util-linux</code>, <code>diffutils</code>, <code>grep</code>, <code>sed</code>, <code>openssl</code>, <code>iproute2</code> y <code>logrotate</code>. Si instala <code>apache2</code>, reinstala <code>apache2-doc</code> después.</li><li>Crea <code>/var/www/sori</code> para el código y <code>/etc/sori</code> para la configuración.</li><li>Agrega el sitio de Apache <code>sori.conf</code> con la dirección local <code>127.0.0.1:10600</code>. Se conservan los ajustes existentes de Apache y MariaDB, y se recarga Apache.</li><li>Crea la base <code>sori</code> y el usuario de base de datos <code>sori</code>, que puede leer y escribir datos pero no cambiar la estructura.</li><li>Crea el usuario de plataforma <code>admin</code>. Al reinstalar sobre bases conservadas, mantiene ese usuario y su contraseña. También añade a las bases de los clientes las tablas nuevas de SORI.</li><li>Se detiene si existe el usuario de base de datos <code>sori</code> sin la base <code>sori</code>.</li><li>Se detiene si el puerto está ocupado, si SORI ya está instalado o si hay otro servidor web instalado (<code>nginx</code>, <code>lighttpd</code> o <code>caddy</code>).</li></ul>
+<ul><li>No pregunta nada. Instala los paquetes que falten: <code>apache2</code>, <code>apache2-bin</code>, <code>apache2-data</code>, <code>apache2-doc</code>, <code>apache2-utils</code>, <code>libapache2-mod-php</code>, <code>php-cli</code>, <code>php-mysql</code>, <code>php-mbstring</code>, <code>mariadb-server</code>, <code>mariadb-client</code>, <code>mdbtools</code>, <code>curl</code>, <code>zip</code>, <code>unzip</code>, <code>cron</code>, <code>coreutils</code>, <code>findutils</code>, <code>util-linux</code>, <code>diffutils</code>, <code>grep</code>, <code>sed</code>, <code>openssl</code>, <code>iproute2</code> y <code>logrotate</code>. Si instala <code>apache2</code>, reinstala <code>apache2-doc</code> después.</li><li>Crea <code>/var/www/sori</code> para el código y <code>/etc/sori</code> para la configuración.</li><li>Agrega el sitio de Apache <code>sori.conf</code> en el puerto <code>10600</code>, para el propio servidor y la red local. Se conservan los ajustes existentes de Apache y MariaDB, y se recarga Apache.</li><li>Crea la base <code>sori</code> y el usuario de base de datos <code>sori</code>, que puede leer y escribir datos pero no cambiar la estructura.</li><li>Crea el usuario de plataforma <code>admin</code>. Al reinstalar sobre bases conservadas, mantiene ese usuario y su contraseña. También añade a las bases de los clientes las tablas nuevas de SORI.</li><li>Se detiene si existe el usuario de base de datos <code>sori</code> sin la base <code>sori</code>.</li><li>Se detiene si el puerto está ocupado, si SORI ya está instalado o si hay otro servidor web instalado (<code>nginx</code>, <code>lighttpd</code> o <code>caddy</code>).</li></ul>
 
 ### Actualización y desinstalación
 

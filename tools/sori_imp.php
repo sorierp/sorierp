@@ -690,6 +690,8 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
         $pdo->beginTransaction();
         $batch = [];
         $keys = [];
+        // Invoices that still hold the merchandise of a delivery note: cancelled ones release it
+        $billed = [];
         foreach (dbf_rows(find_ci($datos, 'VENTAS.DBF')) as $r) {
             $prefix = $r['prfcod'];
             $number = (string) (int) $r['vtanum'];
@@ -725,6 +727,9 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
                 'T604PorcReteIVA' => '0', 'T604ReteIVA' => '0', 'T604PorcReteICA' => '0', 'T604ReteICA' => '0', 'T604ValorPagado' => $texts['T604Retencion'], 'T604Moneda' => 'COP',
             ]);
             $batch[] = array_values($row);
+            if (!$cancelled) {
+                $billed[$key] = true;
+            }
             $sales['invoices']++;
             $sales['cancelled'] += $cancelled ? 1 : 0;
             $sales['credit'] += $credit ? 1 : 0;
@@ -1085,7 +1090,7 @@ function load_agil(PDO $pdo, string $dir, ?string $datos): void
     if ($datos !== null && find_ci($datos, 'COTIREMI.DBF') !== null && find_ci($datos, 'COTREMDET.DBF') !== null) {
         $links = [];
         foreach (dbf_rows(find_ci($datos, 'VENTASDET.DBF')) as $r) {
-            if (($r['movtip'] ?? '') === 'REM' && (int) $r['movnum'] > 0) {
+            if (($r['movtip'] ?? '') === 'REM' && (int) $r['movnum'] > 0 && isset($billed[$r['prfcod'] . '|' . $r['vtanum']])) {
                 $lk = (int) $r['movnum'] . '|' . (int) $r['movcns'];
                 $inv = $r['prfcod'] . '|' . (string) (int) $r['vtanum'];
                 $links[$lk][$inv] = ($links[$lk][$inv] ?? 0) + money($r['vtacant']);

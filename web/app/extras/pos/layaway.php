@@ -280,7 +280,7 @@ function pos_layaway_finish(PDO $bd, string $user, string $number): array
     foreach ($layaway['lineas'] as $line) {
         $input['articulo'][] = $line['Concepto'];
         $input['cantidad'][] = (string) (float) $line['Cantidad'];
-        $input['valor'][] = num_legacy((float) $line['Precio'], 2);
+        $input['valor'][] = num_legacy((float) $line['Precio'], 4);
         $input['descuento'][] = num_legacy((float) $line['Descuento'], 2);
         $input['lista'][] = $line['Lista'];
         $input['bodega'][] = $line['Bodega'];

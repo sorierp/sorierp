@@ -50,24 +50,32 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
             return ['error' => "El texto $k supera los $max caracteres."];
         }
     }
+    $invoice_flag = ($input['facturar'] ?? '') === 'S' ? 'S' : 'N';
     $lines = [];
+    $prices = [];
+    $quantities = [];
     $total = 0.0;
     foreach ((array) ($input['concepto'] ?? []) as $i => $concept) {
         $concept = field($concept);
         if ($concept === '') {
             continue;
         }
+        if ($invoice_flag === 'S' && count($lines) >= DOCUMENT_MAX_LINES) {
+            return ['error' => 'La factura admite hasta ' . DOCUMENT_MAX_LINES . ' ítems.'];
+        }
         $quantity = decimal_pos($input['cantidad'][$i] ?? '', exact: true);
-        $value = money_pos($input['valor'][$i] ?? '', true);
+        $typed = field($input['valor'][$i] ?? '');
+        $value = money_pos($typed, true);
         $discount = money_pos($input['descuento'][$i] ?? '0', true);
-        if ($quantity === null || $value === null || $discount === null) {
+        if ($quantity === null || ($value === null && !is_numeric($typed)) || $discount === null) {
             return ['error' => "Revise cantidad, valor y descuento del concepto $concept."];
         }
         if (strlen(num_legacy($quantity, 2)) > 5) {
             return ['error' => "La cantidad del concepto $concept admite hasta 5 caracteres, por ejemplo 99.99 o 12345."];
         }
         // The invoice takes the list price of an item that does not allow changing it
-        $st = $bd->prepare("SELECT c.T603Codigo AS codigo, c.T603ActivaValor AS libre, l.T630Valor AS valor FROM T603CONCEPTO c
+        $st = $bd->prepare("SELECT c.T603Codigo AS codigo, c.T603ActivaValor AS libre, c.T603ActivaDescuento AS descuento_libre,
+                c.T603Imprimir <> 'N' AS activo, l.T630Valor AS valor FROM T603CONCEPTO c
             LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
             WHERE c.T603CodEmpresa = ? AND c.T603Codigo = ? LIMIT 1");
         $st->execute([doc_line_options($bd)['lista_predeterminada'], $company_id, $concept]);
@@ -76,30 +84,58 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
             return ['error' => "El concepto $concept no existe."];
         }
         $concept = $item['codigo'];
-        if ($item['libre'] !== 'S' && abs($value - (float) $item['valor']) > 0.005) {
+        // The list price sent back unchanged is not typed text, even with 3 decimals
+        $list_price = round((float) $item['valor'], 4);
+        if (is_numeric($typed) && round((float) $typed, 4) === $list_price) {
+            $value = $list_price;
+        } elseif ($value === null) {
+            return ['error' => "Revise cantidad, valor y descuento del concepto $concept."];
+        }
+        $value = round($value, 2);
+        if ($item['libre'] !== 'S' && $value !== round($list_price, 2)) {
             return ['error' => "El concepto $concept no permite cambiar el valor: su precio es " . num_format((float) $item['valor'], 2) . '.'];
         }
-        if ($discount > round($quantity * $value, 2)) {
+        if ($invoice_flag === 'S') {
+            if (!(int) $item['activo']) {
+                return ['error' => "El concepto $concept está inactivo y no se puede facturar."];
+            }
+            if ($item['libre'] !== 'S' && $value === 0.0) {
+                return ['error' => "El concepto $concept necesita un precio mayor que cero para facturar."];
+            }
+            if ($discount > 0.0 && $item['descuento_libre'] !== 'S') {
+                return ['error' => "El concepto $concept no permite descuento."];
+            }
+            if (isset($prices[$concept]) && $prices[$concept] !== $value) {
+                return ['error' => "El concepto $concept está repetido con precios distintos y no se puede facturar."];
+            }
+            $prices[$concept] = $value;
+            $quantities[$concept] = round(($quantities[$concept] ?? 0.0) + $quantity, 2);
+            if (strlen(num_legacy($quantities[$concept], 2)) > 5) {
+                return ['error' => "La cantidad acumulada del concepto $concept supera los 5 caracteres de la factura."];
+            }
+        }
+        $gross = round($quantity * $value, 4);
+        if ($discount > $gross) {
             return ['error' => "El descuento del concepto $concept supera su valor."];
         }
         $remark = field($input['observacion'][$i] ?? '');
         if (text_len($remark) > 250) {
             return ['error' => 'Una observación supera los 250 caracteres.'];
         }
-        $total += round($quantity * $value - $discount, 2);
+        $total += $gross - $discount;
         $lines[] = [$concept, $quantity, $value, $discount, $remark];
     }
     if (!$lines) {
         return ['error' => 'Agregue al menos un concepto.'];
     }
-    if (round($total, 2) > MONEY_MAX) {
+    $total = round($total + HALF_CENT, 2);
+    if ($total > MONEY_MAX) {
         return ['error' => 'El total del documento supera ' . MONEY_LIMIT . '.'];
     }
     $technician = svctech_choose($bd, $number, $c('tecnico'), $c('porcentaje_tecnico'));
     if (is_string($technician)) {
         return ['error' => $technician];
     }
-    $invoice_flag = ($input['facturar'] ?? '') === 'S' ? 'S' : 'N';
     $delivered = ($input['entregado'] ?? '') === 'S' ? 'S' : 'N';
 
     $kept = [];
@@ -134,7 +170,8 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
             ->execute([$c('fecha'), $c('tercero'), $c('vendedor'), $c('responsable'), $c('proyecto'), $c('detalle'),
                 $c('placa'), $c('marca'), $c('modelo'), $invoice_flag, $delivered, num_legacy($total, 2), num_legacy($total, 2), $company_id, $number]);
         foreach ($lines as $i => [$concept, $quantity, $value, $discount, $remark]) {
-            $row = array_merge(array_shift($kept[$concept]) ?? ['T647ListaValor' => '1'], [
+            $old = isset($kept[$concept]) ? array_shift($kept[$concept]) : null;
+            $row = array_merge($old ?? ['T647ListaValor' => '1'], [
                 'T647CodEmpresa' => $company_id, 'T647OrdenTrabajo' => $number, 'T647Consecutivo' => (string) ($i + 1), 'T647CodConcepto' => $concept,
                 'T647Cantidad' => num_legacy($quantity, 2), 'T647Valor' => num_legacy($value, 2), 'T647Descuento' => num_legacy($discount, 2), 'T647Observacion' => $remark,
             ]);
