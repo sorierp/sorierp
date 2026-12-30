@@ -9,6 +9,7 @@ $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[
     <?php if ($error): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
     <p class="dim"><?= e('Sirve para consignaciones, retiros y la reposición de la caja menor: sale de la cuenta de origen y entra a la de destino.') ?></p>
     <form method="post" action="/modulo/conciliacion/traslado"><input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+        <input type="hidden" name="solicitud" value="<?= e(charge_request_token(field($prior['solicitud'] ?? ''))) ?>">
         <div class="form-grid">
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
             <label><?= e('Tipo de comprobante') ?><select name="tipo"><?php foreach ($types as $t): ?><option value="<?= e((string) $t['codigo']) ?>"<?= $v('tipo') === (string) $t['codigo'] ? ' selected' : '' ?>><?= e($t['codigo'] . ' ' . $t['nombre']) ?></option><?php endforeach; ?></select></label>

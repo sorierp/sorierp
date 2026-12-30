@@ -45,10 +45,12 @@ if ($remaining) {
                     </ul>
                 </section>
             <?php endforeach; ?>
+            <?php if (perm('consultador')): ?>
             <section class="report-group">
                 <h3><?= e('Consultas personalizadas') ?></h3>
                 <ul><li><a href="/consultador"><?= e('Consultador') ?></a></li></ul>
             </section>
+            <?php endif; ?>
             <p data-filter-empty role="status" hidden><?= e('No se encontraron informes.') ?></p>
         </nav>
     </details>

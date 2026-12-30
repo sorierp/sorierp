@@ -28,8 +28,8 @@ $money = static fn(float $n): string => num_format($n, 2);
         </form>
     <?php endif; ?>
     <?php if ($preview['accounts']): ?>
-    <table class="table"><thead><tr><th><?= e('Cuenta') ?></th><th><?= e('Saldo (débito menos crédito)') ?></th></tr></thead><tbody>
+    <div class="table-wrap"><table class="content-table"><thead><tr><th><?= e('Cuenta') ?></th><th><?= e('Saldo (débito menos crédito)') ?></th></tr></thead><tbody>
         <?php foreach ($preview['accounts'] as $cta => $net): ?><tr><td><?= e((string) $cta) ?></td><td class="num"><?= e($money($net)) ?></td></tr><?php endforeach; ?>
-    </tbody></table>
+    </tbody></table></div>
     <?php endif; ?>
 </div>

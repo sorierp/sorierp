@@ -53,6 +53,10 @@ $who = user();
     }
     ?>
     <?= $content ?>
+    <?php if (!empty($_SESSION['formulario'])): ?>
+        <div id="formulario-rechazado" hidden data-formulario="<?= e((string) json_encode($_SESSION['formulario'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)) ?>"></div>
+        <?php unset($_SESSION['formulario']); ?>
+    <?php endif; ?>
 
     <div class="sori-footer">Sori ERP by <a href="https://www.maravento.com" target="_blank" rel="noopener">maravento.com</a></div>
 </div>

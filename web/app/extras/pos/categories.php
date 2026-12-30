@@ -14,7 +14,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         <button type="submit" class="btn-principal"><?= e('Crear') ?></button>
     </form>
     <?php endif; ?>
-    <table class="lines">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Categoría') ?></th><th class="num"><?= e('Productos') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($categories as $c): ?>
@@ -29,7 +29,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
             </tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
     <?php if ($writes && $categories): ?>
     <h3><?= e('Agregar un producto') ?></h3>
     <form method="post" action="/pos/categorias" class="form-grid"><?= $token ?>

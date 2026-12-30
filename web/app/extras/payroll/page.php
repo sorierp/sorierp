@@ -31,7 +31,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
         <button class="btn-small"><?= e('Crear los períodos del año') ?></button>
     </form>
     <?php endif; ?>
-    <table class="table">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Código') ?></th><th><?= e('Nombre') ?></th><th><?= e('Desde') ?></th><th><?= e('Hasta') ?></th><th><?= e('Periódico') ?></th><th><?= e('Bloqueado') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($periods as $p): ?>
@@ -41,7 +41,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
                 <?php if ($writes): ?> <a class="btn-small" href="/nomina/periodo?c=<?= e(urlencode(trim($p['T138Codigo']))) ?>"><?= e('Editar') ?></a><?php endif; ?></td></tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
     <?php if (!$periods): ?><p><?= e('Aún no hay períodos.') ?></p><?php endif; ?>
 
 <?php elseif ($screen === 'periodo'): ?>
@@ -65,7 +65,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
 <?php elseif ($screen === 'conceptos'): ?>
     <h2><?= e('Conceptos de nómina') ?></h2>
     <?php if ($writes): ?><p><a class="btn-principal" href="/nomina/concepto"><i class="fas fa-plus"></i> <?= e('Nuevo concepto') ?></a></p><?php endif; ?>
-    <table class="table">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Código') ?></th><th><?= e('Nombre') ?></th><th><?= e('Tipo') ?></th><th><?= e('Naturaleza') ?></th><th><?= e('Valor o fórmula') ?></th><th><?= e('Beneficiario') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($concepts as $c): $es_f = trim($c['T137Tipo']) === '1'; ?>
@@ -77,7 +77,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
                     <a class="btn-small" href="/nomina/contable?c=<?= e(urlencode(trim($c['T137Codigo']))) ?>"><?= e('Contabilidad') ?></a><?php endif; ?></td></tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
     <?php if (!$concepts): ?><p><?= e('Aún no hay conceptos.') ?></p><?php endif; ?>
 
 <?php elseif ($screen === 'concepto'): ?>
@@ -113,7 +113,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
 <?php elseif ($screen === 'funcionarios'): ?>
     <h2><?= e('Funcionarios de nómina') ?></h2>
     <?php if ($writes): ?><p><a class="btn-principal" href="/nomina/funcionario"><i class="fas fa-plus"></i> <?= e('Nuevo funcionario') ?></a></p><?php endif; ?>
-    <table class="table">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Documento') ?></th><th><?= e('Nombre') ?></th><th><?= e('Asignación básica') ?></th><th><?= e('Ingreso') ?></th><th><?= e('Activo') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($staff as $f): ?>
@@ -123,7 +123,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
                 <?php if ($writes): ?> <a class="btn-small" href="/nomina/funcionario?n=<?= e(urlencode(trim($f['T136Nit']))) ?>"><?= e('Editar') ?></a><?php endif; ?></td></tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
     <?php if (!$staff): ?><p><?= e('Aún no hay funcionarios.') ?></p><?php endif; ?>
 
 <?php elseif ($screen === 'funcionario'): ?>
@@ -151,7 +151,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
 <?php elseif ($screen === 'fijos'): ?>
     <h2><?= e('Configuración fija del funcionario ' . $tax_id) ?></h2>
     <p class="dim"><?= e('El valor se liquida en todos los períodos periódicos. Una novedad del período lo reemplaza.') ?></p>
-    <table class="table">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Concepto') ?></th><th><?= e('Valor') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($fixed as $f): ?>
@@ -159,7 +159,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
                 <td><?php if ($writes): ?><form method="post" action="/nomina/fijos"><?= $token ?><input type="hidden" name="nit" value="<?= e($tax_id) ?>"><input type="hidden" name="concepto" value="<?= e(trim($f['codigo'])) ?>"><input type="hidden" name="accion" value="quitar"><button class="btn-small"><?= e('Quitar') ?></button></form><?php endif; ?></td></tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
     <?php if (!$fixed): ?><p><?= e('Sin configuración fija.') ?></p><?php endif; ?>
     <?php if ($writes): ?>
     <form method="post" action="/nomina/fijos"><?= $token ?><input type="hidden" name="nit" value="<?= e($tax_id) ?>"><input type="hidden" name="accion" value="grabar">
@@ -180,7 +180,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
     </form>
     <?php if ($period): ?>
     <p class="dim"><?= e('Solo para ese período. Reemplaza la configuración fija y el valor del concepto. Después de cambiarlas, vuelva a liquidar.') ?></p>
-    <table class="table">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Funcionario') ?></th><th><?= e('Concepto') ?></th><th><?= e('Valor') ?></th><th><?= e('Observación') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($novelties as $n): ?>
@@ -188,7 +188,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
                 <td><?php if ($writes): ?><form method="post" action="/nomina/novedades"><?= $token ?><input type="hidden" name="p" value="<?= e(trim($period['T138Codigo'])) ?>"><input type="hidden" name="nit" value="<?= e(trim($n['nit'])) ?>"><input type="hidden" name="concepto" value="<?= e(trim($n['codigo'])) ?>"><input type="hidden" name="accion" value="quitar"><button class="btn-small"><?= e('Quitar') ?></button></form><?php endif; ?></td></tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
     <?php if (!$novelties): ?><p><?= e('Sin novedades en este período.') ?></p><?php endif; ?>
     <?php if ($writes): ?>
     <form method="post" action="/nomina/novedades"><?= $token ?><input type="hidden" name="p" value="<?= e(trim($period['T138Codigo'])) ?>"><input type="hidden" name="accion" value="grabar">
@@ -207,6 +207,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
     <h2><?= e('Vales de anticipo') ?></h2>
     <?php if ($writes): ?>
     <form method="post" action="/nomina/vales"><?= $token ?><input type="hidden" name="accion" value="grabar">
+        <input type="hidden" name="solicitud" value="<?= e(charge_request_token()) ?>">
         <div class="form-grid">
             <label><?= e('Funcionario') ?><select name="nit" required><option value=""><?= e('Elija el funcionario') ?></option><?php foreach ($staff as $f): ?><option value="<?= e(trim($f['T136Nit'])) ?>"><?= e(trim($f['T136Nit']) . ' · ' . $f['nombre']) ?></option><?php endforeach; ?></select></label>
             <label><?= e('Período en que se descuenta') ?><select name="p" required><option value=""><?= e('Elija el período') ?></option><?php foreach ($periods as $p): ?><option value="<?= e(trim($p['T138Codigo'])) ?>"><?= e(trim($p['T138Codigo']) . ' · ' . trim($p['T138Nombre'])) ?></option><?php endforeach; ?></select></label>
@@ -216,7 +217,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
         <button class="btn-small"><i class="fas fa-save"></i> <?= e('Guardar vale') ?></button>
     </form>
     <?php endif; ?>
-    <table class="table">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Vale') ?></th><th><?= e('Fecha') ?></th><th><?= e('Funcionario') ?></th><th><?= e('Período') ?></th><th><?= e('Motivo') ?></th><th><?= e('Valor') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($vouchers as $v): $gone = $v['Anulado'] === 'S'; ?>
@@ -227,7 +228,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
                 <?php endif; ?></td></tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
     <?php if (!$vouchers): ?><p><?= e('Sin vales.') ?></p><?php endif; ?>
     <?php if ($writes): ?>
     <h3><?= e('Configuración de los vales') ?></h3>
@@ -263,7 +264,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
             <button class="btn-small"><?= e('Contabilizar') ?></button>
         </form>
         <?php endif; ?>
-        <table class="table">
+        <div class="table-wrap"><table class="content-table">
             <thead><tr><th><?= e('Documento') ?></th><th><?= e('Funcionario') ?></th><th><?= e('Devengado') ?></th><th><?= e('Deducido') ?></th><th><?= e('Neto a pagar') ?></th><th></th></tr></thead>
             <tbody>
             <?php foreach ($summary as $r): ?>
@@ -272,7 +273,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
                     <td><?php if ($can_print): ?><a class="btn-small" target="_blank" href="/nomina/desprendible?<?= e(http_build_query(['p' => trim($period['T138Codigo']), 'n' => $r['nit']])) ?>"><?= e('Desprendible') ?></a><?php endif; ?></td></tr>
             <?php endforeach; ?>
             </tbody>
-        </table>
+        </table></div>
         <?php if (!$summary): ?><p><?= e('Este período aún no se ha liquidado.') ?></p><?php endif; ?>
     <?php endif; ?>
 
@@ -293,7 +294,7 @@ $natures = ['D' => 'Devengado (suma)', 'X' => 'Deducido (resta)', 'O' => 'Otro (
             $tax_ids[$key] = $label;
         }
         $blank = ['id' => '', 'side' => 'debito', 'account' => '', 'tax_id' => '', 'points' => 0];
-        $rows = $accounts['rows'] ?: [array_replace($blank, ['points' => 10000]), array_replace($blank, ['side' => 'credito', 'points' => 10000])];
+        $rows = $typed_rows ?? $accounts['rows'] ?: [array_replace($blank, ['points' => 10000]), array_replace($blank, ['side' => 'credito', 'points' => 10000])];
         $print_row = static function (array $row, string|int $index) use ($tax_ids): void {
             $name = 'partidas[' . $index . ']';
         ?>

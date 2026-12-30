@@ -295,6 +295,7 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
             $bd->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         }
         $bd->beginTransaction();
+        periods_lock($bd, $company_id);
         $bonus_payments = bonus_payment_codes_sql();
         $st = $bd->prepare("SELECT T604CUFE, T604Vendedor, T604Retencion, T604ReteIVA, T604ReteICA, T604Total, T604Fecha,
             T604CodTercero, T604CodFormaPago, T604TotalFormaPago1, T604TotalFormaPago2, T604NumAbono1, T604NumAbono2,
@@ -475,6 +476,7 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
         }
 
         // Number: the next of the type, after the type counter and the highest document
+        charge_request_once($bd, field($input['solicitud'] ?? ''));
         $num = number_bytype($bd, $company_id, '6');
         $year = $d->format('Y');
         $due = $bonus_refund === null ? $d->modify('+' . (int) $payment_row['T616DiasInc'] . ' days')->format('d/m/Y') : $date;
@@ -550,7 +552,11 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
             $balance = ['bono' => $balance_bonus, 'cuenta' => $account];
             $notice = 'La devolución quedó registrada. Se creó el bono ' . $balance_bonus . ' por ' . num_format($value, 2) . ' a favor de ' . $f['nombre'] . '.';
         }
-        if ($online) {
+        // A sale saved with no entry is returned with no entry
+        if ($online && $bonus_refund === null && $balance === null
+            && !posting_setup($bd, $company_id, $document_date === false ? $year : $document_date->format('Y'), '0', $doc_prefix, array_column($lines, 'codigo_articulo'))) {
+            $notice = 'La devolución se guardó sin asiento: el prefijo de la factura no tiene configuración contable para estos artículos.';
+        } elseif ($online) {
             creditnote_post($bd, $company_id, $doc_prefix, $f, $lines, $num, $payment, $payment_row['T616Cartera'] === 'S', $d, $return_total, $bonus_refund, $balance,
                 ['T620ReteRenta' => $withheld['renta'], 'T620ReteIVA' => $withheld['iva'], 'T620ReteICA' => $withheld['ica']]);
         }
@@ -587,7 +593,18 @@ function stock_in(PDO $bd, string $company_id, array $lines): void
     stock_move($bd, $company_id, $lines, 'in');
 }
 
-// After goods leave by undoing a purchase: the average is what the remaining stock is worth, per unit.
+// Units and value of an item in the other warehouses. A warehouse without units or without value does not count.
+function stock_elsewhere(PDO $bd, string $company_id, string $item, string $center): array
+{
+    $st = $bd->prepare('SELECT ' . num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida') . ' AS quantity, '
+        . num_sql('T637TotalEntrada') . ' - ' . num_sql('T637TotalSalida') . ' AS amount
+        FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro <> ? FOR UPDATE');
+    $st->execute([$company_id, $item, $center]);
+    $rows = array_filter($st->fetchAll(), static fn(array $r): bool => round((float) $r['quantity'], 4) > 0 && (float) $r['amount'] > 0);
+    return ['quantity' => (float) array_sum(array_column($rows, 'quantity')), 'amount' => (float) array_sum(array_column($rows, 'amount'))];
+}
+
+// After goods leave by undoing a purchase: the average is what the remaining stock of all warehouses is worth, per unit.
 // With no stock or no value left, the previous average stays.
 function exit_average(PDO $bd, string $company_id, array $lines): void
 {
@@ -596,16 +613,20 @@ function exit_average(PDO $bd, string $company_id, array $lines): void
         FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE');
     $save = $bd->prepare('UPDATE T603CONCEPTO SET T603CostoPromedio = ? WHERE T603CodEmpresa = ? AND T603Codigo = ?');
     foreach ($lines as $l) {
-        $totals->execute([$company_id, $l['codigo_articulo'], $l['bodega'] === '' ? '00' : $l['bodega']]);
+        $center = $l['bodega'] === '' ? '00' : $l['bodega'];
+        $totals->execute([$company_id, $l['codigo_articulo'], $center]);
         $r = $totals->fetch();
-        if ($r && round((float) $r['quantity'], 4) > 0 && (float) $r['amount'] > 0) {
-            $save->execute([num_legacy(round((float) $r['amount'] / (float) $r['quantity'], 2), 2), $company_id, $l['codigo_articulo']]);
+        $others = stock_elsewhere($bd, $company_id, $l['codigo_articulo'], $center);
+        $quantity = max(0.0, (float) ($r['quantity'] ?? 0)) + $others['quantity'];
+        $amount = max(0.0, (float) ($r['amount'] ?? 0)) + $others['amount'];
+        if (round($quantity, 4) > 0 && $amount > 0) {
+            $save->execute([num_legacy(round($amount / $quantity, 2), 2), $company_id, $l['codigo_articulo']]);
         }
     }
 }
 
-// Average cost of an item after its entry is in the totals; null keeps the current one.
-// With no stock before the entry, the entry sets the cost and also the value of what is left.
+// Average cost of an item in all its warehouses after its entry is in the totals; null keeps the current one.
+// With no stock in the warehouse before the entry, the entry sets the value of what is left there.
 function entry_average(PDO $bd, string $company_id, array $lines, array $line): ?float
 {
     $entered = 0.0;
@@ -626,13 +647,15 @@ function entry_average(PDO $bd, string $company_id, array $lines, array $line): 
         return null;
     }
     $quantity = (float) $totals['quantity'];
+    $others = stock_elsewhere($bd, $company_id, $line['codigo_articulo'], $line['bodega']);
     if (round($quantity - $entered, 4) > 0) {
-        return round((float) $totals['amount'] / $quantity, 2);
+        return round(((float) $totals['amount'] + $others['amount']) / ($quantity + $others['quantity']), 2);
     }
     $cost = $entered_value / $entered;
     if (round($quantity, 4) > 0) {
         $bd->prepare('UPDATE T637TOTALES SET T637TotalEntrada = ? WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?')
             ->execute([num_legacy((float) $totals['out_amount'] + $quantity * $cost, 4), ...$key]);
+        return round(($quantity * $cost + $others['amount']) / ($quantity + $others['quantity']), 2);
     }
-    return round($cost, 2);
+    return $others['quantity'] > 0 ? null : round($cost, 2);
 }

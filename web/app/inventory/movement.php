@@ -348,7 +348,7 @@ function count_items(PDO $bd, string $warehouse, string $prefix): array
 }
 
 // Apply a physical count: what was counted above the stock enters as an adjustment (at the average cost) and what was counted below leaves as a write-off.
-// Input: bodega, tercero, fecha and conteo[code] = counted quantity (empty = not counted). Returns ['ok' => text] or ['error' => text].
+// Input: bodega, tercero, fecha, conteo[code] = counted quantity (empty = not counted) and sistema[code] = stock shown. Returns ['ok' => text] or ['error' => text].
 function count_apply(PDO $bd, string $typed_by, array $input): array
 {
     $company_id = company_code($bd);
@@ -385,6 +385,12 @@ function count_apply(PDO $bd, string $typed_by, array $input): array
         $system = $stock->fetchColumn();
         if ($system === false) {
             return ['error' => 'El código ' . field((string) $code) . ' no tiene existencias registradas en la bodega.'];
+        }
+        // The count is of the stock on screen: with a sale or an entry in between, the difference would be wrong
+        $shown = field($input['sistema'][$code] ?? '');
+        if ($shown !== '' && round((float) $shown - (float) $system, 4) != 0.0) {
+            return ['error' => 'Las existencias del código ' . field((string) $code) . ' cambiaron de ' . $shown . ' a ' . num_legacy((float) $system, 4)
+                . ' mientras contaba. No se aplicó nada. Revise su conteo y aplique de nuevo.'];
         }
         $difference = round($counted - (float) $system, 4);
         if ($difference > 0) {

@@ -36,7 +36,7 @@ if ($invoice) {
             <tr><th><?= e('Fecha de vencimiento') ?></th><td><?= e($invoice['vencimiento']) ?></td></tr>
             <tr><th><?= e('Forma de pago') ?></th><td><?= e(trim((string) $invoice['pago'])) ?></td></tr>
             <tr><th><?= e('Total') ?></th><td><?= e(value_format((string) $invoice['total'], 'dinero')) ?></td></tr>
-            <tr><th><?= e('Pagado') ?></th><td><?= e(value_format(trim((string) $invoice['pagado']), 'dinero')) ?></td></tr>
+            <tr><th><?= e('Aplicado a la deuda') ?></th><td><?= e(value_format((string) $invoice['pagado_cartera'], 'dinero')) ?></td></tr>
             <tr><th><?= e('Saldo') ?></th><td><strong><?= e(value_format((string) $invoice['balance'], 'dinero')) ?></strong></td></tr>
         </table>
         </div>
@@ -46,6 +46,7 @@ if ($invoice) {
         <?php else: ?>
         <form method="post" action="/modulo/cobros/nuevo">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+            <input type="hidden" name="solicitud" value="<?= e(charge_request_token(field($o['solicitud'] ?? ''))) ?>">
             <input type="hidden" name="prefijo" value="<?= e($invoice['prefijo']) ?>">
             <input type="hidden" name="numero" value="<?= e($invoice['numero']) ?>">
             <?php if ($refund): ?>

@@ -15,7 +15,8 @@ const PERMS_ONLY = ['precio' => 'pos', 'descuento' => 'pos'];
 const LEGACY_PERMS = ['1' => 'consultar', '2' => 'grabar', '3' => 'borrar', '4' => 'imprimir', '41' => 'reimprimir', '26' => 'anular', '43' => 'bodega', '44' => 'lista'];
 const LEGACY_MODULES = ['12' => ['terceros'], '603' => ['productos'], '604' => ['facturas'], '6041' => ['facturas'], '6042' => ['facturas'], '6111' => ['facturas'],
     '611' => ['compras', 'inventario'], '626' => ['cobros'], '628' => ['pagos'], '633' => ['traslados'], '709' => ['bonos'], '132' => ['recaudos'],
-    '104' => ['contabilidad'], '125' => ['contabilidad'], '129' => ['pagos'], '995' => ['informes'], '997' => ['informes']];
+    '104' => ['contabilidad'], '125' => ['gastos'], '129' => ['gastos'],
+    '10' => ['empresa'], '49' => ['calendario'], '115' => ['conciliacion'], '140' => ['nomina'], '629' => ['resoluciones'], '664' => ['certificados'], '998' => ['depreciacion'], '995' => ['informes'], '997' => ['informes']];
 
 // Modules that get permissions: the application ones, the reports and the query builder
 function perm_modules(array $modules): array

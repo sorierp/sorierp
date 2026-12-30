@@ -87,7 +87,7 @@ function svctech_assign(PDO $bd, string $number, ?string $tax_id, ?float $percen
 }
 
 // Report: what each technician earned, by invoice date. The base is what the invoice billed for services,
-// after discounts and before VAT, less what was returned. A cancelled invoice frees its order, so it leaves the report.
+// after discounts and before VAT, less what was returned when the agreement deducts returns. A cancelled invoice frees its order, so it leaves the report.
 function svctech_report(PDO $bd, string $from, string $to, string $tax_id): array
 {
     $company_id = company_code($bd);
@@ -98,7 +98,7 @@ function svctech_report(PDO $bd, string $from, string $to, string $tax_id): arra
           AND TRIM(rl.T605CodConcepto) = TRIM(m.T612CodArticulo) LIMIT 1), 0)';
     $date = date_sql('f.T604Fecha');
     $st = $bd->prepare("SELECT o.Nit AS nit, " . contact_name('t') . " AS nombre, o.Orden AS orden, CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura) AS factura,
-            f.T604Fecha AS fecha, o.Porcentaje AS porcentaje,
+            f.T604Fecha AS fecha, o.Porcentaje AS porcentaje, o.Descuenta AS descuenta,
             (SELECT COALESCE(SUM($net - " . num_sql('l.T605Descuento') . "), 0) FROM T605FACTURADETALLE l
                 WHERE l.T605CodEmpresa = o.Empresa AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura AND " . $service('l.T605CodConcepto') . ") AS facturado,
             (SELECT COALESCE(SUM(" . num_sql('m.T612Cantidad') . " * $returned - " . num_sql('m.T612ValorDescuento') . "), 0) FROM T611DOCUMENTO h JOIN T612MOVIMIENTO m ON m.T612CodEmpresa = h.T611CodEmpresa
@@ -121,7 +121,7 @@ function svctech_report(PDO $bd, string $from, string $to, string $tax_id): arra
         $name = $nit . ' · ' . $orders[0]['nombre'];
         $base_total = $earned_total = 0.0;
         foreach ($orders as $r) {
-            $base = round((float) $r['facturado'] - (float) $r['devuelto'], 2);
+            $base = round((float) $r['facturado'] - ($r['descuenta'] === 'S' ? (float) $r['devuelto'] : 0.0), 2);
             $earned = round($base * (float) $r['porcentaje'] / 100, 2);
             $base_total += $base;
             $earned_total += $earned;
@@ -130,5 +130,5 @@ function svctech_report(PDO $bd, string $from, string $to, string $tax_id): arra
         $rows[] = ['Total ' . $name, '', '', '', $base_total, null, $earned_total];
     }
     return ['columnas' => [['Técnico'], ['Orden'], ['Factura'], ['Fecha', 'fecha'], ['Servicios sin IVA', 'numero'], ['%', 'numero'], ['Ganado', 'numero']],
-        'filas' => $rows, 'nota' => 'Órdenes con factura vigente, por fecha de factura. Base: líneas de tipo Servicio, con descuentos aplicados, sin IVA y sin lo devuelto.'];
+        'filas' => $rows, 'nota' => 'Órdenes con factura vigente, por fecha de factura. Base: líneas de tipo Servicio, con descuentos aplicados, sin IVA. Lo devuelto se resta solo si el acuerdo descuenta devoluciones.'];
 }

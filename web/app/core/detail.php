@@ -144,7 +144,8 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $
         <p><a class="btn-small"<?= $print_shortcut ? ' aria-keyshortcuts="F8"' : '' ?> href="<?= e($print_link['ruta'] . '?' . http_build_query(['k0' => $vals[0] ?? '', 'k1' => $vals[1] ?? '', 'k2' => $vals[2] ?? ''])) ?>"><i class="fas fa-print"></i> <?= e($print_link['texto']) ?></a></p>
     <?php endif; ?>
 
-    <?php $edit_link = $screen['editar_cfg'] ?? null; if ($edit_link && perm($module['id'], 'grabar')): ?>
+    <?php $edit_link = $screen['editar_cfg'] ?? null; if ($edit_link && perm($module['id'], 'grabar')
+        && !($module['id'] === 'ordenes_trabajo' && svcorder_closed($row))): ?>
         <p><a class="btn-small" href="<?= e($edit_link['ruta'] . '?' . http_build_query(array_combine(array_map(static fn($i) => "k$i", array_keys($pk)), array_map(static fn($i) => $vals[$i] ?? '', array_keys($pk))))) ?>"><i class="fas fa-pen"></i> <?= e($edit_link['texto']) ?></a></p>
     <?php endif; ?>
 

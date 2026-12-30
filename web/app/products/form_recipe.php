@@ -11,7 +11,7 @@
     <?php if (!$lines): ?>
         <p class="notice"><?= e('Este producto aún no tiene receta. Agregue su primer insumo abajo.') ?></p>
     <?php else: ?>
-    <table class="list">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Insumo') ?></th><th><?= e('Producto') ?></th><th><?= e('Cantidad') ?></th><th><?= e('Observación') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($lines as $l): ?>
@@ -24,7 +24,7 @@
             </tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
     <?php endif; ?>
 
     <h3><?= e('Agregar un insumo') ?></h3>

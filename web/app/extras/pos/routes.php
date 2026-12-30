@@ -24,8 +24,8 @@ if ($route === '/pos/mesa' && $method === 'GET') {
     $writes || fail(403, 'Prohibido');
     $order = pos_table_order($bd, field($_GET['m'] ?? ''));
     header('Content-Type: application/json; charset=utf-8');
-    echo json_encode($order === null ? ['version' => 0, 'lineas' => [], 'cliente' => '', 'vendedor' => '']
-        : ['version' => (int) $order['Version'], 'lineas' => json_decode($order['Lineas'], true), 'cliente' => $order['Cliente'], 'vendedor' => $order['Vendedor']], JSON_UNESCAPED_UNICODE);
+    echo json_encode($order === null ? ['version' => 'v0', 'ocupada' => false, 'lineas' => [], 'cliente' => '', 'vendedor' => '']
+        : ['version' => 'v' . $order['Version'], 'ocupada' => (bool) $order['Abierto'], 'lineas' => json_decode($order['Lineas'], true), 'cliente' => $order['Cliente'], 'vendedor' => $order['Vendedor']], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -170,6 +170,11 @@ if ($route === '/pos/categorias' && $method === 'GET') {
 }
 
 if ($post) {
+    $charge_request = field($_POST['solicitud'] ?? '');
+    if (in_array($route, ['/pos/vender', '/pos/apartar', '/pos/abonar', '/pos/vale', '/pos/abrir', '/pos/arqueo'], true)
+        && !charge_request_valid($charge_request)) {
+        fail(400, 'La solicitud de cobro no es válida. Abra el formulario de nuevo.');
+    }
     switch ($route) {
         case '/pos/categorias':
             $action = field($_POST['accion'] ?? '');
@@ -203,10 +208,13 @@ if ($post) {
             $to = trim(field($_POST['correo'] ?? ''));
             $error = $mail === null ? 'El envío por correo no está configurado.' : pos_mail_send($bd, $mail, $sale_prefix, $sale_number, $to, (int) $u['cliente_id']);
             $notice($error ?? 'Tirilla enviada a ' . $to . '.');
-            redirect('/pos/tirilla?' . http_build_query(['k1' => $sale_prefix, 'k2' => $sale_number]));
+            redirect('/pos/tirilla?' . http_build_query(['k1' => $sale_prefix, 'k2' => $sale_number, 'correo' => '1']));
         case '/pos/config':
+            // The first setup is open to the cashier; changing it is for the administrator
+            pos_config($bd) === null || is_admin() || fail(403, 'Prohibido');
             $error = pos_config_save($bd, field($_POST['prefijo'] ?? ''), field($_POST['tercero'] ?? ''));
-            $notice($error ?? 'Configuración guardada.');
+            $notice($error ?? 'Configuración guardada.' . (posting_setup($bd, company_code($bd), date('Y'), '0', field($_POST['prefijo'] ?? '')) ? ''
+                : ' Las ventas quedarán sin asiento: el prefijo no tiene configuración contable.'));
             break;
         case '/pos/propina':
             is_admin() || fail(403, 'Prohibido');
@@ -214,7 +222,7 @@ if ($post) {
             $notice($error ?? 'Propina guardada.');
             break;
         case '/pos/abrir':
-            $r = pos_shift_open($bd, $cashier, field($_POST['base'] ?? ''));
+            $r = pos_shift_open($bd, $cashier, field($_POST['base'] ?? ''), $charge_request);
             $notice(isset($r['ok']) ? 'Turno ' . $r['ok'] . ' abierto.' : $r['error']);
             break;
         case '/pos/mesa':
@@ -225,7 +233,7 @@ if ($post) {
             $customer = field($_POST['tercero'] ?? '');
             $seller = field($_POST['vendedor'] ?? '');
             $r = $lines === null || text_len($customer) > 15 || text_len($seller) > 10 ? ['error' => 'El pedido no es válido.']
-                : pos_table_save($bd, $cashier, $table, (int) field($_POST['version'] ?? ''), $lines, $customer, $seller, $kitchen);
+                : pos_table_save($bd, $cashier, $table, pos_table_version(field($_POST['version'] ?? '')), $lines, $customer, $seller, $kitchen);
             $bill = $action === 'cuenta';
             if (isset($r['ok']) && ($bill ? $lines : $r['comanda'])) {
                 pos_table_print(pos_tables($bd)[$table]['nombre'] ?? 'Mesa', $cashier, $bill ? $lines : $r['comanda'], $bill);
@@ -245,9 +253,11 @@ if ($post) {
             }
             $r = pos_sale($bd, $cashier, $items, $payments, field($_POST['recibido'] ?? ''), field($_POST['tercero'] ?? ''), field($_POST['vendedor'] ?? ''), field($_POST['plazo'] ?? ''),
                 field($_POST['bono'] ?? ''), field($_POST['valor_bono'] ?? ''),
-                field($_POST['mesa'] ?? ''), (int) field($_POST['mesa_version'] ?? ''),
-                field($_POST['propina'] ?? ''), field($_POST['propina_fuente'] ?? ''));
+                field($_POST['mesa'] ?? ''), pos_table_version(field($_POST['mesa_version'] ?? '')),
+                field($_POST['propina'] ?? ''), field($_POST['propina_fuente'] ?? ''), $charge_request);
             if (isset($r['ok'])) {
+                // The receipt screen shows the notice above the paper
+                empty($r['aviso']) || $notice($r['aviso']);
                 redirect('/pos/tirilla?' . http_build_query(['k1' => $r['ok']['prefijo'], 'k2' => $r['ok']['numero']]));
             }
             $notice($r['error']);
@@ -261,7 +271,7 @@ if ($post) {
                     ((array) ($_POST['descuento'] ?? []))[$i] ?? '', ((array) ($_POST['lista'] ?? []))[$i] ?? ''];
             }
             $r = pos_layaway_create($bd, $cashier, $items, field($_POST['tercero'] ?? ''), field($_POST['vendedor'] ?? ''),
-                field($_POST['abono_fuente'] ?? ''), field($_POST['abono'] ?? ''));
+                field($_POST['abono_fuente'] ?? ''), field($_POST['abono'] ?? ''), $charge_request);
             if (isset($r['ok'])) {
                 redirect('/pos/apartado?numero=' . urlencode($r['ok']));
             }
@@ -269,7 +279,7 @@ if ($post) {
             $_SESSION['pos_rechazo'] = true;
             break;
         case '/pos/abonar':
-            $r = pos_layaway_pay($bd, $cashier, field($_POST['numero'] ?? ''), field($_POST['fuente'] ?? ''), field($_POST['valor'] ?? ''));
+            $r = pos_layaway_pay($bd, $cashier, field($_POST['numero'] ?? ''), field($_POST['fuente'] ?? ''), field($_POST['valor'] ?? ''), $charge_request);
             if (isset($r['ok'])) {
                 redirect('/pos/apartado?numero=' . urlencode($r['ok']));
             }
@@ -288,7 +298,7 @@ if ($post) {
             $notice(isset($r['ok']) ? 'Apartado ' . $r['ok'] . ' anulado: entregue al cliente lo abonado.' : $r['error']);
             redirect('/pos/apartados');
         case '/pos/vale':
-            $r = pos_vale_save($bd, $cashier, field($_POST['tipo'] ?? ''), field($_POST['persona'] ?? ''), field($_POST['motivo'] ?? ''), field($_POST['valor'] ?? ''));
+            $r = pos_vale_save($bd, $cashier, field($_POST['tipo'] ?? ''), field($_POST['persona'] ?? ''), field($_POST['motivo'] ?? ''), field($_POST['valor'] ?? ''), $charge_request, field($_POST['turno'] ?? ''));
             if (isset($r['ok'])) {
                 redirect('/pos/vale?numero=' . urlencode($r['ok']));
             }
@@ -300,14 +310,14 @@ if ($post) {
             $notice(isset($r['ok']) ? 'Vale ' . $r['ok'] . ' anulado.' : $r['error']);
             redirect('/pos/vales');
         case '/pos/arqueo':
-            $r = pos_arqueo_save($bd, $cashier, (array) ($_POST['conteo'] ?? []), field($_POST['nota'] ?? ''));
+            $r = pos_arqueo_save($bd, $cashier, (array) ($_POST['conteo'] ?? []), field($_POST['nota'] ?? ''), $charge_request, field($_POST['turno'] ?? ''));
             if (isset($r['ok'])) {
                 redirect('/pos/arqueo?numero=' . urlencode($r['ok']));
             }
             $notice($r['error']);
             redirect('/modulo/pos?arqueo=1');
         case '/pos/cerrar':
-            $r = pos_shift_close($bd, $cashier, (array) ($_POST['conteo'] ?? []));
+            $r = pos_shift_close($bd, $cashier, (array) ($_POST['conteo'] ?? []), field($_POST['turno'] ?? ''));
             if (isset($r['ok'])) {
                 redirect('/pos/acta?turno=' . urlencode($r['ok']));
             }
@@ -321,7 +331,7 @@ if ($post) {
 
 $config = pos_config($bd);
 $shift = pos_shift_current($bd, $cashier);
-$prefixes = $config === null ? $bd->query("SELECT TRIM(T629Codigo) AS codigo, TRIM(T629Nombre) AS nombre FROM T629PREFIJO WHERE T629Activo <> 'N' ORDER BY T629Codigo")->fetchAll() : [];
+$prefixes = $config === null || is_admin() ? $bd->query("SELECT TRIM(T629Codigo) AS codigo, TRIM(T629Nombre) AS nombre FROM T629PREFIJO WHERE T629Activo <> 'N' ORDER BY T629Codigo")->fetchAll() : [];
 $categories = $shift !== null ? pos_categories($bd) : [];
 $expected = $shift !== null ? pos_shift_expected($bd, $shift) : 0.0;
 $totals = $shift !== null ? pos_shift_totals($bd, (string) $shift['Numero']) : ['fuentes' => [], 'total' => 0.0, 'ventas' => 0];

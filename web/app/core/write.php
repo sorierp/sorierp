@@ -25,7 +25,7 @@ function text_cut(string $s, int $n): string
 // A form value as text without extra spaces. Anything that is not a simple value counts as empty.
 function field(mixed $v): string
 {
-    return is_scalar($v) ? trim((string) $v) : '';
+    return is_scalar($v) ? trim(str_replace("\0", '', (string) $v)) : '';
 }
 
 // Number as the previous database stores it: 4950000, 48275.86, 301724.1379
@@ -117,6 +117,22 @@ function num_sql(string $col): string
     return "CAST(COALESCE(NULLIF(TRIM($col), ''), '0') AS DECIMAL(20,4))";
 }
 
+// Withholdings recorded on the receipt, separate from cash and from invoice withholdings.
+function receipt_withheld_sql(string $alias): string
+{
+    return '(CASE WHEN ' . num_sql("$alias.T626Valor") . ' > 0 THEN '
+        . num_sql("$alias.T626Retencion") . ' + ' . num_sql("$alias.T626RetencionIVA") . ' + '
+        . num_sql("$alias.T626RetencionICA") . ' + ' . num_sql("$alias.T626RetencionOtro") . ' ELSE 0 END)';
+}
+
+function customer_paid_sql(string $alias): string
+{
+    return '(' . num_sql("$alias.T604ValorPagado") . ' + (SELECT COALESCE(SUM(' . receipt_withheld_sql('a') . "), 0)
+        FROM T626ABONO a WHERE a.T626CodEmpresa = $alias.T604CodEmpresa
+          AND a.T626Prefijo = $alias.T604Prefijo AND a.T626NumFactura = $alias.T604NumFactura
+          AND a.T626CodTercero = $alias.T604CodTercero))";
+}
+
 // Company code of the client database. A client has one company.
 function company_code(PDO $bd): string
 {
@@ -152,9 +168,9 @@ function find_items(PDO $bd, string $q, string $list = '', string $warehouse = '
               AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
          WHERE c.T603CodEmpresa = ? AND c.T603Imprimir <> 'N' AND (c.T603Codigo LIKE ? OR c.T603Nombre LIKE ? OR c.T603Detalle LIKE ?)"
         . ($category === '' ? '' : ' AND EXISTS (SELECT 1 FROM SORI_POS_PRODUCTO_CAT pc WHERE pc.Empresa = c.T603CodEmpresa AND pc.Concepto = c.T603Codigo AND pc.Categoria = ?)')
-        . ' ORDER BY (c.T603Codigo = ?) DESC, c.T603Nombre LIMIT 20'
+        . ' ORDER BY (c.T603Codigo = ?) DESC, ' . barcode_sql('c.T603Detalle') . ' DESC, c.T603Nombre LIMIT 20'
     );
-    $st->execute(array_merge([$warehouse, $list, $company_id, $like, $like, $like], $category === '' ? [] : [$category], [$q]));
+    $st->execute(array_merge([$warehouse, $list, $company_id, $like, $like, $like], $category === '' ? [] : [$category], [$q, $q]));
     $output = [];
     foreach ($st->fetchAll() as $r) {
         $output[] = [
@@ -180,9 +196,9 @@ function find_contacts(PDO $bd, string $q): array
         'SELECT t.T12Nit AS nit, ' . contact_name('t') . ' AS nombre
          FROM T12TERCERO t
          WHERE t.T12CodEmpresa = ? AND (t.T12Nit LIKE ? OR ' . contact_name('t') . ' LIKE ?)
-         ORDER BY nombre LIMIT 20'
+         ORDER BY (t.T12Nit = ?) DESC, nombre LIMIT 20'
     );
-    $st->execute([company_code($bd), $like, $like]);
+    $st->execute([company_code($bd), $like, $like, $q]);
     return array_map(static fn($r) => ['nit' => trim($r['nit']), 'nombre' => $r['nombre']], $st->fetchAll());
 }
 
@@ -275,6 +291,9 @@ function discount_split(float $base, float $vat, float $rate, float $typed): arr
 // The discount of a stored line with its VAT, as the forms and receipts show it
 function discount_with_vat(float $quantity, float $base, float $rate, float $vat, float $discount): float
 {
+    if ($rate === 0.0 && $vat === 0.0) {
+        return max(0.0, $discount);
+    }
     $price = round($base * (1 + $rate / 100), 2);
     return $discount > 0 ? max(0.0, round($quantity * $price - ($quantity * $base + $vat - $discount), 2)) : 0.0;
 }
@@ -411,7 +430,8 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         } elseif ($c['precio_libre'] === 'S') {
             // The list price sent back unchanged is not typed text, even with 3 decimals
             $typed = field($input['valor'][$i] ?? '');
-            $price = is_numeric($typed) && (float) $typed === $price ? $price : money_pos($typed, true) ?? -1.0;
+            $price = is_numeric($typed) && ((float) $typed === $price || (float) $typed === ($quoted[$item_code] ?? null))
+                ? (float) $typed : money_pos($typed, true) ?? -1.0;
         } elseif (($quoted[$item_code] ?? 0) > 0) {
             $price = $quoted[$item_code];
         }
@@ -574,7 +594,7 @@ function quote_forinvoice(PDO $bd, string $doc_prefix, string $number): array
     foreach ($st->fetchAll() as $l) {
         $form['articulo'][] = trim((string) $l['T639CodConcepto']);
         $form['cantidad'][] = trim((string) $l['T639Cantidad']);
-        $form['valor'][] = num_legacy(round((float) $l['T639Valor'] * (1 + (float) $l['T639PorcIVA'] / 100), 2), 2);
+        $form['valor'][] = num_legacy(quote_line_price($l), 4);
         $form['descuento'][] = num_legacy(discount_with_vat((float) $l['T639Cantidad'], (float) $l['T639Valor'], (float) $l['T639PorcIVA'], (float) $l['T639ValorIVA'], (float) $l['T639Descuento']), 2);
         $warehouse = trim((string) $l['T639CodCentro']);
         $form['bodega'][] = $warehouse === '' ? '00' : $warehouse;
@@ -604,14 +624,25 @@ function agreed_prices(PDO $bd, array $input): array
 function quote_prices(PDO $bd, string $quote): array
 {
     [$doc_prefix, $number] = array_pad(explode('-', $quote, 2), 2, '');
-    $st = $bd->prepare('SELECT TRIM(T639CodConcepto), T639Valor, T639PorcIVA FROM T639CONTIZADETALLE
+    $st = $bd->prepare('SELECT TRIM(T639CodConcepto) AS codigo, T639Cantidad, T639Valor, T639PorcIVA, T639ValorIVA, T639Descuento FROM T639CONTIZADETALLE
         WHERE T639CodEmpresa = ? AND T639Prefijo = ? AND T639NumFactura = ?');
     $st->execute([company_code($bd), $doc_prefix, $number]);
     $prices = [];
-    foreach ($st->fetchAll(PDO::FETCH_NUM) as [$code, $base, $rate]) {
-        $prices[$code] = round((float) $base * (1 + (float) $rate / 100), 2);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $line) {
+        $prices[$line['codigo']] = quote_line_price($line);
     }
     return $prices;
+}
+
+function quote_line_price(array $line): float
+{
+    $base = (float) $line['T639Valor'];
+    $quantity = (float) $line['T639Cantidad'];
+    if ($quantity > 0 && (float) $line['T639Descuento'] === 0.0) {
+        return round($base + (float) $line['T639ValorIVA'] / $quantity, 4);
+    }
+    $rate = (float) $line['T639PorcIVA'];
+    return $rate === 0.0 ? round($base, 4) : round($base * (1 + $rate / 100), 2);
 }
 
 // Save a quote: header, items and audit line, in a single transaction.
@@ -680,6 +711,32 @@ function quote_save(PDO $bd, string $typed_by, array $input): array
         number_unlock($bd, $lock);
     }
     return ['claves' => ['k0' => $company_id, 'k1' => $v['prefijo_documento'], 'k2' => $num, 'k3' => $typed_by]];
+}
+
+function charge_request_valid(string $token): bool
+{
+    return preg_match('/^[a-f0-9]{32}$/D', $token) === 1;
+}
+
+function charge_request_token(string $prior = ''): string
+{
+    return charge_request_valid($prior) ? $prior : bin2hex(random_bytes(16));
+}
+
+// Claim a submitted payment inside the same transaction as the payment.
+function charge_request_once(PDO $bd, string $request): void
+{
+    if ($request === '') {
+        return;
+    }
+    try {
+        $bd->prepare('INSERT INTO SORI_POS_COBRO (Empresa, Solicitud) VALUES (?, ?)')->execute([company_code($bd), $request]);
+    } catch (PDOException $ex) {
+        if ((int) ($ex->errorInfo[1] ?? 0) === 1062) {
+            throw new DocError('Esta solicitud de cobro ya se registró.');
+        }
+        throw $ex;
+    }
 }
 
 // A line of the audit table: type 2 is "saved", type 3 is "deleted"
@@ -764,6 +821,27 @@ function ledger_start(PDO $bd, string $company_id, string $year): string
         ORDER BY h.T104Agno DESC LIMIT 1");
     $st->execute([$company_id, $year]);
     return (string) ($st->fetchColumn() ?: '0000');
+}
+
+// Whether a prefix or purchase type has accounts in the setup of a year for the group of any of these items.
+// Without them the document is saved with no entry, as the previous program does. An item with no group checks the prefix alone, and posting reports it.
+function posting_setup(PDO $bd, string $company_id, string $year, string $process, string $kind, array $items = []): bool
+{
+    $st = $bd->prepare('SELECT T623CodGrupo FROM T623CONCEPTOxGRUPO WHERE T623CodEmpresa = ? AND T623CodConcepto = ? ORDER BY T623CodGrupo LIMIT 1');
+    $groups = [];
+    foreach ($items as $item) {
+        $st->execute([$company_id, $item]);
+        $group = $st->fetchColumn();
+        if ($group === false) {
+            $groups = [];
+            break;
+        }
+        $groups[] = $group;
+    }
+    $st = $bd->prepare('SELECT 1 FROM T620CONCEPTOCONTAB WHERE T620CodEmpresa = ? AND T620Agno = ? AND T620CodProceso = ? AND T620TipoTransaccion = ?'
+        . ($groups ? ' AND T620CodGrupo IN (' . implode(', ', array_fill(0, count($groups), '?')) . ')' : '') . ' LIMIT 1');
+    $st->execute([$company_id, $year, $process, $kind, ...$groups]);
+    return $st->fetchColumn() !== false;
 }
 
 // Write an accounting document: the header (T104) and its lines (T106). The caller has already checked that debits equal credits.

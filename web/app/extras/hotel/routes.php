@@ -40,6 +40,7 @@ switch ($screen) {
                 })(),
                 default => ['error' => 'Acción no válida.'],
             };
+            form_keep('/hotel', $r);
             isset($r['ok']) ? $notice($r['ok']) : $notice($r['error']);
             redirect('/hotel');
         }
@@ -104,18 +105,24 @@ switch ($screen) {
             if (in_array($action, ['anular_cargo', 'anular_anticipo'], true)) {
                 perm('hotel', 'anular') || fail(403, 'Prohibido');
             }
+            $request = field($_POST['solicitud'] ?? '');
+            if (in_array($action, ['anticipo', 'cargo'], true) && !charge_request_valid($request)) {
+                $notice('La solicitud de cobro no es válida. Abra el folio de nuevo.');
+                redirect('/hotel/folio?f=' . urlencode($number));
+            }
             $r = match ($action) {
                 'anular_cargo' => hotel_cancelcharge($bd, $u['usuario'], $number, field($_POST['linea'] ?? '')),
                 'anular_anticipo' => hotel_cancelprepay($bd, $u['usuario'], $number, field($_POST['prefijo'] ?? ''), field($_POST['numero'] ?? '')),
                 'alojamiento' => hotel_chargestay($bd, $u['usuario'], $number, field($_POST['concepto'] ?? ''), $today),
-                'cargo' => (static function () use ($bd, $u, $number, $today): array {
+                'cargo' => (static function () use ($bd, $u, $number, $today, $request): array {
                     $qty = decimal_pos(field($_POST['cantidad'] ?? ''), exact: true);
                     return $qty === null ? ['error' => 'Cantidad no válida.']
-                        : hotel_addcharge($bd, $u['usuario'], $number, field($_POST['concepto'] ?? ''), $qty, null, $today);
+                        : hotel_addcharge($bd, $u['usuario'], $number, field($_POST['concepto'] ?? ''), $qty, null, $today, request: $request);
                 })(),
                 'anticipo' => hotel_saveprepay($bd, $u['usuario'], $number, $_POST),
                 default => ['error' => 'Acción no válida.'],
             };
+            form_keep($route, $r);
             $notice($r['ok'] ?? $r['error']);
             redirect('/hotel/folio?f=' . urlencode($number));
         }
@@ -138,7 +145,7 @@ switch ($screen) {
         }
         $folio = hotel_readfolio($bd, $number);
         $folio !== null || fail(404, 'No encontrado');
-        $data += ['folio' => $folio, 'docs' => doc_options($bd, 'T604FACTURA', 'T604Prefijo')];
+        $data += ['folio' => $folio, 'docs' => doc_options($bd, 'T604FACTURA', 'T604Prefijo'), 'prior' => $_POST];
         break;
 
     case 'rack':

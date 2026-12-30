@@ -10,6 +10,8 @@ $annuls = $writes && perm('pos', 'anular');
     <p><strong><?= e('Efectivo esperado en el cajón') ?>:</strong> <?= e(num_format($expected, 2)) ?></p>
     <?php if ($writes): ?>
     <form method="post" action="/pos/vale" class="form-grid"><?= $token ?>
+        <input type="hidden" name="solicitud" value="<?= e(charge_request_token()) ?>">
+        <input type="hidden" name="turno" value="<?= e($shift['Numero']) ?>">
         <label><?= e('Tipo de vale') ?><select name="tipo"><option value="S"><?= e('Salida de dinero') ?></option><option value="E"><?= e('Entrada de dinero') ?></option></select></label>
         <label><?= e('Emitido a') ?><input type="text" name="persona" maxlength="60" required></label>
         <label><?= e('Motivo') ?><input type="text" name="motivo" maxlength="100" required></label>
@@ -18,7 +20,7 @@ $annuls = $writes && perm('pos', 'anular');
     </form>
     <p class="dim"><?= e('El vale solo mueve el efectivo del cajón: no genera asiento contable. Un gasto se registra además en Gastos.') ?></p>
     <?php endif; ?>
-    <table class="lines">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Vale') ?></th><th><?= e('Hora') ?></th><th><?= e('Tipo') ?></th><th><?= e('Emitido a') ?></th><th><?= e('Motivo') ?></th><th class="num"><?= e('Valor') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($vales as $v): ?>
@@ -33,5 +35,5 @@ $annuls = $writes && perm('pos', 'anular');
             </tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
 </div>

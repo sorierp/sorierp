@@ -6,7 +6,7 @@
     <p><a class="btn-small" href="/modulo/pos"><?= e('← Volver al Punto de Venta') ?></a></p>
     <h2><i class="fas fa-clock"></i> <?= e('Cierres anteriores') ?></h2>
     <p class="dim"><?= e('Se muestran los 100 más recientes de cada lista.') ?></p>
-    <table class="lines">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Turno') ?></th><th><?= e('Cajero') ?></th><th><?= e('Cierre') ?></th><th class="num"><?= e('Diferencia') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($turnos as $t): ?>
@@ -17,9 +17,9 @@
             </tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
     <h3><?= e('Arqueos') ?></h3>
-    <table class="lines">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Arqueo') ?></th><th><?= e('Turno') ?></th><th><?= e('Cajero') ?></th><th><?= e('Fecha') ?></th><th class="num"><?= e('Diferencia') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($arqueos as $a): ?>
@@ -30,5 +30,5 @@
             </tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
 </div>

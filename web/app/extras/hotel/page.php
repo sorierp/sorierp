@@ -198,12 +198,14 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
     </form>
     <h3><?= e('Cargo de consumo (minibar, restaurante, lavandería)') ?></h3>
     <form method="post" action="/hotel/folio"><?= $token ?><input type="hidden" name="f" value="<?= e($folio['T824NumFolio']) ?>"><input type="hidden" name="accion" value="cargo">
+        <input type="hidden" name="solicitud" value="<?= e(charge_request_token()) ?>">
         <label><?= e('Concepto') ?> <input type="text" name="concepto" maxlength="20" required></label>
         <label><?= e('Cantidad') ?> <input type="number" name="cantidad" min="1" step="0.01" value="1" required></label>
         <button class="btn-small"><?= e('Cargar al folio') ?></button>
     </form>
     <h3><?= e('Abono (anticipo)') ?></h3>
     <form method="post" action="/hotel/folio"><?= $token ?><input type="hidden" name="f" value="<?= e($folio['T824NumFolio']) ?>"><input type="hidden" name="accion" value="anticipo">
+        <input type="hidden" name="solicitud" value="<?= e(charge_request_token()) ?>">
         <div class="form-grid">
             <label><?= e('Prefijo del comprobante') ?><select name="abono_prefijo"><?= $options_sel($accounts['prefijos'], $accounts['ultimo_prefijo']) ?></select></label>
             <label><?= e('Recibido en') ?><select name="cuenta"><?= $options_sel($accounts['accounts'], '') ?></select></label>
@@ -227,9 +229,9 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
     <?php if ($folio['abierto']): ?>
     <form method="post" action="/hotel/salida"><?= $token ?><input type="hidden" name="f" value="<?= e($folio['T824NumFolio']) ?>">
         <div class="form-grid">
-            <label><?= e('Prefijo de facturación') ?><select name="prefijo"><?= $options_sel($docs['prefijos'], $docs['ultimo_prefijo']) ?></select></label>
-            <label><?= e('Forma de pago (con anticipos, a crédito)') ?><select name="pago"><?= $options_sel($docs['pagos'], '') ?></select></label>
-            <label><?= e('Vendedor') ?><select name="vendedor"><option value=""></option><?= $options_sel($docs['vendedores'], '') ?></select></label>
+            <label><?= e('Prefijo de facturación') ?><select name="prefijo"><?= $options_sel($docs['prefijos'], $v('prefijo', (string) $docs['ultimo_prefijo'])) ?></select></label>
+            <label><?= e('Forma de pago (con anticipos, a crédito)') ?><select name="pago"><?= $options_sel($docs['pagos'], $v('pago')) ?></select></label>
+            <label><?= e('Vendedor') ?><select name="vendedor"><option value=""></option><?= $options_sel($docs['vendedores'], $v('vendedor')) ?></select></label>
         </div>
         <button class="btn-small"><i class="fas fa-file-invoice-dollar"></i> <?= e('Cerrar folio y facturar') ?></button>
     </form>

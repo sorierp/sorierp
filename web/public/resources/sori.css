@@ -345,7 +345,7 @@ a.btn-principal { display: inline-block; width: auto; padding: 8px 20px; text-de
 [data-theme="dark"] .main-container { background: rgba(24, 32, 44, 0.94); }
 [data-theme="dark"] .area-content { background: rgba(30, 40, 55, 0.8); }
 [data-theme="dark"] a:not([class]) { color: #8ab4f8; }
-[data-theme="dark"] .group-title img { background: #fff; border-radius: 8px; padding: 2px 8px; }
+[data-theme="dark"] .group-title img { filter: invert(1) hue-rotate(180deg); }
 [data-theme="dark"] .dim, [data-theme="dark"] .btn-menu small, [data-theme="dark"] .field-hint, [data-theme="dark"] .view-form,
 [data-theme="dark"] .sori-footer, [data-theme="dark"] .suggest-title, [data-theme="dark"] .search-detail { color: #9fb0c6; }
 [data-theme="dark"] .sori-footer, [data-theme="dark"] .search-results li { border-color: #33415a; }

@@ -90,10 +90,15 @@ function svctech_adjustment_action(PDO $bd, string $user, string $id, string $ac
             $reversal = $bd->lastInsertId();
             $apply = $bd->prepare('INSERT INTO SORI_TEC_LIQ_LINEA (Liquidacion, Empresa, Nit, Ajuste, Valor, Posterior)
                 VALUES (?, ?, ?, ?, ?, 1)');
+            // One settlement can hold the same adjustment twice: when it was made and compensated later
+            $unpaid = [];
             foreach ($lines as $line) {
                 if ($line['Pago'] === null) {
-                    $apply->execute([$line['Liquidacion'], $company, $adjustment['Nit'], $reversal, -(float) $line['Valor']]);
+                    $unpaid[$line['Liquidacion']] = ($unpaid[$line['Liquidacion']] ?? 0.0) - (float) $line['Valor'];
                 }
+            }
+            foreach ($unpaid as $settlement => $value) {
+                $apply->execute([$settlement, $company, $adjustment['Nit'], $reversal, round($value, 2)]);
             }
         }
         $bd->prepare('UPDATE SORI_TEC_AJUSTE SET Estado = ?, Motivo = ? WHERE Id = ?')
@@ -115,6 +120,7 @@ function svctech_settle(PDO $bd, string $user, string $nit, string $from, string
     }
     try {
         return in_transaction($bd, static function () use ($bd, $user, $company, $nit, $from, $to): array {
+            periods_lock($bd, $company);
             $st = $bd->prepare("SELECT Id, Valor FROM SORI_TEC_AJUSTE WHERE Empresa = ? AND Nit = ? AND Fecha <= ?
                 AND Estado = 'aprobado' AND Valor <> 0 ORDER BY Id FOR UPDATE");
             $st->execute([$company, $nit, $to]);
@@ -216,8 +222,9 @@ function svctech_compensate(PDO $bd, string $user, string $id): array
     if (!ctype_digit($id)) {
         return ['error' => 'Ajuste no válido.'];
     }
-    return in_transaction($bd, static function () use ($bd, $user, $id): array {
-        $company = company_code($bd);
+    $company = company_code($bd);
+    return in_transaction($bd, static function () use ($bd, $user, $company, $id): array {
+        // Locked before the first plain read, so the totals below see what is committed now
         $st = $bd->prepare("SELECT Nit, Valor, LiquidacionOrigen FROM SORI_TEC_AJUSTE
             WHERE Empresa = ? AND Id = ? AND Estado = 'aprobado' AND Sentido = 'D' FOR UPDATE");
         $st->execute([$company, $id]);
@@ -244,7 +251,7 @@ function svctech_compensate(PDO $bd, string $user, string $id): array
             return ['error' => 'No queda saldo disponible para compensar.'];
         }
         $bd->prepare('INSERT INTO SORI_TEC_LIQ_LINEA (Liquidacion, Empresa, Nit, Ajuste, Valor, Posterior)
-            VALUES (?, ?, ?, ?, ?, 1)')->execute([$settlement, $company, $adjustment['Nit'], $id, $applied]);
+            VALUES (?, ?, ?, ?, ?, 1) ON DUPLICATE KEY UPDATE Valor = Valor + VALUES(Valor)')->execute([$settlement, $company, $adjustment['Nit'], $id, $applied]);
         audit($bd, $user, 'TALLER COMPENSACION ' . $id . ' LIQUIDACION ' . $settlement);
         return ['ok' => 'Se aplicó la compensación a la liquidación pendiente de pago.'];
     }, 'No se pudo aplicar la compensación.');

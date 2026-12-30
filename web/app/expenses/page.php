@@ -16,12 +16,19 @@ $yq = '?a=' . urlencode($year);
         <a class="btn-small" href="/gastos/pagar<?= e($yq) ?>"><i class="fas fa-plus"></i> <?= e('Pago directo') ?></a>
         <?php endif; ?>
     </nav>
+    <?php if (in_array($screen, ['', 'pagos', 'conceptos'], true)): ?>
+    <form method="get" action="/gastos<?= e($screen === '' ? '' : '/' . $screen) ?>">
+        <label><?= e('Año') ?> <input type="text" name="a" maxlength="4" value="<?= e($year) ?>"></label>
+        <?php if (($filter ?? '') !== ''): ?><input type="hidden" name="f" value="<?= e($filter) ?>"><?php endif; ?>
+        <button class="btn-small"><?= e('Ver') ?></button>
+    </form>
+    <?php endif; ?>
     <?php if ($error): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
 
 <?php if ($screen === ''): ?>
     <h2><?= e('Causaciones de gastos') ?> <?= e($year) ?></h2>
     <p><a class="btn-small" href="/gastos<?= e($yq) ?>"><?= e('Todas') ?></a> <a class="btn-small" href="/gastos<?= e($yq . '&f=pendientes') ?>"><?= e('Pendientes de pago') ?></a></p>
-    <table class="table">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Número') ?></th><th><?= e('Fecha') ?></th><th><?= e('Tercero') ?></th><th><?= e('Observación') ?></th><th><?= e('Valor') ?></th><th><?= e('Estado') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($causes as $c): ?>
@@ -31,11 +38,11 @@ $yq = '?a=' . urlencode($year);
         <?php endforeach; ?>
         <?php if (!$causes): ?><tr><td colspan="7"><?= e($filter === 'pendientes' ? 'No hay causaciones pendientes de pago en este año.' : 'Aún no hay causaciones en este año.') ?></td></tr><?php endif; ?>
         </tbody>
-    </table>
+    </table></div>
 
 <?php elseif ($screen === 'pagos'): ?>
     <h2><?= e('Pagos de gastos') ?> <?= e($year) ?></h2>
-    <table class="table">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Pago') ?></th><th><?= e('Fecha') ?></th><th><?= e('Tercero') ?></th><th><?= e('Cuenta') ?></th><th><?= e('Causación') ?></th><th><?= e('Valor') ?></th><th><?= e('Estado') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($payments as $p): ?>
@@ -54,7 +61,7 @@ $yq = '?a=' . urlencode($year);
         <?php endforeach; ?>
         <?php if (!$payments): ?><tr><td colspan="8"><?= e('Aún no hay pagos en este año.') ?></td></tr><?php endif; ?>
         </tbody>
-    </table>
+    </table></div>
 
 <?php elseif ($screen === 'causar'): ?>
     <h2><?= e('Nueva causación') ?></h2>
@@ -62,6 +69,7 @@ $yq = '?a=' . urlencode($year);
     <p class="notice"><?= e('No hay conceptos con causación y cuentas configuradas en ' . $year . '. Configure las cuentas en Conceptos.') ?></p>
     <?php else: ?>
     <form method="post" action="/gastos/causar"><?= $token ?>
+        <input type="hidden" name="solicitud" value="<?= e(charge_request_token(field($prior['solicitud'] ?? ''))) ?>">
         <div class="form-grid">
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
             <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>
@@ -81,7 +89,7 @@ $yq = '?a=' . urlencode($year);
 
 <?php elseif ($screen === 'ver'): ?>
     <h2><?= e('Causación') ?> <?= e($year . '-' . $cause['T125Numero']) ?></h2>
-    <table class="table"><tbody>
+    <div class="table-wrap"><table class="content-table kv"><tbody>
         <tr><th><?= e('Fecha') ?></th><td><?= e(trim((string) $cause['T125Fecha'])) ?></td></tr>
         <tr><th><?= e('Tercero') ?></th><td><?= e(trim((string) $cause['T125Nit']) . ' ' . trim((string) $cause['tercero_nombre'])) ?></td></tr>
         <tr><th><?= e('Observación') ?></th><td><?= e(trim((string) $cause['T125Observacion'])) ?></td></tr>
@@ -91,11 +99,11 @@ $yq = '?a=' . urlencode($year);
         <?php if ($cause['T125ReteIVARegSimpl'] === 'S'): ?><tr><th><?= e('ReteIVA') ?></th><td>-<?= e($money(round((float) $cause['T125IVA'] * 0.15, 2))) ?></td></tr><?php endif; ?>
         <tr><th><?= e('Neto a pagar') ?></th><td><?= e($money((float) $cause['T125ValorNeto'])) ?></td></tr>
         <tr><th><?= e('Estado') ?></th><td><?= $cause['pago'] === null ? e('Pendiente') : e('Pagada (pago ' . $cause['pago'] . ')') ?></td></tr>
-    </tbody></table>
+    </tbody></table></div>
     <h3><?= e('Conceptos') ?></h3>
-    <table class="table"><thead><tr><th><?= e('Concepto') ?></th><th><?= e('Centro') ?></th><th><?= e('Valor') ?></th></tr></thead><tbody>
+    <div class="table-wrap"><table class="content-table"><thead><tr><th><?= e('Concepto') ?></th><th><?= e('Centro') ?></th><th><?= e('Valor') ?></th></tr></thead><tbody>
         <?php foreach ($cause['lineas'] as $l): ?><tr><td><?= e(trim($l['T126CodCpto']) . ' ' . trim((string) $l['nombre'])) ?></td><td><?= e(trim((string) $l['T126CodCentro'])) ?></td><td class="num"><?= e($money((float) $l['T126Valor'])) ?></td></tr><?php endforeach; ?>
-    </tbody></table>
+    </tbody></table></div>
     <?php if ($writes && $cause['pago'] === null): ?>
         <p><a class="btn-principal" href="/gastos/pagar?a=<?= e(urlencode($year)) ?>&n=<?= e(urlencode($cause['T125Numero'])) ?>"><?= e('Pagar esta causación') ?></a></p>
         <?php if (perm('gastos', 'anular')): ?>
@@ -110,6 +118,7 @@ $yq = '?a=' . urlencode($year);
     <p class="notice"><?= e('No hay conceptos disponibles para pago directo en ' . $year . '. Configure un concepto sin causación y sus cuentas en Conceptos.') ?></p>
     <?php else: ?>
     <form method="post" action="/gastos/pagar"><?= $token ?>
+        <input type="hidden" name="solicitud" value="<?= e(charge_request_token($v('solicitud'))) ?>">
         <input type="hidden" name="numero" value="<?= e($cause === null ? '' : $cause['T125Numero']) ?>"><input type="hidden" name="anio" value="<?= e($year) ?>">
         <div class="form-grid">
             <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
@@ -131,20 +140,20 @@ $yq = '?a=' . urlencode($year);
 
 <?php elseif ($screen === 'conceptos'): ?>
     <h2><?= e('Conceptos de gastos') ?> <?= e($year) ?></h2>
-    <table class="table"><thead><tr><th><?= e('Código') ?></th><th><?= e('Nombre') ?></th><th><?= e('Se causa') ?></th><th><?= e('Gasto') ?></th><th><?= e('Por pagar') ?></th><th><?= e('Banco') ?></th></tr></thead><tbody>
+    <div class="table-wrap"><table class="content-table"><thead><tr><th><?= e('Código') ?></th><th><?= e('Nombre') ?></th><th><?= e('Se causa') ?></th><th><?= e('Gasto') ?></th><th><?= e('Por pagar') ?></th><th><?= e('Banco') ?></th></tr></thead><tbody>
         <?php foreach ($concepts as $c): $a = $c['cuentas']; ?>
         <tr><td><?= e($c['codigo']) ?></td><td><?= e($c['nombre']) ?></td><td><?= $c['causa'] === 'S' ? e('Sí') : e('No') ?></td>
             <?php if ($a === null): ?><td colspan="3"><?= e('Sin cuentas configuradas') ?></td><?php else: ?><td><?= e($a['expense']) ?></td><td><?= e((string) $a['payable']) ?></td><td><?= e($a['bank']) ?></td><?php endif; ?></tr>
         <?php endforeach; ?>
-    </tbody></table>
+    </tbody></table></div>
     <?php if ($writes): ?>
     <?php $tax_code = (string) ($tax_prior['codigo'] ?? '0'); ?>
     <h3><?= e('Cuentas del IVA descontable y de las retenciones') ?></h3>
-    <table class="table"><thead><tr><th><?= e('Impuesto') ?></th><th><?= e('Cuenta') ?></th></tr></thead><tbody>
+    <div class="table-wrap"><table class="content-table"><thead><tr><th><?= e('Impuesto') ?></th><th><?= e('Cuenta') ?></th></tr></thead><tbody>
         <tr><td><?= e('IVA descontable') ?></td><td><?= e($taxes['iva'] ?: 'Sin cuenta') ?></td></tr>
         <tr><td><?= e('ReteIVA') ?></td><td><?= e($taxes['reteiva'] ?: 'Sin cuenta') ?></td></tr>
         <?php foreach ($taxes['retenciones'] as $w): ?><tr><td><?= e($w['codigo'] . ' ' . $w['nombre']) ?></td><td><?= e($w['cuenta'] ?: 'Sin cuenta') ?></td></tr><?php endforeach; ?>
-    </tbody></table>
+    </tbody></table></div>
     <form method="post" action="/gastos/conceptos"><?= $token ?>
         <input type="hidden" name="anio" value="<?= e($year) ?>">
         <div class="form-grid">

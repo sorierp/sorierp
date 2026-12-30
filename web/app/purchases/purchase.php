@@ -387,7 +387,10 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
                 $update_price->execute([num_legacy($l['precio_venta'], 4), $company_id, $l['codigo_articulo'], $l['lista_venta']]);
             }
         }
-        if ($online) {
+        $notice = null;
+        if ($online && !posting_setup($bd, $company_id, $year, '1', $type, array_column($lines, 'codigo_articulo'))) {
+            $notice = 'La compra se guardó sin asiento: el tipo de compra no tiene configuración contable para estos artículos.';
+        } elseif ($online) {
             purchase_post($bd, $company_id, $type, $tax_id, $lines, $num, $payment, $payment_row['T616Cartera'] === 'S', $withholding_amount, $d);
         }
         if ($request_number !== '') {
@@ -413,7 +416,7 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
     } finally {
         number_unlock($bd, $lock);
     }
-    return ['claves' => ['k0' => $company_id, 'k1' => $year, 'k2' => $type, 'k3' => $num], 'aviso' => null];
+    return ['claves' => ['k0' => $company_id, 'k1' => $year, 'k2' => $type, 'k3' => $num], 'aviso' => $notice];
 }
 
 // Cancel a purchase, like the previous program: the purchase keeps its lines and total, marked as cancelled,
@@ -429,6 +432,7 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
     $num = field($input['k3'] ?? '');
     try {
         $bd->beginTransaction();
+        periods_lock($bd, $company_id);
         $st = $bd->prepare(
             "SELECT h.T611Fecha, h.T611Anular, h.T611CodProveedor FROM T611DOCUMENTO h
              JOIN T617TIPOTRANSACCION x ON x.T617Codigo = h.T611TipoTransaccion AND x.T617Tipo = 'E' AND x.T617Nombre LIKE 'COMPRA%'
@@ -496,8 +500,11 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
             [$item, $center] = explode('|', (string) $k);
             $sel->execute([$company_id, $item, $center]);
             $r = $sel->fetch();
-            if (!$r || round((float) $r['T637CantEntrada'] - (float) $r['T637CantSalida'] - $quantity, 4) < 0) {
-                throw new DocError(str_replace('{c}', (string) $item, 'No se puede anular: las existencias de {c} ya salieron.'));
+            // Goods set aside by POS layaways stay
+            $reserved = layaway_reserved($bd, $company_id, $item, $center);
+            if (!$r || round((float) $r['T637CantEntrada'] - (float) $r['T637CantSalida'] - $reserved - $quantity, 4) < 0) {
+                throw new DocError(str_replace('{c}', $item, 'No se puede anular: las existencias de {c} ya salieron')
+                    . ($reserved > 0 ? ' o están apartadas. Hay ' . num_format($reserved, 2) . ' apartadas.' : '.'));
             }
         }
         foreach ($lines as $l) {
@@ -509,10 +516,10 @@ function purchase_cancel(PDO $bd, string $typed_by, array $input): array
             $r = $sel->fetch();
             $upd->execute([
                 num_legacy(max(0.0, (float) $r['T637CantEntrada'] - (float) $l['cantidad']), 4),
-                num_legacy(max(0.0, (float) $r['T637TotalEntrada'] - ((float) $l['cantidad'] * (float) $l['costo'] - (float) $l['descuento'])), 4),
+                num_legacy((float) $r['T637TotalEntrada'] - ((float) $l['cantidad'] * (float) $l['costo'] - (float) $l['descuento']), 4),
                 $company_id, $l['codigo_articulo'], $center,
             ]);
-            stock_settle($bd, $company_id, (string) $l['codigo_articulo'], (string) $center);
+            stock_settle($bd, $company_id, (string) $l['codigo_articulo'], (string) $center, true);
         }
         exit_average($bd, $company_id, array_filter($lines, fn(array $l): bool => $l['articulo_tipo'] === '1'));
 

@@ -9,7 +9,7 @@ require_once __DIR__ . '/../../connectors/contract.php';
 function reminder_overdue(PDO $bd, string $nit): array
 {
     $due = date_sql('f.T604FechaVence');
-    $balance = '(' . num_sql('f.T604Total') . ' - ' . num_sql('f.T604ValorPagado') . ' - ' . returned_sql('f') . ')';
+    $balance = '(' . num_sql('f.T604Total') . ' - ' . customer_paid_sql('f') . ' - ' . returned_sql('f') . ')';
     $st = $bd->prepare("SELECT CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura) AS factura, f.T604Fecha AS fecha, f.T604FechaVence AS vence,
             DATEDIFF(?, $due) AS dias, $balance AS saldo
         FROM T604FACTURA f JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago AND p.T616Cartera = 'S'

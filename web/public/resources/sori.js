@@ -25,6 +25,34 @@ window.addEventListener('pageshow', function () {
     document.querySelectorAll('form[data-enviado]').forEach(function (form) { delete form.dataset.enviado; });
 });
 
+/* Each form carries a mark, so the server can tell a repeated send from a new one */
+document.querySelectorAll('form[method="post" i]').forEach(function (form) {
+    const mark = document.createElement('input');
+    mark.type = 'hidden';
+    mark.name = 'envio';
+    mark.value = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    form.appendChild(mark);
+});
+
+/* A form the server rejected comes back with what was typed. Its hidden fields tell it from the others of the page */
+const rejectedForm = document.getElementById('formulario-rechazado');
+if (rejectedForm) {
+    const {ruta, campos} = JSON.parse(rejectedForm.dataset.formulario);
+    const typed = name => name.match(/[^[\]]+/g).reduce((value, key) => value?.[key], campos);
+    const form = Array.from(document.forms).find(candidate => candidate.method === 'post'
+        && candidate.getAttribute('action').split('?')[0] === ruta
+        && Array.from(candidate.elements).every(field => field.type !== 'hidden' || ['csrf', 'solicitud', 'envio'].includes(field.name)
+            || field.value === typed(field.name)));
+    Array.from(form?.elements ?? []).forEach(function (field) {
+        const value = field.name && field.type !== 'hidden' ? typed(field.name) : undefined;
+        if (field.type === 'checkbox') {
+            field.checked = Array.isArray(value) ? value.includes(field.value) : value === field.value;
+        } else if (typeof value === 'string' && field.type !== 'submit') {
+            field.value = value;
+        }
+    });
+}
+
 /* A number typed with a thousands point (950.000) is stopped before it is sent */
 document.addEventListener('click', function (ev) {
     const button = ev.target.closest('button, input[type="submit"]');

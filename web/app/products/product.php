@@ -26,15 +26,18 @@ function product_read(PDO $bd, string $company_id, string $code): ?array
     if (!$r) {
         return null;
     }
-    $st = $bd->prepare('SELECT T630Codigo AS lista_precios, T630Valor AS valor, T630ValorIVA AS iva, T630CodTipoIVA AS tipo FROM T630LISTAVALORES WHERE T630CodEmpresa = ? AND T630CodTemporada = ? AND T630CodConcepto = ? ORDER BY T630Codigo');
+    $st = $bd->prepare('SELECT T630Codigo AS lista_precios, T630Valor AS valor, T630ValorIVA AS iva, T630CodTipoIVA AS tipo FROM T630LISTAVALORES WHERE T630CodEmpresa = ? AND T630CodTemporada = ? AND T630CodConcepto = ? ORDER BY CAST(T630Codigo AS UNSIGNED), T630Codigo');
     $st->execute([$company_id, SEASON_GENERAL, $code]);
     $prices = [];
     $vat_type = '0';
     $vat_percent = '0';
     foreach ($st->fetchAll() as $p) {
+        // The tax shown is the one of list 1, or of the first list of the item
+        if (!$prices) {
+            $vat_type = trim($p['tipo']);
+            $vat_percent = trim($p['iva']);
+        }
         $prices[trim($p['lista_precios'])] = trim($p['valor']);
-        $vat_type = trim($p['tipo']);
-        $vat_percent = trim($p['iva']);
     }
     $st = $bd->prepare('SELECT T623CodGrupo FROM T623CONCEPTOxGRUPO WHERE T623CodEmpresa = ? AND T623CodConcepto = ? ORDER BY T623CodGrupo LIMIT 1');
     $st->execute([$company_id, $code]);
@@ -112,7 +115,6 @@ function product_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
     }
     $yes_no = static fn(string $k): string => isset($input[$k]) && $input[$k] === 'S' ? 'S' : 'N';
 
-    $tax_change = true;
     try {
         $bd->beginTransaction();
         if ($fresh_item) {
@@ -137,7 +139,12 @@ function product_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
                 return ['error' => 'Producto no encontrado.'];
             }
             $prior = product_read($bd, $company_id, $code);
-            $tax_change = $prior['iva_tipo'] !== $vat_type || (float) $prior['iva_porcentaje'] !== (float) $rate;
+            // A list may have its own tax, such as a price without VAT: only the lists with the tax shown change
+            if ($prior['iva_tipo'] !== $vat_type || (float) $prior['iva_porcentaje'] !== (float) $rate) {
+                $bd->prepare("UPDATE T630LISTAVALORES SET T630ValorIVA = ?, T630CodTipoIVA = ? WHERE T630CodEmpresa = ? AND T630CodTemporada = ? AND T630CodConcepto = ?
+                    AND TRIM(T630CodTipoIVA) = ? AND (TRIM(T630CodTipoIVA) <> '0' OR " . num_sql('T630ValorIVA') . ' = ?)')
+                    ->execute([$rate, $vat_type, $company_id, SEASON_GENERAL, $code, $prior['iva_tipo'], (float) $prior['iva_porcentaje']]);
+            }
             // The type does not change: the item movements were made with it
             $bd->prepare('UPDATE T603CONCEPTO SET T603Nombre = ?, T603Imprimir = ?, T603ActivaValor = ?, T603ActivaDescuento = ? WHERE T603CodEmpresa = ? AND T603Codigo = ? AND T603CodTemporada = ?')
                 ->execute([$c('nombre'), $yes_no('activo'), $yes_no('precio_libre'), $yes_no('allows_descuento'), $company_id, $code, SEASON_GENERAL]);
@@ -148,9 +155,8 @@ function product_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
             $bd->prepare('DELETE FROM T630LISTAVALORES WHERE T630CodEmpresa = ? AND T630CodTemporada = ? AND T630CodConcepto = ? AND T630Codigo = ?')
                 ->execute([$company_id, SEASON_GENERAL, $code, $price_list]);
         }
-        $tax_update = $tax_change ? ', T630ValorIVA = VALUES(T630ValorIVA), T630CodTipoIVA = VALUES(T630CodTipoIVA)' : '';
         $ins = $bd->prepare("INSERT INTO T630LISTAVALORES (T630CodEmpresa, T630CodTemporada, T630CodConcepto, T630Codigo, T630Valor, T630ValorIVA, T630CodTipoIVA, T630PorcInc, T630PorcDec, T630PorcRentab, T630ValorIPCO) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE T630Valor = VALUES(T630Valor)$tax_update");
+            ON DUPLICATE KEY UPDATE T630Valor = VALUES(T630Valor)");
         foreach ($prices as $price_list => $value) {
             $ins->execute([$company_id, SEASON_GENERAL, $code, $price_list, $value, $rate, $vat_type, '0', '0', '0', ' ']);
         }

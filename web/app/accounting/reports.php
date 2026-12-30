@@ -255,7 +255,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $source .= ' ORDER BY 1, 2, 3';
             break;
         case 'cobros':
-            $paid = num_sql('f.T604ValorPagado');
+            $paid = customer_paid_sql('f');
             $returned_amount = returned_sql('f');
             $due = date_sql('f.T604FechaVence');
             $columns = [['Factura'], ['Cliente'], ['Fecha', 'fecha'], ['Vence', 'fecha'], ['Total', 'numero'], ['Pagado', 'numero'],
@@ -325,7 +325,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             }
             break;
         case 'cartera_edades':
-            $paid = num_sql('f.T604ValorPagado');
+            $paid = customer_paid_sql('f');
             $returned_amount = returned_sql('f');
             $due = date_sql('f.T604FechaVence');
             $columns = [['Cliente'], ['Al día', 'numero'], ['1 a 30 días', 'numero'], ['31 a 60 días', 'numero'], ['61 a 90 días', 'numero'], ['Más de 90 días', 'numero'], ['Total', 'numero']];
@@ -344,8 +344,10 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             break;
         case 'estado_cuenta':
             $columns = [['Fecha', 'fecha'], ['Documento'], ['Detalle'], ['Cargo', 'numero'], ['Abono', 'numero'], ['Saldo del período', 'numero']];
-            $note = 'Facturas a crédito (cargo), abonos, retenciones de la factura y devoluciones de cliente (abono) del período. El saldo acumula desde la fecha inicial.';
-            $paid_sql = num_sql('a.T626Valor');
+            $note = 'El período incluye facturas a crédito, abonos con sus descuentos y retenciones, retenciones de factura y devoluciones. El saldo acumula desde la fecha inicial.';
+            $cash_sql = num_sql('a.T626Valor');
+            $paid_sql = "$cash_sql + CASE WHEN $cash_sql <> 0 THEN " . num_sql('a.T626TotalDescuentos')
+                . ' ELSE 0 END + ' . receipt_withheld_sql('a');
             $withheld_sql = '(' . num_sql('f.T604Retencion') . ' + ' . num_sql('f.T604ReteIVA') . ' + ' . num_sql('f.T604ReteICA') . ')';
             $source = "SELECT fecha, documento, detalle, cargo, abono, SUM(cargo - abono) OVER (ORDER BY fecha_d, orden, documento, detalle ROWS UNBOUNDED PRECEDING) AS saldo FROM (
                     SELECT 1 AS orden, $invoice_date AS fecha_d, f.T604Fecha AS fecha, CONCAT('Factura ', f.T604Prefijo, '-', f.T604NumFactura) AS documento,
@@ -533,16 +535,22 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             $columns = [['Fecha', 'fecha'], ['Documento'], ['Movimiento'], ['Bodega'], ['Entradas', 'numero'], ['Salidas', 'numero']];
             $note = 'El kardex muestra los movimientos disponibles para el producto en el período.';
             $source = "SELECT fecha, documento, movimiento, bodega, entradas, salidas FROM (
-                SELECT $invoice_date AS fecha, CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura) AS documento, 'Factura de venta' AS movimiento, l.T605CodCentro AS bodega,
-                    0 AS entradas, $sale_qty AS salidas, 'Factura' AS origen, f.T604Prefijo AS serie, f.T604NumFactura AS numero
+                SELECT fecha, documento, 'Factura de venta' AS movimiento, bodega, 0 AS entradas,
+                    IF(remitido = 0, cantidad, LEAST(cantidad, acumulado - remitido)) AS salidas, 'Factura' AS origen, serie, numero
+                FROM (SELECT $invoice_date AS fecha, CONCAT_WS('-', f.T604Prefijo, f.T604NumFactura) AS documento, l.T605CodCentro AS bodega,
+                    f.T604Prefijo AS serie, f.T604NumFactura AS numero, $sale_qty AS cantidad,
+                    SUM($sale_qty) OVER (PARTITION BY f.T604Prefijo, f.T604NumFactura ORDER BY CAST(l.T605Consecutivo AS UNSIGNED), l.T605Digita) AS acumulado,
+                    (SELECT COALESCE(SUM(" . num_sql('rf.Cantidad') . "), 0) FROM SORI_REMISIONFAC rf
+                      JOIN SORI_REMISIONDET rd ON rd.Empresa = rf.Empresa AND rd.Numero = rf.Numero AND rd.Consecutivo = rf.Consecutivo
+                      WHERE rf.Empresa = f.T604CodEmpresa AND rf.Prefijo = f.T604Prefijo AND rf.NumFactura = f.T604NumFactura
+                        AND rd.Concepto = l.T605CodConcepto) AS remitido
                 FROM T604FACTURA f JOIN T605FACTURADETALLE l ON l.T605CodEmpresa = f.T604CodEmpresa
                   AND l.T605Prefijo = f.T604Prefijo AND l.T605NumFactura = f.T604NumFactura CROSS JOIN c
                 WHERE f.T604CodEmpresa = c.empresa AND COALESCE(f.T604Cancelado, 'N') <> 'S'
                   AND $invoice_date BETWEEN c.fecha_desde AND c.fecha_hasta AND l.T605CodConcepto = c.codigo
                   AND EXISTS (SELECT 1 FROM T603CONCEPTO p WHERE p.T603CodEmpresa = l.T605CodEmpresa
                     AND p.T603Codigo = l.T605CodConcepto AND TRIM(p.T603Tipo) = '1')
-                  AND NOT EXISTS (SELECT 1 FROM SORI_REMISIONFAC rf WHERE rf.Empresa = f.T604CodEmpresa
-                    AND rf.Prefijo = f.T604Prefijo AND rf.NumFactura = f.T604NumFactura)
+                ) ventas WHERE remitido = 0 OR acumulado > remitido
                 UNION ALL
                 SELECT $remission_date, CONCAT('Remisión ', r.Numero), 'Remisión', d.Bodega, 0, $remission_qty, 'Remisión', '', r.Numero
                 FROM SORI_REMISION r JOIN SORI_REMISIONDET d ON d.Empresa = r.Empresa AND d.Numero = r.Numero
@@ -564,7 +572,7 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                 CROSS JOIN c
                 WHERE h.T611CodEmpresa = c.empresa AND COALESCE(h.T611Anular, 'N') <> 'S' AND $stock_movement
                   AND $purchase_date BETWEEN c.fecha_desde AND c.fecha_hasta AND m.T612CodArticulo = c.codigo
-                ) kardex ORDER BY fecha, origen, serie, CAST(numero AS UNSIGNED), documento, bodega";
+                ) kardex ORDER BY fecha, origen, serie, CAST(numero AS UNSIGNED), documento, bodega, entradas, salidas";
             break;
         case 'pagos':
             $net_sum = static fn(string $a): string => implode(' - ', array_map(
@@ -1283,9 +1291,11 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
                         FROM T104DOCUMENTO h CROSS JOIN c
                         WHERE h.T104CodEmpresa = c.empresa AND $journal_date BETWEEN c.fecha_desde AND c.fecha_hasta
                           AND TRIM(h.T104CodTipoDoc) <> '' AND (c.codigo = '' OR TRIM(h.T104CodTipoDoc) = c.codigo)
+                          AND TRIM(h.T104NumeroDoc) REGEXP '^[0-9]+$'
                         GROUP BY h.T104CodEmpresa, h.T104Agno, TRIM(h.T104CodTipoDoc)
                     ) r JOIN T104DOCUMENTO d ON d.T104CodEmpresa = r.empresa AND d.T104Agno = r.anio
-                      AND TRIM(d.T104CodTipoDoc) = r.tipo AND CAST(d.T104NumeroDoc AS UNSIGNED) BETWEEN r.primero AND r.ultimo
+                      AND TRIM(d.T104CodTipoDoc) = r.tipo AND TRIM(d.T104NumeroDoc) REGEXP '^[0-9]+$'
+                      AND CAST(d.T104NumeroDoc AS UNSIGNED) BETWEEN r.primero AND r.ultimo
                 ) g WHERE g.siguiente - g.numero > 1 ORDER BY 1, 2, 3";
             break;
         case 'libro_comparativo':

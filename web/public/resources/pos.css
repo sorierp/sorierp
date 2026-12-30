@@ -14,7 +14,13 @@
 .pos-suggest { list-style: none; margin: 0 0 8px; padding: 0; }
 .pos-suggest button { width: 100%; text-align: left; padding: 10px; font-size: 15px; }
 .pos-paper { display: inline-block; margin-left: 12px; }
-.pos-links { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.pos-menu { position: relative; display: flex; flex-wrap: wrap; margin: 12px 0; padding: 0 12px; background: #1e3a5f; border-radius: 20px; }
+.pos-menu details { position: relative; }
+.pos-menu summary { padding: 10px 14px; color: #fff; font-weight: 600; cursor: pointer; }
+.pos-menu summary:hover, .pos-menu [open] summary { color: #d4af37; }
+.pos-menu div { position: absolute; top: 100%; left: 0; z-index: 20; min-width: 240px; padding: 6px 0; background: #fff; border: 1px solid #b8c4d0; border-radius: 12px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12); }
+.pos-menu a { display: block; padding: 10px 16px; color: #1e3a5f; text-decoration: none; }
+.pos-menu a:hover, .pos-menu a:focus-visible { background: #fff8ed; }
 .pos-pay, #de-contado { display: grid; gap: 8px; }
 .pos-pay { padding: 12px; border: 1px solid #c9d3df; border-radius: 12px; }
 .pos-total, .pos-change { display: flex; justify-content: space-between; margin: 0; font-size: 18px; }
@@ -23,14 +29,14 @@
 .pos-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .pos-pad button { min-height: 52px; font-size: 22px; }
 .pos-charge { min-height: 56px; font-size: 18px; }
-@media (max-width: 800px) { .pos-screen { grid-template-columns: 1fr; } }
+@media (max-width: 800px) { .pos-screen { grid-template-columns: 1fr; } .pos-menu details { position: static; } .pos-menu div { right: 0; } }
 .pos-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .pos-cats .on { background: #1e3a5f; color: #fff; }
 .pos-stock { margin-left: 8px; color: #4a5a6e; }
 .pos-lines .pos-stock { display: block; margin-left: 0; }
 .pos-stock.none { color: #b00020; font-weight: bold; }
-.pos-shift { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 17px; color: #1e3a5f; }
-.pos-shift strong { margin-right: 8px; }
+.pos-shift { margin: 12px 0 6px; font-size: 17px; color: #1e3a5f; }
+.pos-logo .pos-logo { margin: 8px 0 0 16px; }
 .pos-logo img { max-height: 80px; }
 [data-theme="dark"] .pos-lines th, [data-theme="dark"] .pos-lines td { border-color: #3a475a; }
 [data-theme="dark"] .pos-pay { border-color: #3a475a; }
@@ -38,5 +44,8 @@
 [data-theme="dark"] .pos-stock { color: #9fb0c6; }
 [data-theme="dark"] .pos-stock.none { color: #ff8a80; }
 [data-theme="dark"] .pos-shift { color: #dbe5f1; }
+[data-theme="dark"] .pos-menu div { background: #1b2635; border-color: #3a475a; }
+[data-theme="dark"] .pos-menu a { color: #dbe5f1; }
+[data-theme="dark"] .pos-menu a:hover, [data-theme="dark"] .pos-menu a:focus-visible { background: #2b4a73; }
 
 .pos-table button:disabled { opacity: 0.45; cursor: default; }

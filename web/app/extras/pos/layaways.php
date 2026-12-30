@@ -7,9 +7,9 @@ $states = ['A' => 'Activo', 'F' => 'Facturado', 'X' => 'Anulado'];
 ?>
 <div class="area-content">
     <p><a class="btn-small" href="/modulo/pos"><?= e('← Volver al Punto de Venta') ?></a></p>
-    <h2><i class="fas fa-box-archive"></i> <?= e('Apartados') ?></h2>
+    <h2><i class="fas fa-boxes-stacked"></i> <?= e('Apartados') ?></h2>
     <p class="dim"><?= e($shift === null ? 'Abra un turno para recibir abonos, facturar o anular.' : 'Un apartado nuevo se hace desde la venta: productos, cliente y «Apartar».') ?></p>
-    <table class="lines">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Apartado') ?></th><th><?= e('Fecha') ?></th><th><?= e('Cliente') ?></th><th class="num"><?= e('Total') ?></th><th class="num"><?= e('Abonado') ?></th><th class="num"><?= e('Saldo') ?></th><th><?= e('Estado') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($rows as $r):
@@ -22,7 +22,7 @@ $states = ['A' => 'Activo', 'F' => 'Facturado', 'X' => 'Anulado'];
                 <td><a class="btn-small" href="/pos/apartado?numero=<?= e(urlencode($r['Numero'])) ?>" target="_blank"><?= e('Imprimir') ?></a>
                     <?php if ($r['Estado'] === 'A' && $writes && $shift !== null): ?>
                         <?php if ($balance > 0): ?>
-                        <form method="post" action="/pos/abonar"><?= $token ?><input type="hidden" name="numero" value="<?= e($r['Numero']) ?>">
+                        <form method="post" action="/pos/abonar"><?= $token ?><input type="hidden" name="solicitud" value="<?= e(bin2hex(random_bytes(16))) ?>"><input type="hidden" name="numero" value="<?= e($r['Numero']) ?>">
                             <input type="number" name="valor" min="0.01" step="0.01" value="<?= e((string) $balance) ?>" aria-label="<?= e('Abono') ?>" required>
                             <select name="fuente" aria-label="<?= e('Fuente') ?>"><?php foreach (POS_SOURCES as $key => $label): ?><option value="<?= e($key) ?>"><?= e($label) ?></option><?php endforeach; ?></select>
                             <button type="submit" class="btn-small"><?= e('Abonar') ?></button></form>
@@ -37,5 +37,5 @@ $states = ['A' => 'Activo', 'F' => 'Facturado', 'X' => 'Anulado'];
         <?php endforeach; ?>
         <?php if (!$rows): ?><tr><td colspan="8"><?= e('No hay apartados.') ?></td></tr><?php endif; ?>
         </tbody>
-    </table>
+    </table></div>
 </div>

@@ -1,5 +1,17 @@
 /* SORI: POS screen. Scan a barcode to add a line, set the payment sources and submit the sale. */
 /* FILE: public/resources/pos.js */
+// An open menu closes with a choice, with Escape, or when the user goes elsewhere
+(function () {
+    function shut(keep) {
+        document.querySelectorAll('.pos-menu details[open]').forEach(function (menu) { if (menu !== keep) { menu.open = false; } });
+    }
+    document.addEventListener('click', function (e) { shut(e.target.closest('a') ? null : e.target.closest('.pos-menu details')); });
+    document.addEventListener('focusin', function (e) { shut(e.target.closest('.pos-menu details')); });
+    document.addEventListener('keydown', function (e) {
+        var menu = document.querySelector('.pos-menu details[open]');
+        if (e.key === 'Escape' && menu) { shut(null); menu.querySelector('summary').focus(); }
+    });
+}());
 (function () {
     var form = document.getElementById('pos');
     if (!form) {
@@ -326,7 +338,7 @@
     // A sale with an unknown customer is rejected and the cart is lost, so it is checked before sending
     var customer = document.getElementById('cliente');
     var verified = '';
-    customer.addEventListener('input', function () {
+    customer.addEventListener('input', function (e) {
         var q = customer.value.trim();
         var shown = document.getElementById('cliente-nombre');
         verified = '';
@@ -338,7 +350,7 @@
                 if (customer.value.trim() !== q) { return; }
                 var list = document.getElementById('lista-cliente');
                 list.textContent = '';
-                if (d.nombre !== null) { verified = q; shown.textContent = d.nombre; message.textContent = ''; return; }
+                if (d.nombre !== null) { verified = q; shown.textContent = d.nombre; if (e.isTrusted) { message.textContent = ''; } return; }
                 d.sugeridos.forEach(function (s) {
                     var o = document.createElement('option');
                     o.value = s.nit; o.label = s.nombre; o.textContent = s.nombre;
@@ -516,7 +528,7 @@
             if (tableKey.value) { window.location.href = '/modulo/pos'; return; }
             if (!key) { return; }
             fetch('/pos/mesa?m=' + encodeURIComponent(key), { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (order) {
-                if (typed && order.version) {
+                if (typed && order.ocupada) {
                     tablePick.value = '';
                     message.textContent = 'Esa mesa ya tiene pedido. Borre la venta en pantalla antes de abrirla.';
                     return;
@@ -560,6 +572,7 @@
     sessionStorage.removeItem('pos-venta');
     if (saved && form.hasAttribute('data-restore')) {
         lines = saved.lines;
+        if (saved.solicitud) { form.elements.solicitud.value = saved.solicitud; }
         if (tablePick && saved.table) { tableOpen(saved.table, saved.tableVersion); }
         render();
         document.getElementById('pagos').textContent = '';
@@ -590,6 +603,7 @@
     form.addEventListener('submit', function (e) {
         if (e.defaultPrevented) { return; }
         sessionStorage.setItem('pos-venta', JSON.stringify({
+            solicitud: form.elements.solicitud.value,
             tip: document.getElementById('propina') ? document.getElementById('propina').value : '', tipSource: document.getElementById('propina-fuente') ? document.getElementById('propina-fuente').value : '',
             table: tableKey ? tableKey.value : '', tableVersion: tableVersion ? tableVersion.value : '',
             lines: lines, customer: customer.value, seller: seller.value, term: term.value, received: received.value,

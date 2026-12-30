@@ -273,7 +273,8 @@ function hotel_savebooking(PDO $bd, string $user, array $e): array
             if ($v === null) {
                 return ['error' => "El plan no tiene tarifa para la habitación $room en esa fecha: escriba el valor."];
             }
-            $value = (string) $v;
+            // An imported rate may have more decimals than a typed one
+            $value = num_legacy($v, 2);
         }
         $value_n = money_pos($value, true, exact: true);
         if ($value_n === null) {
@@ -379,7 +380,7 @@ function hotel_checkinfrom(PDO $bd, string $booking, string $room_code): array
             }
             return ['anterior' => [
                 'reserva' => $booking, 'plan' => $r['T822CodPlan'], 'habitacion' => $room_code, 'clase' => $l['T823CodClaseHabitacion'],
-                'adultos' => $l['T823NumAdulto'], 'ninos' => $l['T823NumNino'], 'valor' => $l['T823Valor'],
+                'adultos' => $l['T823NumAdulto'], 'ninos' => $l['T823NumNino'], 'valor' => num_legacy(hotel_num($l['T823Valor']), 2),
                 'llegada' => date('d/m/Y'), 'salida' => $r['T822FechaSalida'], 'observacion' => trim((string) $r['T822Observacion']),
                 'huesped' => [trim((string) $r['T822CodTercero'])],
             ], 'reserva' => $r];
@@ -423,7 +424,7 @@ function hotel_checkin(PDO $bd, string $user, array $e): array
         if ($v === null) {
             return ['error' => 'El plan no tiene tarifa para esa habitación y fecha: escriba el valor.'];
         }
-        $value = (string) $v;
+        $value = num_legacy($v, 2);
     }
     if (money_pos($value, true, exact: true) === null) {
         return ['error' => 'Valor no válido.'];
@@ -592,7 +593,8 @@ function hotel_line(PDO $bd, string $company, string $concept, float $quantity, 
     if (!$c) {
         return ['error' => "Concepto no encontrado: $concept"];
     }
-    $price = (float) $c['valor'];
+    // Charged in cents, as the invoice does: an imported price may have more decimals
+    $price = round((float) $c['valor'], 2);
     if ($value !== null && abs($value - $price) > 0.005) {
         if ($c['libre'] !== 'S') {
             return ['error' => "El concepto $concept no permite cambiar el valor. Use un concepto con valor libre."];
@@ -609,7 +611,7 @@ function hotel_line(PDO $bd, string $company, string $concept, float $quantity, 
 }
 
 // Add a charge to the open folio. $valor null = list price. Returns ['ok'] or ['error'].
-function hotel_addcharge(PDO $bd, string $user, string $folio, string $concept, float $quantity, ?float $value, DateTimeImmutable $date, bool $once_per_day = false): array
+function hotel_addcharge(PDO $bd, string $user, string $folio, string $concept, float $quantity, ?float $value, DateTimeImmutable $date, bool $once_per_day = false, string $request = ''): array
 {
     $company = company_code($bd);
     $quantity = round($quantity, 2);
@@ -667,12 +669,16 @@ function hotel_addcharge(PDO $bd, string $user, string $folio, string $concept, 
             $bd->rollBack();
             return ['error' => "El folio $folio pasaría de " . MONEY_LIMIT . '.'];
         }
+        charge_request_once($bd, $request);
         $n = (string) hotel_one($bd, 'SELECT COALESCE(MAX(CAST(T825Consecutivo AS UNSIGNED)), 0) + 1 FROM T825FOLIODETALLE WHERE T825NumFolio = ? FOR UPDATE', [$folio]);
         $bd->prepare("INSERT INTO T825FOLIODETALLE (T825NumFolio, T825Consecutivo, T825Cantidad, T825CodConcepto, T825Valor, T825ValorIVA, T825Descuento, T825CodCentro, T825Digita, T825CodAmbiente, T825CodZona, T825CodMesa, T825NumCuenta, T825PorcIVA, T825ValorTotal, T825Fecha) VALUES (?, ?, ?, ?, ?, ?, '0', '00', ?, ' ', ' ', ' ', ' ', ?, ?, ?)")
             ->execute([$folio, $n, $stored_quantity, $concept, num_legacy($l['base'], 4), num_legacy($l['iva'], 6), substr($user, 0, 20), num_legacy($l['tarifa'], 2), num_legacy($l['total'], 2), $day]);
         hotel_foliototals($bd, $folio);
         audit($bd, $user, 'MODULO T825FOLIODETALLE', '1');
         $bd->commit();
+    } catch (DocError $ex) {
+        $bd->rollBack();
+        return ['error' => $ex->getMessage()];
     } catch (Throwable $ex) {
         $bd->rollBack();
         error_log('ERROR: [1/2] charge not saved');
@@ -716,6 +722,7 @@ function hotel_cancelprepay(PDO $bd, string $user, string $folio, string $prefix
 {
     $company = company_code($bd);
     return in_transaction($bd, function () use ($bd, $user, $company, $folio, $prefix, $num): array {
+        periods_lock($bd, $company);
         if (hotel_one($bd, 'SELECT T824Estado FROM T824FOLIO WHERE T824NumFolio = ? FOR UPDATE', [$folio]) !== '1') {
             return ['error' => 'El folio no existe o ya está cerrado.'];
         }
@@ -777,7 +784,7 @@ function hotel_chargestay(PDO $bd, string $user, string $folio, string $concept,
     if ($arrival === null || $date->format('Y-m-d') < $arrival->format('Y-m-d')) {
         return ['error' => 'La fecha del alojamiento es anterior a la llegada del huésped o la llegada no es válida.'];
     }
-    return hotel_addcharge($bd, $user, $folio, $concept, 1.0, hotel_num($f['valor_noche']), $date, true);
+    return hotel_addcharge($bd, $user, $folio, $concept, 1.0, round(hotel_num($f['valor_noche']), 2), $date, true);
 }
 
 // Night audit: today's lodging charge to every open folio that does not have it yet. Returns how many it charged and the errors.
@@ -848,6 +855,7 @@ function hotel_saveprepay(PDO $bd, string $user, string $folio, array $e): array
             $bd->rollBack();
             return ['error' => 'El titular del folio no está identificado en Terceros.'];
         }
+        charge_request_once($bd, field($e['solicitud'] ?? ''));
         $num = (string) hotel_one($bd, 'SELECT COALESCE(MAX(CAST(T626NumAbono AS UNSIGNED)), 0) + 1 FROM T626ABONO WHERE T626CodEmpresa = ? AND T626PrefijoAbono = ?', [$company, $prefix]);
         $num = (string) max((int) $num, payment_entry_last($bd, $company, $today->format('Y'), '4', $prefix) + 1);
         $row = [

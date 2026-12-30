@@ -130,6 +130,13 @@ CREATE TABLE IF NOT EXISTS SORI_POS_PAGO (
     KEY idx_turno (Empresa, Turno)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Request identifiers already consumed by a payment transaction. The table name also covers requests from older POS versions.
+CREATE TABLE IF NOT EXISTS SORI_POS_COBRO (
+    Empresa varchar(5) NOT NULL,
+    Solicitud char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    PRIMARY KEY (Empresa, Solicitud)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Shift of each cash return of a POS sale. The return time keeps only the minute, so the shift is saved instead of guessed.
 CREATE TABLE IF NOT EXISTS SORI_POS_DEVOLUCION (
     Empresa     varchar(5)   NOT NULL,
@@ -267,6 +274,9 @@ UPDATE T637TOTALES SET T637TotalSalida = T637TotalEntrada
 -- The POS search shows the supplier of the last purchase of each product; this index keeps that lookup fast.
 CREATE INDEX IF NOT EXISTS idx_sori_mov_articulo ON T612MOVIMIENTO (T612CodEmpresa, T612CodArticulo);
 
+-- The balance of an invoice adds up its payments; this index finds them by invoice.
+CREATE INDEX IF NOT EXISTS idx_sori_abono_factura ON T626ABONO (T626CodEmpresa, T626Prefijo, T626NumFactura);
+
 -- Vouchers created by a customer return that kept the value as a balance.
 CREATE TABLE IF NOT EXISTS SORI_BONOSALDO (
     Empresa    varchar(5)  NOT NULL,
@@ -286,6 +296,7 @@ CREATE TABLE IF NOT EXISTS SORI_POS_PEDIDO (
     Cliente     varchar(15)  NOT NULL DEFAULT '',
     Vendedor    varchar(10)  NOT NULL DEFAULT '',
     Version     int          NOT NULL DEFAULT 1,
+    Abierto     tinyint(1)   NOT NULL DEFAULT 1,
     Usuario     varchar(30)  NOT NULL,
     PRIMARY KEY (Empresa, Mesa)
 ) ENGINE=InnoDB;
@@ -294,6 +305,7 @@ ALTER TABLE SORI_POS_TURNO MODIFY Cajero varchar(30) NOT NULL;
 ALTER TABLE SORI_POS_APARTADO MODIFY Usuario varchar(30) NOT NULL;
 ALTER TABLE SORI_POS_ABONO MODIFY Usuario varchar(30) NOT NULL;
 ALTER TABLE SORI_POS_PEDIDO MODIFY Usuario varchar(30) NOT NULL;
+ALTER TABLE SORI_POS_PEDIDO ADD COLUMN IF NOT EXISTS Abierto tinyint(1) NOT NULL DEFAULT 1 AFTER Version;
 ALTER TABLE CAUDITORIA MODIFY Usuario varchar(30) NULL;
 ALTER TABLE SORI_REMISION MODIFY Digita varchar(30) NOT NULL DEFAULT ' ';
 -- Voluntary tips: off until a liability account is chosen. A tip is owed to the staff, it is not a sale
@@ -434,7 +446,7 @@ CREATE TABLE IF NOT EXISTS SORI_TEC_LIQ_LINEA (
     Posterior tinyint NOT NULL DEFAULT 0,
     PRIMARY KEY (Id),
     UNIQUE KEY idx_factura (Empresa, Nit, Prefijo, Factura),
-    UNIQUE KEY idx_aplicacion (Liquidacion, Ajuste),
+    UNIQUE KEY idx_aplicado (Liquidacion, Ajuste, Posterior),
     KEY idx_ajuste (Ajuste)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -451,3 +463,4 @@ CREATE TABLE IF NOT EXISTS SORI_DEVCOMPRAFAVOR (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 ALTER TABLE SORI_TEC_AJUSTE ADD COLUMN IF NOT EXISTS ComisionExacta decimal(27,12) DEFAULT NULL AFTER Porcentaje;
+ALTER TABLE SORI_TEC_LIQ_LINEA ADD UNIQUE KEY IF NOT EXISTS idx_aplicado (Liquidacion, Ajuste, Posterior), DROP INDEX IF EXISTS idx_aplicacion;

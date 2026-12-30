@@ -80,7 +80,8 @@ function contact_save(PDO $bd, string $typed_by, array $input, bool $fresh_item)
         return (bool) $st->fetchColumn();
     };
 
-    if (!preg_match('/^[0-9]{3,15}$/', $tax_id)) {
+    // The rule is for new third parties only: an existing one, maybe imported with a hyphen or letters, is looked up below
+    if ($fresh_item && !preg_match('/^[0-9]{3,15}$/D', $tax_id)) {
         return ['error' => 'Documento no válido: use entre 3 y 15 números, sin puntos ni guiones.'];
     }
     $document_type = $c('documento_tipo');

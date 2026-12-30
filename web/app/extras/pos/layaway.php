@@ -97,7 +97,7 @@ function pos_layaway_amount(string $source, string $text, ?float &$value): ?stri
 }
 
 // $items as in pos_sale: [code, quantity, price, line discount, price list]
-function pos_layaway_create(PDO $bd, string $user, array $items, string $customer, string $seller, string $source, string $value_text): array
+function pos_layaway_create(PDO $bd, string $user, array $items, string $customer, string $seller, string $source, string $value_text, string $request = ''): array
 {
     $config = pos_config($bd);
     $shift = pos_shift_current($bd, $user);
@@ -145,7 +145,7 @@ function pos_layaway_create(PDO $bd, string $user, array $items, string $custome
     if ($account === '') {
         return ['error' => 'Falta la cuenta ' . POS_ADVANCE_ACCOUNT . ' (anticipos de clientes) en el plan de cuentas.'];
     }
-    return in_transaction($bd, function () use ($bd, $user, $company_id, $v, $cfg, $shift, $seller, $source, $value, $total, $account): array {
+    return in_transaction($bd, function () use ($bd, $user, $company_id, $v, $cfg, $shift, $seller, $source, $value, $total, $account, $request): array {
         // The company lock goes before any plain read, or the transaction would not see what the tills just saved
         periods_lock($bd, $company_id);
         $error = invoice_verify($bd, $v, $cfg);
@@ -158,6 +158,7 @@ function pos_layaway_create(PDO $bd, string $user, array $items, string $custome
         $st = $bd->prepare('SELECT COALESCE(MAX(CAST(Numero AS UNSIGNED)), 0) + 1 FROM SORI_POS_APARTADO WHERE Empresa = ?');
         $st->execute([$company_id]);
         $number = (string) $st->fetchColumn();
+        charge_request_once($bd, $request);
         $layaway = ['Numero' => $number, 'Cliente' => $v['nit'], 'Cuenta' => $account];
         $bd->prepare("INSERT INTO SORI_POS_APARTADO (Empresa, Numero, Fecha, Hora, Cliente, Vendedor, Total, Cuenta, Estado, Usuario) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'A', ?)")
             ->execute([$company_id, $number, date('d/m/Y'), date('H:i:s'), $v['nit'], $seller, num_legacy($total, 2), $account, $user]);
@@ -172,7 +173,7 @@ function pos_layaway_create(PDO $bd, string $user, array $items, string $custome
     }, 'No se pudo guardar el apartado.');
 }
 
-function pos_layaway_pay(PDO $bd, string $user, string $number, string $source, string $value_text): array
+function pos_layaway_pay(PDO $bd, string $user, string $number, string $source, string $value_text, string $request = ''): array
 {
     $shift = pos_shift_current($bd, $user);
     if ($shift === null) {
@@ -183,7 +184,7 @@ function pos_layaway_pay(PDO $bd, string $user, string $number, string $source, 
         return ['error' => $error];
     }
     $company_id = company_code($bd);
-    return in_transaction($bd, function () use ($bd, $user, $company_id, $number, $shift, $source, $value): array {
+    return in_transaction($bd, function () use ($bd, $user, $company_id, $number, $shift, $source, $value, $request): array {
         $closed = period_locked($bd, $company_id, new DateTimeImmutable('today'));
         if ($closed !== null) {
             return ['error' => $closed];
@@ -192,6 +193,7 @@ function pos_layaway_pay(PDO $bd, string $user, string $number, string $source, 
         if (!pos_shift_lock($bd, $shift)) {
             return ['error' => 'El turno ya estaba cerrado.'];
         }
+        charge_request_once($bd, $request);
         $balance = round((float) $layaway['Total'] - pos_layaway_paid($bd, $number), 2);
         if ($value > $balance + 0.005) {
             return ['error' => 'El abono supera el saldo: ' . num_format($balance, 2) . '.'];

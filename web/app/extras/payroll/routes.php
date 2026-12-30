@@ -22,6 +22,7 @@ switch ($screen) {
     case 'periodos':
         if ($post) {
             $r = payroll_genperiods($bd, $u['usuario'], field($_POST['anio'] ?? ''), field($_POST['tipo'] ?? ''));
+            form_keep($route, $r);
             $notice($r['ok'] ?? $r['error']);
             redirect('/nomina/periodos');
         }
@@ -92,6 +93,7 @@ switch ($screen) {
                 'contabilizar' => payroll_post($bd, $u['usuario'], $code),
                 default => ['error' => 'Acción no válida.'],
             };
+            form_keep($route, $r);
             $notice($r['ok'] ?? $r['error']);
             redirect('/nomina/liquidar?p=' . urlencode($code));
         }
@@ -107,8 +109,15 @@ switch ($screen) {
         $concepts = payroll_items($bd);
         if ($post) {
             $r = payroll_saveaccounts($bd, $u['usuario'], $year, $code, $_POST);
-            $notice($r['ok'] ?? $r['error']);
-            redirect('/nomina/contable?' . http_build_query(['a' => $year, 'c' => $code]));
+            if (isset($r['ok'])) {
+                $notice($r['ok']);
+                redirect('/nomina/contable?' . http_build_query(['a' => $year, 'c' => $code]));
+            }
+            $data['error'] = $r['error'];
+            foreach (array_filter((array) ($_POST['partidas'] ?? []), 'is_array') as $line) {
+                $data['typed_rows'][] = ['id' => field($line['id'] ?? ''), 'side' => field($line['side'] ?? ''), 'account' => field($line['account'] ?? ''),
+                    'tax_id' => field($line['tax_id'] ?? ''), 'points' => round((float) str_replace(',', '.', field($line['percent'] ?? '')) * 100)];
+            }
         }
         $c = $code === '' ? null : ($concepts[payroll_code($code)] ?? null);
         $code === '' || $c !== null || fail(404, 'No encontrado');
@@ -151,6 +160,7 @@ switch ($screen) {
         if ($post) {
             $remove = ($_POST['accion'] ?? '') === 'quitar';
             $r = payroll_savefixed($bd, $u['usuario'], $tax_id, field($_POST['concepto'] ?? ''), $remove ? null : field($_POST['valor'] ?? ''));
+            form_keep($route, $r);
             $notice($r['ok'] ?? $r['error']);
             redirect('/nomina/fijos?n=' . urlencode($tax_id));
         }
@@ -163,6 +173,7 @@ switch ($screen) {
             $remove = ($_POST['accion'] ?? '') === 'quitar';
             $r = payroll_savenovelty($bd, $u['usuario'], $code, field($_POST['nit'] ?? ''), field($_POST['concepto'] ?? ''),
                 $remove ? null : field($_POST['valor'] ?? ''), field($_POST['obs'] ?? ''));
+            form_keep($route, $r);
             $notice($r['ok'] ?? $r['error']);
             redirect('/nomina/novedades?p=' . urlencode($code));
         }
@@ -180,9 +191,12 @@ switch ($screen) {
                 $r = payroll_advance_annul($bd, $u['usuario'], field($_POST['numero'] ?? ''));
             } elseif ($action === 'config') {
                 $r = payroll_advance_config_save($bd, $u['usuario'], field($_POST['tipo'] ?? ''), field($_POST['cuenta'] ?? ''), field($_POST['concepto'] ?? ''));
+            } elseif (!charge_request_valid(field($_POST['solicitud'] ?? ''))) {
+                $r = ['error' => 'La solicitud de cobro no es válida. Revise el formulario e intente de nuevo.'];
             } else {
                 $r = payroll_advance_create($bd, $u['usuario'], $_POST);
             }
+            form_keep($route, $r);
             $notice($r['ok'] ?? $r['error']);
             redirect('/nomina/vales');
         }

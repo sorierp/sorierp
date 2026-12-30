@@ -56,6 +56,7 @@ $registry_row = static function (string $item_code, string $quantity, string $va
     <?php endif; ?>
     <form method="post" action="<?= e($document['ruta']) ?>" id="documento">
         <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+        <?php if ($module['id'] === 'facturas'): ?><input type="hidden" name="solicitud" value="<?= e(charge_request_token(field($o['solicitud'] ?? ''))) ?>"><?php endif; ?>
         <?php if (!empty($o['remision'])): ?><input type="hidden" name="remision" value="<?= e((string) $o['remision']) ?>"><?php endif; ?>
         <?php if (!empty($o['cotizacion'])): ?><input type="hidden" name="cotizacion" value="<?= e((string) $o['cotizacion']) ?>"><?php endif; ?>
         <?php if (!empty($o['orden_trabajo'])): ?><input type="hidden" name="orden_trabajo" value="<?= e((string) $o['orden_trabajo']) ?>"><?php endif; ?>

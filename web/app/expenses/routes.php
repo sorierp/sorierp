@@ -31,7 +31,9 @@ switch ($screen) {
     case 'causar':
         $writes || fail(403, 'Prohibido');
         if ($post) {
-            $r = expense_cause($bd, $u['usuario'], $_POST);
+            $r = charge_request_valid(field($_POST['solicitud'] ?? ''))
+                ? expense_cause($bd, $u['usuario'], $_POST)
+                : ['error' => 'La solicitud de causación no es válida. Revise el formulario e intente de nuevo.'];
             if (isset($r['ok'])) {
                 $notice($r['ok']);
                 redirect('/gastos/ver?' . http_build_query(['a' => $r['year'], 'n' => $r['number']]));
@@ -64,7 +66,9 @@ switch ($screen) {
         }
         $n === '' || $cause !== null || fail(404, 'No encontrado');
         if ($post) {
-            $r = expense_pay($bd, $u['usuario'], $_POST);
+            $r = charge_request_valid(field($_POST['solicitud'] ?? ''))
+                ? expense_pay($bd, $u['usuario'], $_POST)
+                : ['error' => 'La solicitud de pago no es válida. Revise el formulario e intente de nuevo.'];
             if (isset($r['ok'])) {
                 $notice($r['ok']);
                 redirect('/gastos/pagos?a=' . urlencode($r['year']));

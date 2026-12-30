@@ -55,11 +55,12 @@ function bonus_issue(PDO $bd, string $user, array $input): array
     $value = num_legacy($cents / 100, 2);
     $audit_user = $user;
     $user = substr($user, 0, 20);
-    return in_transaction($bd, function () use ($bd, $user, $audit_user, $company, $day, $year, $date, $customer, $type, $bank, $liability, $center, $value): array {
+    return in_transaction($bd, function () use ($bd, $user, $audit_user, $company, $day, $year, $date, $customer, $type, $bank, $liability, $center, $value, $input): array {
         $closed = period_locked($bd, $company, $day);
         if ($closed !== null) {
             return ['error' => $closed];
         }
+        charge_request_once($bd, field($input['solicitud'] ?? ''));
         $last = (int) expense_one($bd, 'SELECT MAX(CAST(T709Numero AS UNSIGNED)) FROM T709BONO WHERE T709CodEmpresa = ?', [$company]);
         $last_entry = (int) expense_one($bd, 'SELECT MAX(CAST(T104NumeroDoc AS UNSIGNED)) FROM T104DOCUMENTO
             WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ?', [$company, $year, $type]);
@@ -234,6 +235,7 @@ function bonus_cancel(PDO $bd, string $user, array $input): array
     $company = company_code($bd);
     $number = field($input['k1'] ?? '');
     return in_transaction($bd, static function () use ($bd, $user, $company, $number): array {
+        periods_lock($bd, $company);
         $st = $bd->prepare('SELECT * FROM T709BONO WHERE T709CodEmpresa = ? AND T709Numero = ? FOR UPDATE');
         $st->execute([$company, $number]);
         $b = $st->fetch();

@@ -36,6 +36,7 @@ $prior = $prior ?? [];
         </form>
         <form method="post" action="/modulo/contabilidad/nuevo">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+            <input type="hidden" name="solicitud" value="<?= e(charge_request_token(field($prior['solicitud'] ?? ''))) ?>">
             <input type="hidden" name="fecha" value="<?= e($date) ?>">
             <div class="form-grid">
                 <label><?= e('Tipo de comprobante') ?>

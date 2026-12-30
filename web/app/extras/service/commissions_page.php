@@ -16,7 +16,7 @@ $route = '/modulo/ordenes_trabajo/comisiones';
         <button class="btn-small"><?= e('Guardar liquidación') ?></button>
     </form>
     <h3><?= e('Ajustes por devoluciones') ?></h3>
-    <table class="table">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Ajuste') ?></th><th><?= e('Fecha') ?></th><th><?= e('Factura y nota crédito') ?></th><th><?= e('Técnico') ?></th><th><?= e('Valor') ?></th><th><?= e('Aplicado') ?></th><th><?= e('Pendiente de aplicar') ?></th><th><?= e('Estado y decisión') ?></th></tr></thead>
         <tbody>
         <?php foreach ($adjustments as $a): ?>
@@ -47,9 +47,9 @@ $route = '/modulo/ordenes_trabajo/comisiones';
             </tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
     <h3><?= e('Liquidaciones guardadas') ?></h3>
-    <table class="table">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Liquidación') ?></th><th><?= e('Técnico') ?></th><th><?= e('Período') ?></th><th><?= e('Total original') ?></th><th><?= e('Neto a pagar') ?></th><th><?= e('Pago') ?></th></tr></thead>
         <tbody>
         <?php foreach ($settlements as $s): ?>
@@ -71,5 +71,5 @@ $route = '/modulo/ordenes_trabajo/comisiones';
                     <?php endif; ?></td></tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
 </div>

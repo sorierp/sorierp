@@ -6,7 +6,7 @@ declare(strict_types=1);
 // Tables of the company with their name, marking those with an open order. Key: room|zone|code
 function pos_tables(PDO $bd): array
 {
-    $st = $bd->prepare('SELECT Mesa FROM SORI_POS_PEDIDO WHERE Empresa = ?');
+    $st = $bd->prepare('SELECT Mesa FROM SORI_POS_PEDIDO WHERE Empresa = ? AND Abierto = 1');
     $st->execute([company_code($bd)]);
     $open = array_flip($st->fetchAll(PDO::FETCH_COLUMN));
     $tables = [];
@@ -26,6 +26,12 @@ function pos_table_order(PDO $bd, string $table, bool $lock = false): ?array
     $st = $bd->prepare('SELECT * FROM SORI_POS_PEDIDO WHERE Empresa = ? AND Mesa = ?' . ($lock ? ' FOR UPDATE' : ''));
     $st->execute([company_code($bd), $table]);
     return $st->fetch() ?: null;
+}
+
+// Old tabs can hold a version from before closed orders kept their version.
+function pos_table_version(string $token): int
+{
+    return preg_match('/^v([0-9]{1,10})$/D', $token, $parts) ? (int) $parts[1] : -1;
 }
 
 // Cart sent by the screen, with the name of each product read again; null when it is not valid
@@ -55,7 +61,7 @@ function pos_table_lines(PDO $bd, string $json): ?array
     return $lines;
 }
 
-// Saves the order of a table. Version 0 is a free table; another one must still be the saved one.
+// The version survives closing an order, including when the table becomes free.
 // With $kitchen, returns in 'comanda' what changed since the last ticket and marks it as sent.
 function pos_table_save(PDO $bd, string $user, string $table, int $version, array $lines, string $customer, string $seller, bool $kitchen): array
 {
@@ -92,14 +98,13 @@ function pos_table_save(PDO $bd, string $user, string $table, int $version, arra
             }
             $sent = $now;
         }
-        // Nothing ordered and nothing the kitchen knows about: the table is free again
-        if (!$lines && !$sent) {
-            $bd->prepare('DELETE FROM SORI_POS_PEDIDO WHERE Empresa = ? AND Mesa = ?')->execute([$company_id, $table]);
-        } else {
-            $values = [json_encode($lines, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), json_encode((object) $sent, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $customer, $seller, $user, $company_id, $table];
+        $open = $lines || $sent;
+        if ($open || $order !== null) {
+            $values = [json_encode($lines, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), json_encode((object) $sent, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                $open ? $customer : '', $open ? $seller : '', $open ? $user : '', (int) $open, $company_id, $table];
             $bd->prepare($order === null
-                ? 'INSERT INTO SORI_POS_PEDIDO (Lineas, Cocina, Cliente, Vendedor, Usuario, Empresa, Mesa) VALUES (?, ?, ?, ?, ?, ?, ?)'
-                : 'UPDATE SORI_POS_PEDIDO SET Lineas = ?, Cocina = ?, Cliente = ?, Vendedor = ?, Usuario = ?, Version = Version + 1 WHERE Empresa = ? AND Mesa = ?')->execute($values);
+                ? 'INSERT INTO SORI_POS_PEDIDO (Lineas, Cocina, Cliente, Vendedor, Usuario, Abierto, Empresa, Mesa) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+                : 'UPDATE SORI_POS_PEDIDO SET Lineas = ?, Cocina = ?, Cliente = ?, Vendedor = ?, Usuario = ?, Abierto = ?, Version = Version + 1 WHERE Empresa = ? AND Mesa = ?')->execute($values);
         }
         $bd->commit();
         return ['ok' => true, 'comanda' => $ticket];
@@ -117,18 +122,19 @@ function pos_table_save(PDO $bd, string $user, string $table, int $version, arra
     }
 }
 
-// Inside the sale transaction: the charged order is removed, or the whole sale rolls back.
-// Version 0 is an order typed and charged without saving it: the table must still be free.
+// Consume this version inside the sale transaction, even for an order charged without saving it.
 function pos_table_close(PDO $bd, string $table, int $version): void
 {
-    if ($version === 0) {
-        $free = pos_table_order($bd, $table, true) === null;
-    } else {
-        $st = $bd->prepare('DELETE FROM SORI_POS_PEDIDO WHERE Empresa = ? AND Mesa = ? AND Version = ?');
-        $st->execute([company_code($bd), $table, $version]);
-        $free = $st->rowCount() === 1;
+    $company = company_code($bd);
+    if ($version === 0 && pos_table_order($bd, $table, true) === null) {
+        $bd->prepare("INSERT INTO SORI_POS_PEDIDO (Empresa, Mesa, Lineas, Cocina, Usuario, Abierto) VALUES (?, ?, '[]', '{}', '', 0)")
+            ->execute([$company, $table]);
+        return;
     }
-    if (!$free) {
+    $st = $bd->prepare("UPDATE SORI_POS_PEDIDO SET Lineas = '[]', Cocina = '{}', Cliente = '', Vendedor = '', Usuario = '',
+        Abierto = 0, Version = Version + 1 WHERE Empresa = ? AND Mesa = ? AND Version = ?");
+    $st->execute([$company, $table, $version]);
+    if ($st->rowCount() !== 1) {
         throw new DocError('La mesa cambió desde que la abrió. La venta no se guardó; abra la mesa de nuevo.');
     }
 }

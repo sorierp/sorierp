@@ -46,7 +46,7 @@ function pos_shift_current(PDO $bd, string $user): ?array
     return $st->fetch() ?: null;
 }
 
-function pos_shift_open(PDO $bd, string $user, string $base_text): array
+function pos_shift_open(PDO $bd, string $user, string $base_text, string $request = ''): array
 {
     $base = money_pos($base_text === '' ? '0' : $base_text, true);
     if ($base === null) {
@@ -58,10 +58,11 @@ function pos_shift_open(PDO $bd, string $user, string $base_text): array
         return ['error' => 'No se pudo abrir el turno. Intente de nuevo.'];
     }
     try {
-        return in_transaction($bd, static function () use ($bd, $user, $base, $company_id): array {
+        return in_transaction($bd, static function () use ($bd, $user, $base, $company_id, $request): array {
             if (pos_shift_current($bd, $user) !== null) {
                 return ['error' => 'Ya tiene un turno abierto.'];
             }
+            charge_request_once($bd, $request);
             $st = $bd->prepare('SELECT COALESCE(MAX(CAST(Numero AS UNSIGNED)), 0) + 1 FROM SORI_POS_TURNO WHERE Empresa = ?');
             $st->execute([$company_id]);
             $number = (string) $st->fetchColumn();
@@ -160,11 +161,14 @@ function pos_shift_lock(PDO $bd, array $shift): bool
 }
 
 // Run a write on the open shift of the cashier, numbered and inside one transaction
-function pos_shift_write(PDO $bd, string $user, string $kind, callable $write): array
+function pos_shift_write(PDO $bd, string $user, string $kind, callable $write, ?string $shift_number = null): array
 {
     $shift = pos_shift_current($bd, $user);
     if ($shift === null) {
         return ['error' => 'No tiene un turno abierto.'];
+    }
+    if ($shift_number !== null && (string) $shift['Numero'] !== $shift_number) {
+        return ['error' => 'El formulario pertenece a otro turno. Vuelva a abrirlo.'];
     }
     $lock = number_lock($bd, $kind, company_code($bd), 'N');
     if ($lock === null) {
@@ -175,6 +179,9 @@ function pos_shift_write(PDO $bd, string $user, string $kind, callable $write): 
         $r = pos_shift_lock($bd, $shift) ? $write($shift) : ['error' => 'El turno ya estaba cerrado.'];
         isset($r['error']) ? $bd->rollBack() : $bd->commit();
         return $r;
+    } catch (DocError $ex) {
+        $bd->rollBack();
+        return ['error' => $ex->getMessage()];
     } catch (Throwable $ex) {
         if ($bd->inTransaction()) {
             $bd->rollBack();
@@ -196,7 +203,7 @@ function pos_next_number(PDO $bd, string $table): string
 }
 
 // Cash entry (E) or withdrawal (S) without a sale
-function pos_vale_save(PDO $bd, string $user, string $type, string $person, string $reason, string $value_text): array
+function pos_vale_save(PDO $bd, string $user, string $type, string $person, string $reason, string $value_text, string $request = '', ?string $shift_number = null): array
 {
     if ($type !== 'E' && $type !== 'S') {
         return ['error' => 'El tipo de vale no es válido.'];
@@ -211,17 +218,18 @@ function pos_vale_save(PDO $bd, string $user, string $type, string $person, stri
     if ($value === null) {
         return ['error' => 'El valor del vale no es válido.'];
     }
-    return pos_shift_write($bd, $user, 'posvale', static function (array $shift) use ($bd, $user, $type, $person, $reason, $value): array {
+    return pos_shift_write($bd, $user, 'posvale', static function (array $shift) use ($bd, $user, $type, $person, $reason, $value, $request): array {
         $expected = pos_shift_expected($bd, $shift);
         if ($type === 'S' && $value > $expected + 0.005) {
             return ['error' => 'La salida supera el efectivo del cajón: ' . num_format($expected, 2) . '.'];
         }
+        charge_request_once($bd, $request);
         $number = pos_next_number($bd, 'SORI_POS_VALE');
         $bd->prepare("INSERT INTO SORI_POS_VALE (Empresa, Numero, Turno, Tipo, Fecha, Hora, Persona, Motivo, Valor, Estado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'A')")
             ->execute([$shift['Empresa'], $number, $shift['Numero'], $type, date('d/m/Y'), date('H:i:s'), $person, $reason, num_legacy($value, 2)]);
         audit($bd, $user, 'POS VALE ' . $number . ' CREADO');
         return ['ok' => $number];
-    });
+    }, $shift_number);
 }
 
 // Annul a voucher of the open shift of the cashier; it stays listed
@@ -257,7 +265,7 @@ function pos_vales(PDO $bd, string $shift): array
 }
 
 // Count of the drawer without closing the shift
-function pos_arqueo_save(PDO $bd, string $user, array $counts, string $note): array
+function pos_arqueo_save(PDO $bd, string $user, array $counts, string $note, string $request = '', ?string $shift_number = null): array
 {
     $count = pos_count($counts);
     if (isset($count['error'])) {
@@ -266,7 +274,8 @@ function pos_arqueo_save(PDO $bd, string $user, array $counts, string $note): ar
     if (text_len($note) > 100) {
         return ['error' => 'La nota admite hasta 100 caracteres.'];
     }
-    return pos_shift_write($bd, $user, 'posarqueo', static function (array $shift) use ($bd, $user, $count, $note): array {
+    return pos_shift_write($bd, $user, 'posarqueo', static function (array $shift) use ($bd, $user, $count, $note, $request): array {
+        charge_request_once($bd, $request);
         $expected = pos_shift_expected($bd, $shift);
         $number = pos_next_number($bd, 'SORI_POS_ARQUEO');
         $bd->prepare('INSERT INTO SORI_POS_ARQUEO (Empresa, Numero, Turno, Fecha, Hora, Esperado, Contado, Diferencia, Conteo, Nota) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -274,7 +283,7 @@ function pos_arqueo_save(PDO $bd, string $user, array $counts, string $note): ar
                 pos_cash_total(round($count['total'] - $expected, 2)), $count['texto'], $note === '' ? ' ' : $note]);
         audit($bd, $user, 'POS ARQUEO ' . $number . ' TURNO ' . $shift['Numero']);
         return ['ok' => $number];
-    });
+    }, $shift_number);
 }
 
 function pos_arqueo_get(PDO $bd, string $number): ?array
@@ -295,11 +304,14 @@ function pos_history(PDO $bd): array
     return ['turnos' => $shifts->fetchAll(), 'arqueos' => $counts->fetchAll()];
 }
 
-function pos_shift_close(PDO $bd, string $user, array $counts): array
+function pos_shift_close(PDO $bd, string $user, array $counts, ?string $shift_number = null): array
 {
     $shift = pos_shift_current($bd, $user);
     if ($shift === null) {
         return ['error' => 'No tiene un turno abierto.'];
+    }
+    if ($shift_number !== null && (string) $shift['Numero'] !== $shift_number) {
+        return ['error' => 'El formulario pertenece a otro turno. Vuelva a abrir el cierre.'];
     }
     $count = pos_count($counts);
     if (isset($count['error'])) {
@@ -388,7 +400,7 @@ function pos_authority_error(PDO $bd, array $items, array $saved = []): ?string
 
 // Cash or credit sale. $items is a list of [code, quantity, price, line discount, price list]; $payments is a list of [source, value]; $received_text is the cash given.
 // An empty customer is the configured final consumer. A credit payment method in $term makes it a credit sale: it needs a customer and takes no payments.
-function pos_sale(PDO $bd, string $user, array $items, array $payments, string $received_text, string $customer = '', string $seller = '', string $term = '', string $bonus_number = '', string $bonus_text = '', string $table = '', int $table_version = 0, string $tip_text = '', string $tip_source = 'contado'): array
+function pos_sale(PDO $bd, string $user, array $items, array $payments, string $received_text, string $customer = '', string $seller = '', string $term = '', string $bonus_number = '', string $bonus_text = '', string $table = '', int $table_version = 0, string $tip_text = '', string $tip_source = 'contado', string $request = ''): array
 {
     $config = pos_config($bd);
     if ($config === null) {
@@ -504,11 +516,12 @@ function pos_sale(PDO $bd, string $user, array $items, array $payments, string $
         $input['pago'] = $cash * 2 >= $total ? PAY_CASH : PAY_BANK;
     }
     $number = '';
-    $after = static function (PDO $bd, string $num) use ($by_source, $shift, $cash, $received, $config, $table, $table_version, $tip, $tip_source, $cash_due, $input, &$number): void {
+    $after = static function (PDO $bd, string $num) use ($by_source, $shift, $cash, $received, $config, $table, $table_version, $tip, $tip_source, $cash_due, $input, $request, &$number): void {
         // The shift can be closed while the sale is being saved: locked and checked here, the whole sale rolls back
         if (!pos_shift_lock($bd, $shift)) {
             throw new DocError('El turno ya estaba cerrado. La venta no se guardó.');
         }
+        charge_request_once($bd, $request);
         $row = $bd->prepare('INSERT INTO SORI_POS_PAGO (Empresa, Prefijo, Factura, Consecutivo, Turno, Fuente, Valor, Recibido, Cambio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
         $n = 0;
         foreach ($by_source as $source => $amount) {
@@ -529,7 +542,7 @@ function pos_sale(PDO $bd, string $user, array $items, array $payments, string $
     if (isset($r['error'])) {
         return $r;
     }
-    return ['ok' => ['prefijo' => $config['prefijo'], 'numero' => $r['claves']['k2']]];
+    return ['ok' => ['prefijo' => $config['prefijo'], 'numero' => $r['claves']['k2']], 'aviso' => $r['aviso']];
 }
 
 // Payments of a POS invoice, in order

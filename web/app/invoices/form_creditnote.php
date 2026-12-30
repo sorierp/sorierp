@@ -40,6 +40,7 @@ if ($invoice) {
         <?php else: ?>
         <form method="post" action="/modulo/facturas/devolucion">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+            <input type="hidden" name="solicitud" value="<?= e(charge_request_token(field($o['solicitud'] ?? ''))) ?>">
             <input type="hidden" name="prefijo" value="<?= e($invoice['prefijo']) ?>">
             <input type="hidden" name="numero" value="<?= e($invoice['numero']) ?>">
             <div class="form-grid">

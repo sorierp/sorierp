@@ -56,6 +56,7 @@ if ($purchase) {
         <?php else: ?>
         <form method="post" action="/modulo/pagos/nuevo">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+            <input type="hidden" name="solicitud" value="<?= e(charge_request_token(field($o['solicitud'] ?? ''))) ?>">
             <input type="hidden" name="tipo" value="<?= e($purchase['tipo']) ?>">
             <input type="hidden" name="anio" value="<?= e($purchase['documento_anio']) ?>">
             <input type="hidden" name="numero" value="<?= e($purchase['numero']) ?>">

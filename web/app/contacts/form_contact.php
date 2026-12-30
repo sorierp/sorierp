@@ -103,7 +103,7 @@ $route = $edit ? '/modulo/terceros/editar' : '/modulo/terceros/nuevo';
             <label><?= e('Sexo') ?>
                 <select name="sexo">
                     <?php $sex_selected = $v('sexo'); foreach (['' => '', '1' => 'Masculino', '2' => 'Femenino'] as $k => $n): ?>
-                    <option value="<?= e($k) ?>"<?= $k === $sex_selected ? ' selected' : '' ?>><?= e($n === '' ? '' : $n) ?></option>
+                    <option value="<?= e($k) ?>"<?= (string) $k === $sex_selected ? ' selected' : '' ?>><?= e($n === '' ? '' : $n) ?></option>
                     <?php endforeach; ?>
                 </select>
             </label>

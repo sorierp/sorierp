@@ -31,7 +31,7 @@ $prices = (array) ($o['precio'] ?? []);
                 <?php else: ?>
                     <select name="tipo">
                         <?php $type_selected = $v('tipo', '1'); foreach (['1' => 'Almacén', '2' => 'Servicio'] as $k => $n): ?>
-                        <option value="<?= e($k) ?>"<?= $k === $type_selected ? ' selected' : '' ?>><?= e($n) ?></option>
+                        <option value="<?= e($k) ?>"<?= (string) $k === $type_selected ? ' selected' : '' ?>><?= e($n) ?></option>
                         <?php endforeach; ?>
                     </select>
                 <?php endif; ?>

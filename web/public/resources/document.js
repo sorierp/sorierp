@@ -48,7 +48,7 @@
         articulos.querySelectorAll('.registry').forEach(function (registro) {
             var cantidad = decimal(registro.querySelector('.f-qty'));
             var valor = parseFloat(registro.querySelector('.f-value').value) || 0;
-            if (!registro.querySelector('.f-value').readOnly) {
+            if (!registro.querySelector('.f-value').readOnly && valor !== Number(registro.dataset.precioCotizado)) {
                 valor = decimal(registro.querySelector('.f-value'));
             }
             var desc = decimal(registro.querySelector('.f-disc'));
@@ -79,6 +79,7 @@
     var consultas = new WeakMap();
 
     function limpiarArticulo(registro) {
+        delete registro.dataset.precioCotizado;
         registro.querySelector('.f-name').textContent = '';
         registro.querySelector('.f-stock').textContent = '';
         registro.dataset.iva = '0';
@@ -125,6 +126,11 @@
             registro.querySelector('.f-stock').textContent = c.existencia !== null && c.existencia <= 0
                 ? 'Sin existencias en esta bodega.' : '';
             registro.dataset.iva = c.iva;
+            if (c.precio_cotizado === undefined) {
+                delete registro.dataset.precioCotizado;
+            } else {
+                registro.dataset.precioCotizado = c.precio_cotizado;
+            }
             valor.readOnly = !c.precio_libre;
             desc.readOnly = !c.descuento_libre;
             if (!conservar || !c.precio_libre || valor.value === '') {
@@ -169,7 +175,7 @@
             }
             var barcodes = rows.filter(function (item) { return item.coincide_barra; });
             var item = rows.find(function (candidate) { return candidate.codigo === q; });
-            if (!item && barcodes.length === 1 && rows.length < 20) {
+            if (!item && barcodes.length === 1) {
                 item = barcodes[0];
             }
             if (item) {

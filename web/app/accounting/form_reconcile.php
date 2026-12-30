@@ -41,7 +41,7 @@ $pending = (float) ($totals['pending'] ?? 0);
         <?php if ($can_save): ?>
         <p class="dim"><?= e('Marque lo que aparece en el extracto del banco. Lo que quede sin marcar es lo pendiente: cheques girados no cobrados y consignaciones en tránsito.') ?></p>
         <?php endif; ?>
-        <table class="table"><thead><tr><th></th><th><?= e('Documento') ?></th><th><?= e('Fecha') ?></th><th><?= e('Tercero') ?></th><th><?= e('Débito') ?></th><th><?= e('Crédito') ?></th></tr></thead><tbody>
+        <div class="table-wrap"><table class="content-table"><thead><tr><th></th><th><?= e('Documento') ?></th><th><?= e('Fecha') ?></th><th><?= e('Tercero') ?></th><th><?= e('Débito') ?></th><th><?= e('Crédito') ?></th></tr></thead><tbody>
             <?php foreach ($rows as $r): $key = $r['anio'] . '|' . $r['tipo'] . '|' . $r['numero'] . '|' . $r['consec']; $done = $r['conciliado'] !== '' && $r['conciliado'] !== RECONCILE_NONE; ?>
             <tr><td><input type="checkbox" name="marcar[]" value="<?= e($key) ?>"<?= $done ? ' checked' : '' ?><?= $can_save ? '' : ' disabled' ?>></td><td><?= e($r['tipo'] . '-' . $r['numero']) ?></td><td><?= e($r['fecha']) ?></td><td><?= e($r['nit']) ?></td>
                 <td class="num"><?= e($money((float) $r['debito'])) ?></td><td class="num"><?= e($money((float) $r['credito'])) ?></td></tr>
@@ -51,7 +51,7 @@ $pending = (float) ($totals['pending'] ?? 0);
                 <td class="num"><?= e($money((float) $r['debito'])) ?></td><td class="num"><?= e($money((float) $r['credito'])) ?></td></tr>
             <?php endforeach; ?>
             <?php if (!$rows && !$later): ?><tr><td colspan="6"><?= e('No hay movimientos pendientes ni conciliados en este corte.') ?></td></tr><?php endif; ?>
-        </tbody></table>
+        </tbody></table></div>
         <input type="hidden" name="revision" value="<?= e(reconcile_revision($rows)) ?>">
         <input type="hidden" name="marcas_completas" value="1">
         <p class="totals"><?= e('Saldo en libros al corte') ?>: <strong><?= e($money($book)) ?></strong> ·

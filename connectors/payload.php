@@ -98,8 +98,11 @@ function connector_payload(PDO $bd, string $company_id, string $doc_prefix, stri
     );
     $st->execute([$company_id, $doc_prefix, $num]);
     $rows = $st->fetchAll();
-    $st = $bd->prepare('SELECT * FROM T704RANGOFACTURA WHERE T704CodEmpresa = ? AND T704CodPrefijo = ?');
-    $st->execute([$company_id, $doc_prefix]);
+    // Prefer the resolution valid on the invoice date when numbering ranges overlap, as the printed invoice does
+    $start = date_sql('T704FechaIni');
+    $st = $bd->prepare('SELECT * FROM T704RANGOFACTURA WHERE T704CodEmpresa = ? AND T704CodPrefijo = ?
+        ORDER BY (' . date_sql('?') . " BETWEEN $start AND " . date_sql('T704FechaFin') . ") DESC, $start DESC");
+    $st->execute([$company_id, $doc_prefix, $invoice['T604Fecha']]);
     $resolution = [];
     foreach ($st->fetchAll() as $range) {
         if ((int) $num >= (int) payload_text($range['T704NumeroIni']) && (int) $num <= (int) payload_text($range['T704NumeroFin'])) {

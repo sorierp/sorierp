@@ -16,7 +16,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         </div>
         <button class="btn-small"><i class="fas fa-save"></i> <?= e('Guardar técnico') ?></button>
     </form>
-    <table class="table">
+    <div class="table-wrap"><table class="content-table">
         <thead><tr><th><?= e('Documento') ?></th><th><?= e('Nombre') ?></th><th><?= e('%') ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($technicians as $t): ?>
@@ -24,6 +24,6 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
                 <td><form method="post" action="/modulo/ordenes_trabajo/tecnicos"><?= $token ?><input type="hidden" name="accion" value="quitar"><input type="hidden" name="nit" value="<?= e($t['nit']) ?>"><button class="btn-small"><?= e('Quitar') ?></button></form></td></tr>
         <?php endforeach; ?>
         </tbody>
-    </table>
+    </table></div>
     <?php if (!$technicians): ?><p><?= e('Sin técnicos.') ?></p><?php endif; ?>
 </div>

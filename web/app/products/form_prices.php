@@ -19,8 +19,8 @@ $v = static fn(string $k, string $def = ''): string => (string) (($prior ?? [])[
     </form>
     <?php if ($result): ?>
     <p class="dim"><?= e('Se muestran los primeros ' . count($result['preview']) . ' de ' . $result['count'] . '. Los precios incluyen IVA.') ?></p>
-    <table class="table"><thead><tr><th><?= e('Código') ?></th><th><?= e('Producto') ?></th><th><?= e('Actual') ?></th><th><?= e('Nuevo') ?></th></tr></thead><tbody>
+    <div class="table-wrap"><table class="content-table"><thead><tr><th><?= e('Código') ?></th><th><?= e('Producto') ?></th><th><?= e('Actual') ?></th><th><?= e('Nuevo') ?></th></tr></thead><tbody>
         <?php foreach ($result['preview'] as $c): ?><tr><td><?= e($c['code']) ?></td><td><?= e($c['name']) ?></td><td class="num"><?= e(number_format($c['old'], 2, ',', '.')) ?></td><td class="num"><?= e(number_format($c['new'], 2, ',', '.')) ?></td></tr><?php endforeach; ?>
-    </tbody></table>
+    </tbody></table></div>
     <?php endif; ?>
 </div>

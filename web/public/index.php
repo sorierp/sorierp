@@ -62,6 +62,7 @@ header("Content-Security-Policy: default-src 'self'; style-src 'self'; img-src '
 
 session_open();
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+repeat_guard($route);
 $modules = array_values(array_filter(require __DIR__ . '/../app/core/modules.php', static fn($m) => !isset($m['extra']) || extra_enabled($m['extra'])));
 
 // Login and logout
@@ -410,8 +411,10 @@ if ($route === '/modulo/contabilidad/nuevo' || $route === '/modulo/contabilidad/
                 $_SESSION['aviso'] = 'Período actualizado.';
                 redirect($route);
             }
+        } elseif (!charge_request_valid(field($prior['solicitud'] ?? ''))) {
+            $error = 'La solicitud de cobro no es válida. Revise el formulario e intente de nuevo.';
         } else {
-            $result = accounting_savemanual(db_client(), $u['usuario'], $_POST);
+            $result = accounting_savemanual(db_client(), $u['usuario'], $prior, field($prior['solicitud'] ?? ''));
             if (isset($result['claves'])) {
                 redirect('/modulo/contabilidad/ver?' . http_build_query($result['claves']));
             }
@@ -448,13 +451,18 @@ if ($route === '/api/buscar') {
     }
     // Invoicing a quote or a work order: the screen shows their prices
     if ($type === 'articulo') {
+        $quote = perm('cotizaciones') ? field($_GET['cotizacion'] ?? '') : '';
         $quoted = agreed_prices(db_client(), [
-            'cotizacion' => perm('cotizaciones') ? field($_GET['cotizacion'] ?? '') : '',
+            'cotizacion' => $quote,
             'orden_trabajo' => perm('ordenes_trabajo') ? field($_GET['orden_trabajo'] ?? '') : '',
         ]);
         foreach ($res as $i => $item) {
-            if (!$item['precio_libre'] && ($quoted[$item['codigo']] ?? 0) > 0) {
-                $res[$i]['precio'] = $quoted[$item['codigo']];
+            $price = $quoted[$item['codigo']] ?? null;
+            if ($quote !== '' && $price !== null && ($item['precio_libre'] || $price > 0)) {
+                $res[$i]['precio_cotizado'] = $price;
+                $res[$i]['precio'] = $price;
+            } elseif (!$item['precio_libre'] && $price > 0) {
+                $res[$i]['precio'] = $price;
             }
         }
     }
@@ -490,6 +498,9 @@ if (isset($new_routes[$route])) {
     if ($method === 'POST') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
+            $prior = $_POST;
+        } elseif ($route === '/modulo/facturas/nuevo' && !charge_request_valid(field($_POST['solicitud'] ?? ''))) {
+            $error = 'La solicitud de cobro no es válida. Revise el formulario e intente de nuevo.';
             $prior = $_POST;
         } elseif ($fresh_item['modulo'] === 'cotizaciones' && ($_POST['cotizacion_completa'] ?? '') !== '1') {
             $error = 'La cotización llegó incompleta. Vuelva a ingresar los ítems y envíela de nuevo.';
@@ -558,6 +569,9 @@ if ($route === '/modulo/cobros/nuevo') {
     if ($method === 'POST') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
+            $prior = $_POST;
+        } elseif (!charge_request_valid(field($_POST['solicitud'] ?? ''))) {
+            $error = 'La solicitud de cobro no es válida. Revise el formulario e intente de nuevo.';
             $prior = $_POST;
         } else {
             $r = payment_save(db_client(), $u['usuario'], $_POST);
@@ -729,6 +743,8 @@ if ($route === '/modulo/conciliacion/traslado') {
     if ($method === 'POST') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
+        } elseif (!charge_request_valid(field($_POST['solicitud'] ?? ''))) {
+            $error = 'La solicitud de cobro no es válida. Revise el formulario e intente de nuevo.';
         } else {
             $r = treasury_transfer($bd, $u['usuario'], $_POST);
             if (isset($r['ok'])) {
@@ -824,7 +840,7 @@ if ($route === '/modulo/inventario/conteo') {
             $r = count_apply($bd, $u['usuario'], $_POST);
             if (isset($r['ok'])) {
                 $_SESSION['aviso'] = $r['ok'];
-                redirect('/modulo/inventario/conteo?bodega=' . urlencode($warehouse));
+                redirect('/modulo/inventario/conteo?' . http_build_query(['bodega' => $warehouse, 'prefijo_codigo' => $prefix]));
             }
             $error = $r['error'];
         }
@@ -909,6 +925,9 @@ if ($route === '/modulo/pagos/nuevo') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
             $prior = $_POST;
+        } elseif (!charge_request_valid(field($_POST['solicitud'] ?? ''))) {
+            $error = 'La solicitud de cobro no es válida. Revise el formulario e intente de nuevo.';
+            $prior = $_POST;
         } else {
             $r = provpay_save(db_client(), $u['usuario'], $_POST);
             if (isset($r['claves'])) {
@@ -972,6 +991,7 @@ if (extra_enabled('taller') && $route === '/modulo/ordenes_trabajo/tecnicos') {
         csrf_valid() || fail(403, 'Sesión caducada. Recargue la página.');
         $r = ($_POST['accion'] ?? '') === 'quitar' ? svctech_delete(db_client(), $u['usuario'], field($_POST['nit'] ?? ''))
             : svctech_save(db_client(), $u['usuario'], field($_POST['nit'] ?? ''), field($_POST['porcentaje'] ?? ''), ($_POST['descuenta'] ?? '') === 'S');
+        form_keep($route, $r);
         $_SESSION['aviso'] = $r['ok'] ?? $r['error'];
         redirect('/modulo/ordenes_trabajo/tecnicos');
     }
@@ -994,6 +1014,7 @@ if (extra_enabled('taller') && $route === '/modulo/ordenes_trabajo/comisiones') 
             'pago' => svctech_record_payment($bd, $u['usuario'], $id, $reason),
             default => svctech_adjustment_action($bd, $u['usuario'], $id, $action, $reason),
         };
+        form_keep($route, $r);
         $_SESSION['aviso'] = $r['ok'] ?? $r['error'];
         redirect('/modulo/ordenes_trabajo/comisiones');
     }
@@ -1147,6 +1168,7 @@ if ($route === '/seguridad') {
             }
         }
     }
+    form_keep($route, ['error' => $error]);
     $group_edit = isset($_GET['grupo']) && group_valid($client_id, (int) $_GET['grupo']) ? (int) $_GET['grupo'] : null;
     if ($method === 'POST' && ($_POST['accion'] ?? '') === 'grupo_permisos' && $error === null) {
         $group_edit = (int) ($_POST['id'] ?? 0);
@@ -1172,10 +1194,10 @@ if ($route === '/consultador') {
         $definition = query_definition((array) json_decode($saved['definicion'], true));
         $_POST = [];
     } elseif ($method === 'POST') {
+        $definition = query_formdef($_POST);
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
         } else {
-            $definition = query_formdef($_POST);
             $action = field($_POST['accion'] ?? 'actualizar');
             if ($action === 'eliminar' && perm('consultador', 'borrar')) {
                 db()->prepare('DELETE FROM sori_consultas WHERE cliente_id = ? AND id = ?')->execute([$client_id, (int) ($_POST['id'] ?? 0)]);
@@ -1307,6 +1329,8 @@ if ($route === '/modulo/bonos/nuevo') {
     if ($method === 'POST') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
+        } elseif (!charge_request_valid(field($prior['solicitud'] ?? ''))) {
+            $error = 'La solicitud de cobro no es válida. Revise el formulario e intente de nuevo.';
         } else {
             $result = bonus_issue($bd, $u['usuario'], $prior);
             if (isset($result['claves'])) {
@@ -1331,6 +1355,8 @@ if ($route === '/modulo/recaudos/nuevo') {
     if ($method === 'POST') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
+        } elseif (!charge_request_valid(field($prior['solicitud'] ?? ''))) {
+            $error = 'La solicitud de cobro no es válida. Revise el formulario e intente de nuevo.';
         } else {
             $result = recaudo_save($bd, $u['usuario'], $prior);
             if (isset($result['claves'])) {
@@ -1410,6 +1436,9 @@ if ($route === '/modulo/compras/nuevo' || $route === '/modulo/pedidos/nuevo') {
             }
             $r = $order_doc ? order_save(db_client(), $u['usuario'], $_POST) : purchase_save(db_client(), $u['usuario'], $_POST);
             if (isset($r['claves'])) {
+                if (!empty($r['aviso'])) {
+                    $_SESSION['aviso'] = $r['aviso'];
+                }
                 redirect('/modulo/' . $module_id . '/ver?' . http_build_query($r['claves']));
             }
             $error = $r['error'];
@@ -1444,6 +1473,9 @@ if ($route === '/modulo/compras/devolucion') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
             $prior = $_POST;
+        } elseif (!charge_request_valid(field($_POST['solicitud'] ?? ''))) {
+            $error = 'La solicitud de devolución no es válida. Revise el formulario e intente de nuevo.';
+            $prior = $_POST;
         } else {
             $r = debitnote_save(db_client(), $u['usuario'], $_POST);
             if (isset($r['claves'])) {
@@ -1470,6 +1502,9 @@ if ($route === '/modulo/facturas/devolucion') {
     if ($method === 'POST') {
         if (!csrf_valid()) {
             $error = 'Sesión caducada. Intente de nuevo.';
+            $prior = $_POST;
+        } elseif (!charge_request_valid(field($_POST['solicitud'] ?? ''))) {
+            $error = 'La solicitud de devolución no es válida. Revise el formulario e intente de nuevo.';
             $prior = $_POST;
         } else {
             $r = creditnote_save(db_client(), $u['usuario'], $_POST);

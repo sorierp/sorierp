@@ -67,7 +67,7 @@ function invoice_verify(PDO $bd, array $v, array $cfg, ?callable $unlock = null)
     if ($v['credito']) {
         $open_filter = 'FROM T604FACTURA f JOIN T616TIPOFORMAPAGO p ON p.T616Codigo = f.T604CodFormaPago '
             . "WHERE f.T604CodEmpresa = ? AND f.T604CodTercero = ? AND COALESCE(f.T604Cancelado, 'N') <> 'S' AND p.T616Cartera = 'S'";
-        $balance_sql = '(' . num_sql('f.T604Total') . ' - ' . num_sql('f.T604ValorPagado') . ' - ' . returned_sql('f') . ')';
+        $balance_sql = '(' . num_sql('f.T604Total') . ' - ' . customer_paid_sql('f') . ' - ' . returned_sql('f') . ')';
         if (($cfg['T10ValidarCupo'] ?? 'N') === 'S') {
             $st = $bd->prepare('SELECT ' . num_sql('T12Cupo') . ' FROM T12TERCERO WHERE T12CodEmpresa = ? AND T12Nit = ?');
             $st->execute([$company_id, $v['nit']]);
@@ -79,8 +79,8 @@ function invoice_verify(PDO $bd, array $v, array $cfg, ?callable $unlock = null)
             }
         }
         if (($cfg['T10ValidarTiempo'] ?? 'N') === 'S') {
-            $st = $bd->prepare("SELECT COUNT(*) $open_filter AND $balance_sql > 0 AND STR_TO_DATE(f.T604FechaVence, '%d/%m/%Y') < CURDATE()");
-            $st->execute([$company_id, $v['nit']]);
+            $st = $bd->prepare("SELECT COUNT(*) $open_filter AND $balance_sql > 0 AND STR_TO_DATE(f.T604FechaVence, '%d/%m/%Y') < ?");
+            $st->execute([$company_id, $v['nit'], date('Y-m-d')]);
             // A user's password allows invoicing a customer with overdue invoices anyway
             if ((int) $st->fetchColumn() && !($unlock !== null && $unlock())) {
                 return $unlock !== null && field($v['clave_desbloqueo'] ?? '') !== ''
@@ -298,10 +298,29 @@ function invoice_post(PDO $bd, array $v, string $num): void
     post_document($bd, $company_id, $year, $document_type, $num, $v['fecha'], 'FACTURACIO', ' ', ' ', $rows);
 }
 
-// An item without units is worth zero, and its value is never negative
-function stock_settle(PDO $bd, string $company_id, string $item, string $center): void
+// An item without units is worth zero, and its value is never negative.
+// When goods leave, the difference passes to the warehouse of the item with the highest value: the average cost is one for all of them.
+function stock_settle(PDO $bd, string $company_id, string $item, string $center, bool $leaving = false): void
 {
-    $bd->prepare('UPDATE T637TOTALES SET T637TotalSalida = T637TotalEntrada WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?
+    if ($leaving) {
+        $amount = num_sql('T637TotalEntrada') . ' - ' . num_sql('T637TotalSalida');
+        $units = num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida');
+        $st = $bd->prepare("SELECT $units AS units, $amount AS amount FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE");
+        $st->execute([$company_id, $item, $center]);
+        $row = $st->fetch();
+        $difference = $row ? round((float) $row['amount'], 4) : 0.0;
+        if ($difference < 0 || ($difference > 0 && round((float) $row['units'], 4) <= 0)) {
+            $st = $bd->prepare("SELECT T637CodCentro, T637TotalEntrada, $amount AS amount FROM T637TOTALES
+                WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro <> ? AND $units > 0 ORDER BY amount DESC LIMIT 1 FOR UPDATE");
+            $st->execute([$company_id, $item, $center]);
+            $other = $st->fetch();
+            if ($other && (float) $other['amount'] > 0 && (float) $other['amount'] + $difference >= 0) {
+                $bd->prepare('UPDATE T637TOTALES SET T637TotalEntrada = ? WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?')
+                    ->execute([num_legacy((float) $other['T637TotalEntrada'] + $difference, 4), $company_id, $item, $other['T637CodCentro']]);
+            }
+        }
+    }
+    $bd->prepare('UPDATE T637TOTALES SET T637TotalEntrada = IF(' . num_sql('T637TotalEntrada') . " < 0, '0', T637TotalEntrada), T637TotalSalida = T637TotalEntrada" . ' WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?
         AND ((' . num_sql('T637CantEntrada') . ' <= ' . num_sql('T637CantSalida') . ' AND ' . num_sql('T637TotalEntrada') . ' <> ' . num_sql('T637TotalSalida') . ')
           OR ' . num_sql('T637TotalEntrada') . ' < ' . num_sql('T637TotalSalida') . ')')
         ->execute([$company_id, $item, $center]);
@@ -331,7 +350,7 @@ function stock_move(PDO $bd, string $company_id, array $items, string $side, int
                 ? [$company_id, $it['codigo_articulo'], $it['bodega'], num_legacy($quantity, 4), num_legacy($value, 4), '0', '0']
                 : [$company_id, $it['codigo_articulo'], $it['bodega'], '0', '0', num_legacy($quantity, 4), num_legacy($value, 4)]);
         }
-        stock_settle($bd, $company_id, (string) $it['codigo_articulo'], (string) $it['bodega']);
+        stock_settle($bd, $company_id, (string) $it['codigo_articulo'], (string) $it['bodega'], $side === 'out' && $sign > 0);
     }
 }
 
@@ -446,6 +465,7 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
             }
             $v['bono'] = bonus_for_invoice($bd, $v, $bonus_number, $bonus_amount);
         }
+        charge_request_once($bd, field($input['solicitud'] ?? ''));
         [$num, $notice] = invoice_number($bd, $company_id, $v['prefijo_documento'], $v['d']);
         $total = num_legacy($v['total'], 2);
         $credit = $v['credito'];
@@ -503,7 +523,12 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
         }
         // 'S' means the company posts in a batch process of the previous program; any other value posts with each invoice
         if (($cfg['T10ContabilidadBloque'] ?? 'N') !== 'S') {
-            invoice_post($bd, $v, $num);
+            // A voucher, a layaway or a hotel prepayment already has its own entry, so the invoice always needs one
+            if (isset($v['bono']) || isset($v['advance']) || field($input['folio_hotel'] ?? '') !== '' || posting_setup($bd, $company_id, $v['d']->format('Y'), '0', $v['prefijo_documento'], array_column($v['articulos'], 'codigo_articulo'))) {
+                invoice_post($bd, $v, $num);
+            } else {
+                $notice = trim('La factura se guardó sin asiento: el prefijo no tiene configuración contable para estos artículos. ' . $notice);
+            }
         }
         audit($bd, $sori_user, 'FACTURA ' . $v['prefijo_documento'] . '-' . $num);
         if (isset($pos['after'])) {
@@ -565,6 +590,7 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
             $bd->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         }
         $bd->beginTransaction();
+        periods_lock($bd, $company_id);
         $st = $bd->prepare('SELECT T604Fecha, T604Cancelado, T604CUFE, T604ValorPagado, T604Retencion, T604ReteIVA, T604ReteICA, T604CodTercero FROM T604FACTURA WHERE T604CodEmpresa = ? AND T604Prefijo = ? AND T604NumFactura = ? FOR UPDATE');
         $st->execute([$company_id, $doc_prefix, $num]);
         $f = $st->fetch();
@@ -664,14 +690,24 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
         $st = $bd->prepare(
             'SELECT d.T605CodConcepto AS codigo_articulo, d.T605Cantidad AS cantidad, d.T605ValorCosto AS costo, TRIM(d.T605CodCentro) AS bodega,
                     (SELECT c.T603Tipo FROM T603CONCEPTO c WHERE c.T603CodEmpresa = d.T605CodEmpresa AND c.T603Codigo = d.T605CodConcepto LIMIT 1) AS tipo
-             FROM T605FACTURADETALLE d WHERE d.T605CodEmpresa = ? AND d.T605Prefijo = ? AND d.T605NumFactura = ?'
+             FROM T605FACTURADETALLE d WHERE d.T605CodEmpresa = ? AND d.T605Prefijo = ? AND d.T605NumFactura = ?
+             ORDER BY CAST(d.T605Consecutivo AS UNSIGNED), d.T605Digita'
         );
         $st->execute([$company_id, $doc_prefix, $num]);
-        // An invoice made from delivery notes did not take the stock: the delivery notes get their quantity back instead
+        // What came from delivery notes did not take the stock: the delivery notes get their quantity back instead
         $lines_to_restore = $st->fetchAll();
-        if (!remission_unlink($bd, $company_id, $doc_prefix, $num)) {
-            stock_restore($bd, $company_id, $lines_to_restore);
+        $delivered = remission_unlink($bd, $company_id, $doc_prefix, $num);
+        foreach ($lines_to_restore as $i => $line) {
+            $from_note = min((float) $line['cantidad'], $delivered[$line['codigo_articulo']] ?? 0.0);
+            if ($from_note > 0) {
+                $delivered[$line['codigo_articulo']] -= $from_note;
+                $lines_to_restore[$i]['cantidad'] = round((float) $line['cantidad'] - $from_note, 4);
+                if ($lines_to_restore[$i]['cantidad'] <= 0) {
+                    unset($lines_to_restore[$i]);
+                }
+            }
         }
+        stock_restore($bd, $company_id, $lines_to_restore);
 
         $year = $d->format('Y');
         $st = $bd->prepare(

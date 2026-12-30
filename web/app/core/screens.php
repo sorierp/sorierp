@@ -47,6 +47,9 @@ function accounting_screen(string $suffix): array
     ];
 }
 
+// Stock of an inventory row, computed with exact decimals and shown without trailing zeros
+$stock = '(' . num_sql('s.T637CantEntrada') . ' - ' . num_sql('s.T637CantSalida') . ') + 0e0';
+
 // Condition: the third party 't' has the given type (1 customer, 2 supplier, 3 employee)
 $of_type = static fn(string $type) =>
     "EXISTS (SELECT 1 FROM T13TERCEROPORTIPO y WHERE y.T13CodEmpresa = t.T12CodEmpresa AND y.T13Nit = t.T12Nit AND y.T13CodTipoTer = '$type')";
@@ -139,7 +142,7 @@ return [
                 ELSE 'Sin CUFE registrado' END"],
             ['Vendedor', '(SELECT v.T625Nombre FROM T625VENDEDOR v WHERE v.T625Codigo = f.T604Vendedor LIMIT 1)'],
             ['Saldo', "CASE WHEN COALESCE(f.T604Cancelado, 'N') <> 'S' AND p.T616Cartera = 'S' THEN "
-                . num_sql('f.T604Total') . ' - ' . num_sql('f.T604ValorPagado') . ' - ' . returned_sql('f') . ' ELSE 0 END', 'dinero'],
+                . num_sql('f.T604Total') . ' - ' . customer_paid_sql('f') . ' - ' . returned_sql('f') . ' ELSE 0 END', 'dinero'],
         ],
         'busqueda' => ['f.T604NumFactura', 'f.T604Prefijo', 'f.T604CodTercero', contact_name('t')],
         'orden' => date_sql('f.T604Fecha') . ' DESC, CAST(f.T604NumFactura AS UNSIGNED) DESC',
@@ -316,7 +319,7 @@ return [
                 ['Centro', 's.T637CodCentro'],
                 ['Entradas', 's.T637CantEntrada'],
                 ['Salidas', 's.T637CantSalida'],
-                ['Saldo', '(s.T637CantEntrada + 0) - (s.T637CantSalida + 0)'],
+                ['Saldo', $stock],
             ],
             'orden' => 's.T637CodCentro',
         ], [
@@ -481,7 +484,7 @@ return [
         'filtro' => [
             'opciones_lista' => [
                 'm' => ['Con movimiento', '((s.T637CantEntrada + 0) <> 0 OR (s.T637CantSalida + 0) <> 0)'],
-                's' => ['Con saldo', '((s.T637CantEntrada + 0) - (s.T637CantSalida + 0)) <> 0'],
+                's' => ['Con saldo', "$stock <> 0"],
             ],
         ],
         'cols' => [
@@ -490,7 +493,7 @@ return [
             ['Bodega', 'z.T24Nombre'],
             ['Entradas', 's.T637CantEntrada'],
             ['Salidas', 's.T637CantSalida'],
-            ['Saldo', '(s.T637CantEntrada + 0) - (s.T637CantSalida + 0)'],
+            ['Saldo', $stock],
             ['Valor entradas', 's.T637TotalEntrada', 'dinero'],
             ['Valor salidas', 's.T637TotalSalida', 'dinero'],
         ],
@@ -710,7 +713,7 @@ return [
             . 'LEFT JOIN T52TIPODIGITOS g ON g.T52Codigo = x.T49TipoDigitos',
         'pk' => ['T49Agno', 'T49TipoCalendario', 'T49TipoDigitos', 'T49Digito', 'T49Periodo'],
         'nota' => 'Fechas de vencimiento por año, tipo de calendario, dígito del NIT y período. '
-            . 'Esta tabla está vacía en las cinco bases revisadas: los tipos y períodos son un catálogo que trae el programa.',
+            . 'Los tipos y períodos son un catálogo que trae el programa.',
         'cols' => [
             ['Año', 'x.T49Agno'],
             ['Tipo de calendario', 'k.T50Nombre'],

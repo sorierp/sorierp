@@ -20,5 +20,6 @@ document.getElementById('imprimir').addEventListener('click', function () {
 });
 window.addEventListener('load', function () {
     pageForReceipt();
-    window.print();
+    // The receipt opened with correo=1 only shows the result of the email
+    if (!/[?&]correo=1(&|$)/.test(window.location.search)) { window.print(); }
 });

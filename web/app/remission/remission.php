@@ -105,6 +105,7 @@ function remission_cancel(PDO $bd, string $typed_by, array $input): array
     $num = field($input['k1'] ?? '');
     try {
         $bd->beginTransaction();
+        periods_lock($bd, $company_id);
         $r = remission_read($bd, $company_id, $num, true);
         if ($r === null) {
             $bd->rollBack();
@@ -113,6 +114,12 @@ function remission_cancel(PDO $bd, string $typed_by, array $input): array
         if ($r['Anulada'] === 'S') {
             $bd->rollBack();
             return ['error' => 'La remisión ya está anulada.'];
+        }
+        $d = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $r['Fecha']));
+        $lock_message = $d === false ? 'La remisión tiene una fecha no válida.' : period_locked($bd, $company_id, $d);
+        if ($lock_message !== null) {
+            $bd->rollBack();
+            return ['error' => $lock_message];
         }
         foreach ($r['lineas'] as $l) {
             if ((float) $l['Facturado'] > 0 || (float) $l['Devuelto'] > 0) {
@@ -158,10 +165,16 @@ function remission_return(PDO $bd, string $typed_by, string $num, array $input):
     }
     try {
         $bd->beginTransaction();
+        periods_lock($bd, $company_id);
         $r = remission_read($bd, $company_id, $num, true);
         if ($r === null || $r['Anulada'] === 'S') {
             $bd->rollBack();
             return ['error' => 'La remisión no existe o está anulada.'];
+        }
+        $lock_message = period_locked($bd, $company_id, new DateTimeImmutable('today'));
+        if ($lock_message !== null) {
+            $bd->rollBack();
+            return ['error' => $lock_message];
         }
         $by_line = array_column($r['lineas'], null, 'Consecutivo');
         foreach ($asked as $consec => $q) {
@@ -262,7 +275,8 @@ function remission_forinvoice(PDO $bd, string|array $selection): array
             $rate = (float) $l['PorcIVA'];
             $form['articulo'][] = $l['Concepto'];
             $form['cantidad'][] = num_legacy($open, 2);
-            $form['valor'][] = num_legacy(round((float) $l['Valor'] * (1 + $rate / 100), 2), 2);
+            $base = (float) $l['Valor'];
+            $form['valor'][] = $rate === 0.0 ? num_legacy($base, 4) : num_legacy(round($base * (1 + $rate / 100), 2), 2);
             $form['descuento'][] = num_legacy(discount_with_vat($open, (float) $l['Valor'], $rate, (float) $l['ValorIVA'] * $open / (float) $l['Cantidad'], (float) $l['Descuento'] * $open / (float) $l['Cantidad']), 2);
             $form['bodega'][] = trim((string) $l['Bodega']);
             $form['remision_linea'][] = $number . ':' . $l['Consecutivo'];
@@ -377,21 +391,24 @@ function remission_link(PDO $bd, string $company_id, array $items, string $doc_p
 }
 
 // Inside the invoice cancellation: give back to the delivery notes what this invoice took.
-// Returns true if the invoice came from delivery notes (then its stock was not taken by the invoice).
-function remission_unlink(PDO $bd, string $company_id, string $doc_prefix, string $invoice_number): bool
+// Returns the quantity of each product that left with the delivery notes: the invoice did not take that stock.
+function remission_unlink(PDO $bd, string $company_id, string $doc_prefix, string $invoice_number): array
 {
     $st = $bd->prepare('SELECT Numero, Consecutivo, Cantidad FROM SORI_REMISIONFAC WHERE Empresa = ? AND Prefijo = ? AND NumFactura = ? FOR UPDATE');
     $st->execute([$company_id, $doc_prefix, $invoice_number]);
     $rows = $st->fetchAll();
-    if (!$rows) {
-        return false;
-    }
-    $sel = $bd->prepare('SELECT Facturado FROM SORI_REMISIONDET WHERE Empresa = ? AND Numero = ? AND Consecutivo = ? FOR UPDATE');
+    $delivered = [];
+    $sel = $bd->prepare('SELECT Facturado, Concepto FROM SORI_REMISIONDET WHERE Empresa = ? AND Numero = ? AND Consecutivo = ? FOR UPDATE');
     $upd = $bd->prepare('UPDATE SORI_REMISIONDET SET Facturado = ? WHERE Empresa = ? AND Numero = ? AND Consecutivo = ?');
     foreach ($rows as $row) {
         $sel->execute([$company_id, $row['Numero'], $row['Consecutivo']]);
-        $upd->execute([num_legacy(max(0.0, (float) $sel->fetchColumn() - (float) $row['Cantidad']), 2), $company_id, $row['Numero'], $row['Consecutivo']]);
+        $line = $sel->fetch();
+        if (!$line) {
+            continue;
+        }
+        $upd->execute([num_legacy(max(0.0, (float) $line['Facturado'] - (float) $row['Cantidad']), 2), $company_id, $row['Numero'], $row['Consecutivo']]);
+        $delivered[$line['Concepto']] = ($delivered[$line['Concepto']] ?? 0.0) + (float) $row['Cantidad'];
     }
     $bd->prepare('DELETE FROM SORI_REMISIONFAC WHERE Empresa = ? AND Prefijo = ? AND NumFactura = ?')->execute([$company_id, $doc_prefix, $invoice_number]);
-    return true;
+    return $delivered;
 }

@@ -553,11 +553,10 @@ function payroll_itemapplies(array $c, array $period, DateTimeImmutable $start, 
         return true;
     }
     for ($m = $start->modify('first day of this month'); $m <= $finish; $m = $m->modify('first day of next month')) {
-        if (checkdate((int) $m->format('n'), $day, (int) $m->format('Y'))) {
-            $d = $m->setDate((int) $m->format('Y'), (int) $m->format('n'), $day);
-            if ($d >= $start && $d <= $finish) {
-                return true;
-            }
+        // A month without that day uses its last day
+        $d = $m->setDate((int) $m->format('Y'), (int) $m->format('n'), min($day, (int) $m->format('t')));
+        if ($d >= $start && $d <= $finish) {
+            return true;
         }
     }
     return false;

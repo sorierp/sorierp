@@ -267,8 +267,27 @@ function login(string $user, string $clave): ?string
 
 function redirect(string $to): never
 {
+    if (isset($GLOBALS['send_key'])) {
+        // Where each of the last sends ended, to answer the same one again
+        $_SESSION['envios'] = array_slice([$GLOBALS['send_key'] => $to] + ($_SESSION['envios'] ?? []), 0, 50, true);
+    }
     header('Location: ' . $to);
     exit;
+}
+
+// A form sent twice (lost answer, reload, second click) is not run again: it goes where the first one went.
+// The open session makes the second request wait until the first one ends.
+function repeat_guard(string $route): void
+{
+    if (($_POST['envio'] ?? '') === '' || !csrf_valid()) {
+        return;
+    }
+    $key = hash('sha256', $route . serialize($_POST) . serialize(array_column($_FILES, 'name')));
+    if (isset($_SESSION['envios'][$key])) {
+        $_SESSION['aviso'] = 'Ese envío ya se había recibido y no se repitió. Revise el resultado.';
+        redirect($_SESSION['envios'][$key]);
+    }
+    $GLOBALS['send_key'] = $key;
 }
 
 function session_require(): array
@@ -299,6 +318,12 @@ function contact_name(string $a): string
 {
     return "TRIM(CONCAT_WS(' ', NULLIF(TRIM($a.T12RazonSocial), ''), NULLIF(TRIM($a.T12Nombre), ''), "
          . "NULLIF(TRIM($a.T12Nombre2), ''), NULLIF(TRIM($a.T12Apellido), ''), NULLIF(TRIM($a.T12Apellido2), '')))";
+}
+
+// SQL condition: the text is one of the barcodes of the product, which are stored separated by commas
+function barcode_sql(string $column): string
+{
+    return "(FIND_IN_SET(?, REPLACE(REPLACE(TRIM($column), ', ', ','), ' ,', ',')) > 0)";
 }
 
 // The previous database stores dates as dd/mm/yyyy text. This makes them sortable.
@@ -402,8 +427,13 @@ function list_conditions(array $screen, bool $is_invoice, string $q, array $inpu
                 continue;
             }
             $extra[$key] = $value;
-            $conditions[] = $condition;
             $args[] = $value;
+            // Text with letters also matches part of the name
+            if ($key === 'tercero' && preg_match('/\p{L}/u', $value)) {
+                $condition = "($condition OR {$sort_options['tercero']} LIKE ?)";
+                $args[] = '%' . addcslashes($value, '%_\\') . '%';
+            }
+            $conditions[] = $condition;
         }
     }
     $where = $conditions ? 'WHERE ' . implode(' AND ', $conditions) : '';
@@ -442,6 +472,14 @@ function contact_suggest(): string
     }
     $written = true;
     return '<datalist id="lista-tercero"></datalist><script src="/resources/suggest.js?v=' . (int) @filemtime(__DIR__ . '/../../public/resources/suggest.js') . '"></script>';
+}
+
+// Keep what was typed in a form the server rejected; the layout hands it back to that form. Passwords are not kept.
+function form_keep(string $route, array $result): void
+{
+    if (isset($result['error'])) {
+        $_SESSION['formulario'] = ['ruta' => $route, 'campos' => array_diff_key($_POST, array_flip(['csrf', 'clave', 'solicitud', 'envio']))];
+    }
 }
 
 function view(string $template_path, array $vars = []): void

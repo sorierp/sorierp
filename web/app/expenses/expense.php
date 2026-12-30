@@ -336,6 +336,7 @@ function expense_cause(PDO $bd, string $user, array $e): array
         if ($net <= 0) {
             throw new DocError('El neto a pagar debe ser mayor que cero.');
         }
+        charge_request_once($bd, field($e['solicitud'] ?? ''));
         $number = (string) expense_next($bd, $company, $year, 'T125CAUSACION', 'T125', EXPENSE_CAUSE_DOC);
         $tax_id = field($e['tercero']);
         $detail = field($e['observacion'] ?? '');
@@ -512,6 +513,7 @@ function expense_pay(PDO $bd, string $user, array $e): array
                 }
             }
         }
+        charge_request_once($bd, field($e['solicitud'] ?? ''));
         $number = (string) expense_next($bd, $company, $year, 'T129PAGO', 'T129', EXPENSE_PAY_DOC);
         $bd->prepare("INSERT INTO T129PAGO (T129CodEmpresa, T129Agno, T129Numero, T129Nit, T129Observacion, T129Fecha, T129Valor, T129ValorDescuento, T129ValorNeto,
             T129CuentaBanco, T129Prefijo, T129Digita, T129TipoDoc, T129Anulado, T129Impresa, T129Hora) VALUES (?, ?, ?, ?, ?, ?, ?, '0', ?, ?, ?, ?, ?, 'N', 'N', ?)")
@@ -576,6 +578,7 @@ function expense_cancel_payment(PDO $bd, string $user, string $year, string $num
 {
     $company = company_code($bd);
     return in_transaction($bd, function () use ($bd, $company, $year, $number, $user) {
+        periods_lock($bd, $company);
         $st = $bd->prepare('SELECT T129Fecha, T129Anulado, T129TipoDoc FROM T129PAGO WHERE T129CodEmpresa = ? AND T129Agno = ? AND T129Numero = ? FOR UPDATE');
         $st->execute([$company, $year, $number]);
         $payments = $st->fetchAll();

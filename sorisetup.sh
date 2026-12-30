@@ -477,7 +477,7 @@ reload_apache() {
         systemctl reload apache2 || abort "cannot reload apache2 -abort"
     else
         systemctl start apache2 || abort "cannot start apache2 -abort"
-        info "apache2 was stopped; started -fixed"
+        info "apache2 was stopped; started -up"
     fi
 }
 
@@ -583,6 +583,10 @@ update_client_tables() {
             || abort "cannot update the tables of $client_db -abort"
     done <<< "$1"
 }
+
+# ------------------------------------------------------------------------------
+# INSTALL
+# ------------------------------------------------------------------------------
 
 do_install() {
     # Already installed? Checked before anything else
@@ -698,6 +702,10 @@ do_update() {
         || abort "cannot register the backup cron -abort"
     info "sori updated"
 }
+
+# ------------------------------------------------------------------------------
+# UNINSTALL
+# ------------------------------------------------------------------------------
 
 do_uninstall() {
     # Client data is removed only after a separate, explicit confirmation

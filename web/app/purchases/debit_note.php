@@ -272,6 +272,7 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
     }
     try {
         $bd->beginTransaction();
+        periods_lock($bd, $company_id);
         // Locked before the first plain read, so the reads below see what is committed now
         $bd->prepare("SELECT 1 FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = ? AND T611NumeroDoc = ? AND (? = '' OR T611Agno = ?) FOR UPDATE")
             ->execute([$company_id, $purchase_type, $purchase_number, $purchase_year, $purchase_year]);
@@ -395,6 +396,7 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
             $supplier_credit = round(max(0.0, $net_return - max(0.0, round($balance['balance'], 2))), 2);
         }
 
+        charge_request_once($bd, field($input['solicitud'] ?? ''));
         $num = number_bytype($bd, $company_id, TYPE_DEBITNOTE);
         $year = $d->format('Y');
         $due = $d->modify('+' . (int) $payment_row['T616DiasInc'] . ' days')->format('d/m/Y');
@@ -435,7 +437,10 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
         }
         stock_outreturn($bd, $company_id, $lines);
         exit_average($bd, $company_id, array_filter($lines, fn(array $l): bool => $l['tipo'] === '1'));
-        if ($online) {
+        // A purchase saved with no entry is returned with no entry
+        $posted = !$online || posting_setup($bd, $company_id, $document_date === false ? $year : $document_date->format('Y'), '1', $purchase['tipo'],
+            array_column($lines, 'codigo_articulo'));
+        if ($online && $posted) {
             debitnote_post($bd, $company_id, $purchase, $lines, $num, $payment, $payment_row['T616Cartera'] === 'S', $withholding_amount, $d, $return_total);
         }
         audit($bd, $audit_user, 'DEVOLUCION PROVEEDOR ' . $num . ' COMPRA ' . $purchase['tipo'] . '-' . $purchase['numero']);
@@ -456,5 +461,8 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
         number_unlock($bd, $lock);
     }
     $notice = $supplier_credit > 0 ? 'La devolución quedó registrada con ' . num_format($supplier_credit, 2) . ' de saldo a favor con el proveedor.' : null;
+    if (!$posted) {
+        $notice = trim($notice . ' La devolución se guardó sin asiento: el tipo de compra no tiene configuración contable para estos artículos.');
+    }
     return ['claves' => ['k0' => $company_id, 'k1' => $year, 'k2' => TYPE_DEBITNOTE, 'k3' => $num], 'aviso' => $notice];
 }

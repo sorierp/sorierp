@@ -53,7 +53,7 @@ $route = $number === null ? '/modulo/ordenes_trabajo/nuevo' : '/modulo/ordenes_t
         </div>
 
         <h3><?= e('Conceptos de la orden') ?></h3>
-        <table class="table" id="lineas">
+        <div class="table-wrap"><table class="content-table" id="lineas">
             <thead><tr><th><?= e('Concepto') ?></th><th><?= e('Cantidad') ?></th><th><?= e('Valor') ?></th><th><?= e('Descuento') ?></th><th><?= e('Observación') ?></th></tr></thead>
             <tbody>
             <?php for ($i = 0; $i < $rows; $i++): ?>
@@ -66,7 +66,7 @@ $route = $number === null ? '/modulo/ordenes_trabajo/nuevo' : '/modulo/ordenes_t
                 </tr>
             <?php endfor; ?>
             </tbody>
-        </table>
+        </table></div>
         <datalist id="lista-concepto"></datalist>
         <datalist id="lista-tercero"></datalist>
         <p><button type="button" class="btn-small" id="agregar"><i class="fas fa-plus"></i> <?= e('Agregar concepto') ?></button></p>

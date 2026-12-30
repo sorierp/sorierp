@@ -1,6 +1,7 @@
 <?php
 // Global search: third parties, products, invoices and warehouse documents, only in the modules the user can view.
 // Invoices and warehouse documents match by the start of the number or prefix, or by part of the third party name.
+// An exact document, code or number goes first.
 // FILE: app/core/search.php
 
 const SEARCH_MIN = 2;
@@ -29,8 +30,8 @@ function search_global(string $q): array
     if (perm('terceros')) {
         $st = $pdo->prepare('SELECT T12CodEmpresa AS k0, T12Nit AS k1, T12Nit AS nit, ' . contact_name('t') . ' AS name
             FROM T12TERCERO t WHERE T12CodEmpresa = ? AND (T12Nit LIKE ? OR ' . contact_name('t') . ' LIKE ?)
-            ORDER BY name LIMIT ' . SEARCH_LIMIT);
-        $st->execute([$company, $starts, $has]);
+            ORDER BY (T12Nit = ?) DESC, name LIMIT ' . SEARCH_LIMIT);
+        $st->execute([$company, $starts, $has, $q]);
         $items = [];
         foreach ($st->fetchAll() as $r) {
             $items[] = [$r['name'] !== '' ? $r['name'] : $r['nit'], 'Documento ' . $r['nit'],
@@ -42,8 +43,8 @@ function search_global(string $q): array
     if (perm('productos')) {
         $st = $pdo->prepare('SELECT T603CodEmpresa AS k0, T603Codigo AS k1, T603CodTemporada AS k2, T603Codigo AS code, T603Nombre AS name
             FROM T603CONCEPTO WHERE T603CodEmpresa = ? AND (T603Codigo LIKE ? OR T603Nombre LIKE ? OR T603Detalle LIKE ?)
-            ORDER BY T603Nombre LIMIT ' . SEARCH_LIMIT);
-        $st->execute([$company, $starts, $has, $has]);
+            ORDER BY (T603Codigo = ?) DESC, ' . barcode_sql('T603Detalle') . ' DESC, T603Nombre LIMIT ' . SEARCH_LIMIT);
+        $st->execute([$company, $starts, $has, $has, $q, $q]);
         $items = [];
         foreach ($st->fetchAll() as $r) {
             $items[] = [$r['name'], 'Código ' . $r['code'],
@@ -58,8 +59,8 @@ function search_global(string $q): array
             FROM T604FACTURA f LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = f.T604CodEmpresa AND t.T12Nit = f.T604CodTercero
             WHERE f.T604CodEmpresa = ? AND (f.T604NumFactura LIKE ? OR f.T604Prefijo LIKE ? OR CONCAT(f.T604Prefijo, \'-\', f.T604NumFactura) LIKE ?
                 OR ' . contact_name('t') . ' LIKE ?)
-            ORDER BY CAST(f.T604NumFactura AS UNSIGNED) DESC LIMIT ' . SEARCH_LIMIT);
-        $st->execute([$company, $starts, $starts, $starts, $has]);
+            ORDER BY (f.T604NumFactura = ? OR CONCAT(f.T604Prefijo, \'-\', f.T604NumFactura) = ?) DESC, CAST(f.T604NumFactura AS UNSIGNED) DESC LIMIT ' . SEARCH_LIMIT);
+        $st->execute([$company, $starts, $starts, $starts, $has, $q, $q]);
         $items = [];
         foreach ($st->fetchAll() as $r) {
             $items[] = ['Factura ' . $r['pre'] . '-' . $r['num'], trim($r['name'] . ' · ' . $r['dt'] . ' · ' . num_format((float) $r['total'], 2)),
@@ -74,8 +75,8 @@ function search_global(string $q): array
             FROM T611DOCUMENTO d LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = d.T611CodEmpresa AND t.T12Nit = d.T611CodProveedor
             LEFT JOIN T617TIPOTRANSACCION x ON x.T617Codigo = d.T611TipoTransaccion
             WHERE d.T611CodEmpresa = ? AND (d.T611NumeroDoc LIKE ? OR d.T611NumFactura LIKE ? OR ' . contact_name('t') . ' LIKE ?)
-            ORDER BY d.T611Agno DESC, CAST(d.T611NumeroDoc AS UNSIGNED) DESC LIMIT ' . SEARCH_LIMIT);
-        $st->execute([$company, $starts, $starts, $has]);
+            ORDER BY (d.T611NumeroDoc = ? OR d.T611NumFactura = ?) DESC, d.T611Agno DESC, CAST(d.T611NumeroDoc AS UNSIGNED) DESC LIMIT ' . SEARCH_LIMIT);
+        $st->execute([$company, $starts, $starts, $has, $q, $q]);
         $items = [];
         foreach ($st->fetchAll() as $r) {
             $items[] = [ucfirst(mb_strtolower(trim($r['kind']) !== '' ? trim($r['kind']) : 'Documento')) . ' ' . $r['num'], trim($r['name'] . ' · ' . $r['dt'] . ' · ' . num_format((float) $r['total'], 2)),

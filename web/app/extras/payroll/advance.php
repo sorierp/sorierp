@@ -108,6 +108,8 @@ function payroll_advance_create(PDO $bd, string $user, array $e): array
     }
     try {
         $bd->beginTransaction();
+        // Locked before the first plain read, so the document number below sees what is committed now
+        periods_lock($bd, $company);
         $p = payroll_advance_period($bd, $code);
         $today = new DateTimeImmutable('today');
         $year = $today->format('Y');
@@ -148,6 +150,7 @@ function payroll_advance_create(PDO $bd, string $user, array $e): array
         if (payroll_one($bd, "SELECT 1 FROM T26TIPODOCUMENTOCIA WHERE T26CodEmpresa = ? AND T26Codigo = ? AND T26Activo = 'S'", [$company, $type]) === null) {
             throw new PayrollError('El tipo de documento de los vales no está activo.');
         }
+        charge_request_once($bd, field($e['solicitud'] ?? ''));
         $number = payroll_next($bd, 'SORI_NOMINA_VALE', 'Empresa', 'Numero', $company);
         $document = (string) payroll_one($bd, 'SELECT COALESCE(MAX(CAST(T104NumeroDoc AS UNSIGNED)), 0) + 1 FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ?',
             [$company, $year, $type]);
@@ -190,6 +193,7 @@ function payroll_advance_annul(PDO $bd, string $user, string $number): array
     }
     try {
         $bd->beginTransaction();
+        periods_lock($bd, $company);
         $st = $bd->prepare("SELECT * FROM SORI_NOMINA_VALE WHERE Empresa = ? AND Numero = ? AND Anulado = 'N' FOR UPDATE");
         $st->execute([$company, $number]);
         $v = $st->fetch() ?: throw new PayrollError('El vale no existe o ya está anulado.');
@@ -255,11 +259,14 @@ function payroll_advance_pending(PDO $bd, string $period): bool
         if ($f === null || ($start !== null && $finish !== null && !payroll_inperiod($f, $start, $finish))) {
             continue;
         }
-        $novelty = payroll_num((string) payroll_one($bd, 'SELECT T139Valor FROM T139NOVEDAD WHERE T139CodEmpresa = ? AND T139CodPeriodo = ? AND T139Nit = ? AND T139CodConcepto = ?',
-            [$company, $period, $v['Nit'], $v['Concepto']]));
+        // Same order as the settlement: the novelty, then the fixed value, then the value of the concept
+        $expected = payroll_num((string) (payroll_one($bd, 'SELECT T139Valor FROM T139NOVEDAD WHERE T139CodEmpresa = ? AND T139CodPeriodo = ? AND T139Nit = ? AND T139CodConcepto = ?',
+            [$company, $period, $v['Nit'], $v['Concepto']])
+            ?? payroll_one($bd, 'SELECT T143Valor FROM T143CONFIGURAFUNCIONARIO WHERE T143CodEmpresa = ? AND T143Nit = ? AND T143CodConcepto = ?', [$company, $v['Nit'], $v['Concepto']])
+            ?? payroll_one($bd, 'SELECT T137Valor FROM T137CONCEPTONOMINA WHERE T137CodEmpresa = ? AND T137Codigo = ?', [$company, $v['Concepto']])));
         $settled = payroll_num((string) payroll_one($bd, 'SELECT SUM(' . num_sql('T140ValorDeducido') . ') FROM T140LIQUIDACION WHERE T140CodEmpresa = ? AND T140CodPeriodo = ? AND T140Nit = ? AND T140CodConcepto = ?',
             [$company, $period, $v['Nit'], $v['Concepto']]));
-        if (abs($novelty - $settled) > 0.005) {
+        if (abs($expected - $settled) > 0.005) {
             return true;
         }
     }

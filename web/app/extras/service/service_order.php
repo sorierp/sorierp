@@ -138,12 +138,11 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
     }
     $delivered = ($input['entregado'] ?? '') === 'S' ? 'S' : 'N';
 
-    $kept = [];
-    $bd->beginTransaction();
-    try {
+    $answer = in_transaction($bd, static function () use ($bd, $user, $company_id, $number, $fresh, $c, $lines, $total, $invoice_flag, $delivered, $technician): array {
+        $kept = [];
         if ($number === null) {
             if ((int) $bd->query("SELECT GET_LOCK('sori_orden_trabajo', 5)")->fetchColumn() !== 1) {
-                throw new RuntimeException('No se pudo asignar el número de orden. Intente de nuevo.');
+                return ['error' => 'No se pudo asignar el número de orden. Intente de nuevo.'];
             }
             $st = $bd->prepare('SELECT COALESCE(MAX(CAST(T646OrdenTrabajo AS UNSIGNED)), 0) + 1 FROM T646ORDENTRABAJO WHERE T646CodEmpresa = ?');
             $st->execute([$company_id]);
@@ -153,10 +152,10 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
         } else {
             $current = svcorder_read($bd, $company_id, $number, true);
             if ($current === null) {
-                throw new RuntimeException('La orden no existe.');
+                return ['error' => 'La orden no existe.'];
             }
             if (svcorder_closed($current)) {
-                throw new RuntimeException('La orden está facturada o anulada y no se puede cambiar.');
+                return ['error' => 'La orden está facturada o anulada y no se puede cambiar.'];
             }
             $bd->prepare('DELETE FROM T647ORDENDETALLE WHERE T647CodEmpresa = ? AND T647OrdenTrabajo = ?')->execute([$company_id, $number]);
             // The columns this screen does not edit stay with the line of the same item
@@ -180,14 +179,10 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
         }
         svctech_assign($bd, $number, ...$technician);
         audit($bd, $user, 'MODULO T646ORDENTRABAJO', $fresh ? '1' : '2');
-        $bd->commit();
-    } catch (RuntimeException $e) {
-        $bd->rollBack();
-        return ['error' => $e->getMessage()];
-    } finally {
-        $bd->query("SELECT RELEASE_LOCK('sori_orden_trabajo')")->fetchColumn();
-    }
-    return ['claves' => ['k0' => $company_id, 'k1' => $number]];
+        return ['claves' => ['k0' => $company_id, 'k1' => $number]];
+    }, 'No se pudo guardar la orden. Intente de nuevo.');
+    $bd->query("SELECT RELEASE_LOCK('sori_orden_trabajo')")->fetchColumn();
+    return $answer;
 }
 
 // Cancel an order without invoice. Returns ['claves' => ..., 'aviso' => ...] or ['error' => ...]

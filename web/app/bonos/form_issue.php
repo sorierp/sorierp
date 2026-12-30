@@ -7,6 +7,7 @@
     <?php if ($error): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
     <form method="post" action="/modulo/bonos/nuevo">
         <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+        <input type="hidden" name="solicitud" value="<?= e(charge_request_token(field($prior['solicitud'] ?? ''))) ?>">
         <div class="form-grid">
             <label>Fecha <input name="fecha" value="<?= e(field($prior['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" required></label>
             <label>Tercero <input name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e(field($prior['tercero'] ?? '')) ?>" maxlength="15" required><?= contact_hint() ?></label><?= contact_suggest() ?>

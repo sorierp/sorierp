@@ -30,7 +30,7 @@ function accounting_cents(string $value): ?int
     return (int) $whole * 100 + (int) substr($fraccion, 0, 2) + ((int) $fraccion[2] >= 5 ? 1 : 0);
 }
 
-function accounting_savemanual(PDO $bd, string $user, array $input): array
+function accounting_savemanual(PDO $bd, string $user, array $input, string $request = ''): array
 {
     $company = company_code($bd);
     $date = field($input['fecha'] ?? '');
@@ -107,6 +107,7 @@ function accounting_savemanual(PDO $bd, string $user, array $input): array
         if ($debit_sum === 0 || $debit_sum !== $credit_sum) {
             throw new DocError('Los débitos y créditos deben ser iguales y mayores que cero.');
         }
+        charge_request_once($bd, $request);
         $st = $bd->prepare('SELECT COALESCE(MAX(CAST(T104NumeroDoc AS UNSIGNED)), 0) + 1 FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ?');
         $st->execute([$company, $year, $type]);
         $number = (string) $st->fetchColumn();
@@ -436,12 +437,27 @@ function close_year(PDO $bd, string $typed_by, string $year, string $tax_id, str
         $pick = static fn(string $prefix): ?string => expense_one($bd, "SELECT T100CodCta FROM T100CUENTA WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100Movimiento = 'S' AND T100CodCta LIKE ? ORDER BY T100CodCta LIMIT 1", [$company_id, $year, $prefix . '%']);
         // The standard chart lists 360505 and 361005 as headings: with no auxiliary under 3605 or 3610, they receive the entry
         $result_account = static function (string $prefix, string $default) use ($bd, $company_id, $year, $pick): ?string {
-            $found = $pick($prefix);
-            if ($found !== null || !account_ensure($bd, $company_id, $year, $default)) {
-                return $found;
+            $account = $pick($prefix);
+            if ($account === null) {
+                if (!account_ensure($bd, $company_id, $year, $default)) {
+                    return null;
+                }
+                $account = $default;
             }
-            $bd->prepare("UPDATE T100CUENTA SET T100Movimiento = 'S' WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100CodCta = ?")->execute([$company_id, $year, $default]);
-            return $default;
+            // The years already open need the account too, to move the result to prior years
+            $source = $bd->prepare('SELECT * FROM T100CUENTA WHERE T100CodEmpresa = ? AND T100Agno = ? AND T100CodCta = ?');
+            $source->execute([$company_id, $year, $account]);
+            $row = $source->fetch();
+            $row['T100Presupuesto'] = '0';
+            $later = $bd->prepare('SELECT DISTINCT T100Agno FROM T100CUENTA WHERE T100CodEmpresa = ? AND T100Agno > ?');
+            $later->execute([$company_id, $year]);
+            $copy = $bd->prepare('INSERT IGNORE INTO T100CUENTA (`' . implode('`, `', array_keys($row)) . '`) VALUES (' . implode(', ', array_fill(0, count($row), '?')) . ')');
+            foreach ($later->fetchAll(PDO::FETCH_COLUMN) as $open_year) {
+                $row['T100Agno'] = $open_year;
+                $copy->execute(array_values($row));
+            }
+            $bd->prepare("UPDATE T100CUENTA SET T100Movimiento = 'S' WHERE T100CodEmpresa = ? AND T100Agno >= ? AND T100CodCta = ?")->execute([$company_id, $year, $account]);
+            return $account;
         };
         $profit_account = $result_account('3605', '360505');
         $loss_account = $result_account('3610', '361005');
@@ -469,6 +485,7 @@ function close_undo(PDO $bd, string $typed_by, string $year): array
 {
     $company_id = company_code($bd);
     return in_transaction($bd, function () use ($bd, $company_id, $year, $typed_by) {
+        periods_lock($bd, $company_id);
         $number = expense_one($bd, 'SELECT T104NumeroDoc FROM T104DOCUMENTO WHERE T104CodEmpresa = ? AND T104Agno = ? AND T104CodTipoDoc = ? AND COALESCE(T104Aplicacion, \'\') NOT IN (\'RECAUDO\', \'BONO\') AND COALESCE(T104Anulado, \'N\') <> \'S\' LIMIT 1 FOR UPDATE', [$company_id, $year, CLOSE_DOCTYPE]);
         if ($number === null) {
             throw new DocError('El año no tiene documento de cierre.');
@@ -508,6 +525,6 @@ function treasury_transfer(PDO $bd, string $typed_by, array $input): array
     $description = field($input['concepto'] ?? '');
     $line = static fn(string $account, string $side) => ['cuenta' => $account, 'tercero' => $tax_id, 'centro' => $center, 'detalle' => '', $side => (string) $value];
     $r = accounting_savemanual($bd, $typed_by, ['tipo' => field($input['tipo'] ?? ''), 'fecha' => $date->format('Y-m-d'),
-        'descripcion' => $description === '' ? 'Traslado entre cuentas de tesorería' : $description, 'lineas' => [$line($to, 'debito'), $line($from, 'credito')]]);
+        'descripcion' => $description === '' ? 'Traslado entre cuentas de tesorería' : $description, 'lineas' => [$line($to, 'debito'), $line($from, 'credito')]], field($input['solicitud'] ?? ''));
     return isset($r['claves']) ? ['ok' => 'Traslado guardado en el documento ' . $r['claves']['k2'] . '-' . $r['claves']['k3'] . '.'] : $r;
 }

@@ -104,7 +104,7 @@ $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $
             <label><?= e('Hasta') ?> <input type="date" name="hasta" value="<?= e($dates['hasta'] ?? '') ?>"></label>
             <label><?= e('Tercero') ?>
                 <input type="text" name="tercero" list="lista-tercero" autocomplete="off" maxlength="20" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($extra['tercero'] ?? '') ?>">
-                <small class="field-hint"><?= e('Seleccione un tercero o escriba su documento.') ?></small>
+                <small class="field-hint"><?= e('Escriba el documento completo o parte del nombre.') ?></small>
             </label>
             <?= contact_suggest() ?>
             <?php foreach (['forma' => ['Forma de pago', 'SELECT T616Codigo, T616Nombre FROM T616TIPOFORMAPAGO ORDER BY T616Nombre'], 'vendedor' => ['Vendedor', 'SELECT T625Codigo, T625Nombre FROM T625VENDEDOR ORDER BY T625Nombre']] as $key => [$caption, $sql]): ?>

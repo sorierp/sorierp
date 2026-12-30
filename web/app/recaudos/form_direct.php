@@ -8,6 +8,7 @@ $items = is_array($prior['items'] ?? null) ? array_values($prior['items']) : [];
     <?php if ($error): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
     <form method="post" action="/modulo/recaudos/nuevo" data-recaudo-direct>
         <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+        <input type="hidden" name="solicitud" value="<?= e(charge_request_token(field($prior['solicitud'] ?? ''))) ?>">
         <div class="form-grid">
             <label>Fecha <input name="fecha" value="<?= e(field($prior['fecha'] ?? date('d/m/Y'))) ?>" maxlength="10" required></label>
             <label>Tipo de recibo

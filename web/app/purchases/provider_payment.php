@@ -162,6 +162,7 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
     }
     try {
         $bd->beginTransaction();
+        periods_lock($bd, $company_id);
         // Locked before the first plain read, so the reads below see what is committed now
         $bd->prepare("SELECT 1 FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = ? AND T611NumeroDoc = ? AND (? = '' OR T611Agno = ?) FOR UPDATE")
             ->execute([$company_id, $purchase_type, $purchase_number, $purchase_year, $purchase_year]);
@@ -198,6 +199,7 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
             return ['error' => $lock_message];
         }
 
+        charge_request_once($bd, field($input['solicitud'] ?? ''));
         if ($refund) {
             provpay_use_credit($bd, $company_id, $purchase, $value);
             $value = -$value;
@@ -247,8 +249,9 @@ function provpay_cancel(PDO $bd, string $user, array $input): array
     $key = [$company, field($input['k1'] ?? ''), field($input['k2'] ?? ''), field($input['k3'] ?? ''), field($input['k4'] ?? '')];
     $where = 'T628CodEmpresa = ? AND T628NumAbono = ? AND T628NumEntrada = ? AND T628TipoTransaccion = ? AND T628PrefijoAbono = ?';
     return in_transaction($bd, static function () use ($bd, $user, $company, $key, $where): array {
+        periods_lock($bd, $company);
         [, $num, $purchase_number, $type, $payment_prefix] = $key;
-        // Same lock order as saving a payment: the purchase first
+        // Same lock order as saving a payment
         $bd->prepare('SELECT 1 FROM T611DOCUMENTO WHERE T611CodEmpresa = ? AND T611TipoTransaccion = ? AND T611NumeroDoc = ? FOR UPDATE')
             ->execute([$company, $type, $purchase_number]);
         $st = $bd->prepare("SELECT * FROM T628ABONOCOMPRA WHERE $where FOR UPDATE");
@@ -298,7 +301,7 @@ function provpay_cancel(PDO $bd, string $user, array $input): array
         if ($types) {
             money_entry_void($bd, $company, $date->format('Y'), $types[0], $num);
         }
-        $bd->prepare("UPDATE T628ABONOCOMPRA SET T628Valor = '0', T628Observacion = ? WHERE $where")
+        $bd->prepare("UPDATE T628ABONOCOMPRA SET T628Valor = '0', T628TotalDescuentos = '0', T628Observacion = ? WHERE $where")
             ->execute([cancelled_note((string) $a['T628Observacion']), ...$key]);
         audit($bd, $user, "ANULADO PAGO $payment_prefix-$num COMPRA $type-$purchase_number");
         return ['aviso' => 'El pago quedó anulado.' . ($types ? '' : ' No se encontró su asiento: revise Contabilidad.')];

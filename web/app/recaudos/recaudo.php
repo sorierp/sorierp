@@ -83,11 +83,12 @@ function recaudo_save(PDO $bd, string $user, array $input): array
     $total_value = num_legacy($total / 100, 2);
     array_unshift($lines, ['cta' => $bank, 'debit' => $total_value, 'credit' => '0', 'nit' => $third, 'center' => $center]);
 
-    return in_transaction($bd, function () use ($bd, $company, $year, $day, $date, $type, $third, $bank, $note, $total_value, $concepts, $lines, $user): array {
+    return in_transaction($bd, function () use ($bd, $company, $year, $day, $date, $type, $third, $bank, $note, $total_value, $concepts, $lines, $user, $input): array {
         $closed = period_locked($bd, $company, $date);
         if ($closed !== null) {
             return ['error' => $closed];
         }
+        charge_request_once($bd, field($input['solicitud'] ?? ''));
         $previous_receipt = expense_one($bd, 'SELECT MAX(CAST(T132Numero AS UNSIGNED)) FROM T132RECAUDO
             WHERE T132CodEmpresa = ? AND T132Agno = ? AND T132Prefijo = ?', [$company, $year, $type]);
         $previous_entry = expense_one($bd, 'SELECT MAX(CAST(T104NumeroDoc AS UNSIGNED)) FROM T104DOCUMENTO
@@ -116,6 +117,7 @@ function recaudo_cancel(PDO $bd, string $user, array $input): array
     $company = company_code($bd);
     $key = [$company, field($input['k1'] ?? ''), field($input['k2'] ?? ''), field($input['k3'] ?? '')];
     return in_transaction($bd, static function () use ($bd, $user, $company, $key): array {
+        periods_lock($bd, $company);
         [, $year, $type, $number] = $key;
         $st = $bd->prepare('SELECT * FROM T132RECAUDO WHERE T132CodEmpresa = ? AND T132Agno = ? AND T132Prefijo = ? AND T132Numero = ? FOR UPDATE');
         $st->execute($key);

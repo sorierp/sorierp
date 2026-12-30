@@ -28,7 +28,9 @@ $cancelled = $kind === 'venta' && ($data['factura']['T604Cancelado'] ?? 'N') ===
 <?php endif; ?>
 <?php if (!empty($_SESSION['aviso'])): ?>
     <p class="mail-notice" role="status"><?= e($_SESSION['aviso']) ?></p>
-<?php unset($_SESSION['aviso']); endif; ?>
+    <?php // The result of the email belongs to this receipt only
+    if (field($_GET['correo'] ?? '') === '1') { unset($_SESSION['aviso']); } ?>
+<?php endif; ?>
 </div>
 <main class="invoice">
     <header>
