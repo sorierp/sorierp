@@ -96,7 +96,7 @@ cron_d_set() (
     (umask 077; : >> "${cron_file}.lock") || return 1
     exec 201>"${cron_file}.lock" || return 1
     flock -x 201 || return 1
-    if [ -e "${cron_file}.update-disabled" ] && [ "${UPDATE_CRON_OWNER:-}" != "$$" ]; then
+    if [ -e "${cron_file}.update-disabled" ] && [ "${update_cronowner:-}" != "$$" ]; then
         return 1
     fi
 
@@ -271,7 +271,7 @@ do_backup() {
 # Restore one backup chosen from the list. A new backup is made first.
 do_restore() {
     local copies=() copy_name stamp choice confirm entry i status
-    local apache_was_active=0 dump_entries=() db_pass_sql
+    local apache_wasactive=0 dump_entries=() db_sqlpass
     local installed_lib="${installed_path%/*}/sori_env.sh"
     local excludes=('var/tmp/*')
 
@@ -380,9 +380,9 @@ do_restore() {
     do_backup
 
     # The mark outlives a failed restore, so the next one starts apache2 again
-    [ -e "$apache_mark" ] && apache_was_active=1
+    [ -e "$apache_mark" ] && apache_wasactive=1
     if systemctl is-active --quiet apache2; then
-        apache_was_active=1
+        apache_wasactive=1
         touch "$apache_mark" 2>/dev/null || true
         if ! systemctl stop apache2 || systemctl is-active --quiet apache2; then
             log "ERROR: cannot stop apache2 -abort"
@@ -404,11 +404,11 @@ do_restore() {
     done
     # A reinstall gives the database user a new password: set the restored one
     load_sori_env "$sori_env" DB_PASS || true
-    db_pass_sql="${DB_PASS:-}"
-    db_pass_sql="${db_pass_sql//\\/\\\\}"
-    db_pass_sql="${db_pass_sql//\'/\'\'}"
-    if [ -z "$db_pass_sql" ] \
-       || ! mariadb <<< "ALTER USER 'sori'@'localhost' IDENTIFIED BY '$db_pass_sql';" 2>/dev/null; then
+    db_sqlpass="${DB_PASS:-}"
+    db_sqlpass="${db_sqlpass//\\/\\\\}"
+    db_sqlpass="${db_sqlpass//\'/\'\'}"
+    if [ -z "$db_sqlpass" ] \
+       || ! mariadb <<< "ALTER USER 'sori'@'localhost' IDENTIFIED BY '$db_sqlpass';" 2>/dev/null; then
         log "ERROR: [1/2] cannot set the restored database password"
         log "ERROR: [2/2] apache2 is stopped; run --restore again -abort"
         exit 1
@@ -418,7 +418,7 @@ do_restore() {
         log "ERROR: [2/2] apache2 is stopped; run --restore again -abort"
         exit 1
     fi
-    if (( apache_was_active )) && ! systemctl start apache2; then
+    if (( apache_wasactive )) && ! systemctl start apache2; then
         log "ERROR: cannot start apache2 -abort"
         exit 1
     fi
@@ -437,17 +437,17 @@ env_specs=("$sori_env root:www-data 640")
 # --restore must work when this file is missing or damaged
 if [ "${1:-}" = "--restore" ]; then env_specs=(); fi
 for env_spec in "${env_specs[@]}"; do
-    read -r env_path env_owner_want env_perms_want <<< "$env_spec"
+    read -r env_path env_owner env_perms <<< "$env_spec"
     if [ ! -f "$env_path" ]; then
         log "ERROR: $(basename "$env_path") not found -abort"
         exit 1
     fi
-    env_owner=$(stat -c '%U:%G' "$env_path" 2>/dev/null)
-    env_perms=$(stat -c '%a' "$env_path" 2>/dev/null)
-    if [[ "$env_owner" != "$env_owner_want" ]] \
-       || [[ "$env_perms" != "$env_perms_want" ]]; then
-        if chown "$env_owner_want" "$env_path" 2>/dev/null \
-           && chmod "$env_perms_want" "$env_path" 2>/dev/null; then
+    real_owner=$(stat -c '%U:%G' "$env_path" 2>/dev/null)
+    real_perms=$(stat -c '%a' "$env_path" 2>/dev/null)
+    if [[ "$real_owner" != "$env_owner" ]] \
+       || [[ "$real_perms" != "$env_perms" ]]; then
+        if chown "$env_owner" "$env_path" 2>/dev/null \
+           && chmod "$env_perms" "$env_path" 2>/dev/null; then
             log "INFO: $(basename "$env_path") perms fixed -fixed"
         else
             log "ERROR: cannot fix $(basename "$env_path") perms -abort"
@@ -455,8 +455,8 @@ for env_spec in "${env_specs[@]}"; do
         fi
     fi
 done
-unset env_specs env_spec env_path env_owner_want env_perms_want
-unset env_owner env_perms
+unset env_specs env_spec env_path env_owner env_perms
+unset real_owner real_perms
 
 # LOAD_CONF
 # Load the shared reader and select BACKUP_DIR

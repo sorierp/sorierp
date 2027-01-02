@@ -43,7 +43,7 @@ function query_definition(array $input): array
     }
     $conditions = [];
     foreach ((array) ($input['condiciones'] ?? []) as $c) {
-        if (is_array($c) && field($c['izq'] ?? '') !== '') {
+        if (is_array($c) && field($c['izq'] ?? '') . field($c['der'] ?? '') !== '') {
             $conditions[] = ['izq' => field($c['izq']), 'op' => field($c['op'] ?? '='), 'tipo' => field($c['tipo'] ?? 'valor') === 'campo' ? 'campo' : 'valor', 'der' => field($c['der'] ?? '')];
         }
     }
@@ -121,6 +121,9 @@ function query_build(array $schema, array $def): array
     $where = [];
     $params = [];
     foreach ($def['condiciones'] as $n => $c) {
+        if ($c['izq'] === '') {
+            return ['error' => 'Elija el campo de la condición ' . ($n + 1) . '.'];
+        }
         $left = query_column($c['izq'], $tables, $schema);
         if ($left === null || !isset(QUERY_OPERATORS[$c['op']])) {
             return ['error' => 'Condición no válida.'];

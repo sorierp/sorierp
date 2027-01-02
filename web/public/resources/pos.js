@@ -103,8 +103,8 @@
         });
     }
     // The item with this exact code, priced with a list; null when it is no longer sold
-    function lookup(code, list) {
-        return fetch('/pos/buscar?q=' + encodeURIComponent(code) + '&lista=' + encodeURIComponent(list), { credentials: 'same-origin' })
+    function lookup(code, list, table) {
+        return fetch('/pos/buscar?q=' + encodeURIComponent(code) + '&lista=' + encodeURIComponent(list) + '&mesa=' + encodeURIComponent(table || ''), { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (d) { return d.item && d.item.codigo === code ? d.item : null; });
     }
@@ -518,23 +518,35 @@
         f.elements.tercero.value = customer.value.trim();
         f.elements.vendedor.value = form.querySelector('[name="vendedor"]').value;
         f.elements.accion.value = action;
+        keepSent();
         f.submit();
     }
+    // The order as the server has it, to know whether leaving the table loses something
+    var stored = '';
     if (tablePick) {
         tablePick.addEventListener('change', function () {
             var key = tablePick.value;
             // A new order typed before picking a free table stays on screen
             var typed = !tableKey.value && lines.length;
-            if (tableKey.value) { window.location.href = '/modulo/pos'; return; }
+            if (tableKey.value) {
+                if (JSON.stringify(lines) === stored || window.confirm('¿Salir de la mesa sin guardar los cambios del pedido?')) {
+                    window.location.href = '/modulo/pos';
+                } else {
+                    tablePick.value = tableKey.value;
+                }
+                return;
+            }
             if (!key) { return; }
+            tablePick.disabled = true;
             fetch('/pos/mesa?m=' + encodeURIComponent(key), { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (order) {
                 if (typed && order.ocupada) {
                     tablePick.value = '';
                     message.textContent = 'Esa mesa ya tiene pedido. Borre la venta en pantalla antes de abrirla.';
                     return;
                 }
-                return Promise.all(order.lineas.map(function (l) { return lookup(l.codigo, l.lista); })).then(function (items) {
+                return Promise.all(order.lineas.map(function (l) { return lookup(l.codigo, l.lista, key); })).then(function (items) {
                     var notes = [];
+                    var loaded = [];
                     order.lineas.forEach(function (l, i) {
                         var item = items[i];
                         if (!item) { notes.push(l.nombre + ' ya no se vende y se quitó.'); return; }
@@ -544,8 +556,10 @@
                         l.precio_libre = item.precio_libre;
                         l.descuento_libre = item.descuento_libre;
                         if (!item.producto_descuento_libre) { l.descuento = 0; }
-                        lines.push(l);
+                        loaded.push(l);
                     });
+                    stored = JSON.stringify(loaded);
+                    lines = lines.concat(loaded);
                     tableOpen(key, order.version);
                     render();
                     if (order.vendedor) { form.querySelector('[name="vendedor"]').value = order.vendedor; }
@@ -558,7 +572,7 @@
             }).catch(function () {
                 tablePick.value = '';
                 message.textContent = 'No se pudo abrir la mesa.';
-            });
+            }).then(function () { tablePick.disabled = false; });
         });
         document.getElementById('mesa-guardar').addEventListener('click', function () { tableSave('guardar'); });
         document.getElementById('mesa-cocina').addEventListener('click', function () { tableSave('cocina'); });
@@ -599,9 +613,7 @@
         customer.dispatchEvent(new Event('input'));
         change();
     }
-    // Registered after the checks above, so only a sale that is really sent is kept
-    form.addEventListener('submit', function (e) {
-        if (e.defaultPrevented) { return; }
+    function keepSent() {
         sessionStorage.setItem('pos-venta', JSON.stringify({
             solicitud: form.elements.solicitud.value,
             tip: document.getElementById('propina') ? document.getElementById('propina').value : '', tipSource: document.getElementById('propina-fuente') ? document.getElementById('propina-fuente').value : '',
@@ -613,5 +625,7 @@
                 return [d.querySelector('select').value, d.querySelector('.pago-valor').value];
             })
         }));
-    });
+    }
+    // Registered after the checks above, so only a sale that is really sent is kept
+    form.addEventListener('submit', function (e) { if (!e.defaultPrevented) { keepSent(); } });
 })();

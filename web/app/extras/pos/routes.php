@@ -32,9 +32,10 @@ if ($route === '/pos/mesa' && $method === 'GET') {
 if ($route === '/pos/buscar' && $method === 'GET') {
     $options = doc_line_options($bd);
     $q = field($_GET['q'] ?? '');
-    // Another price list only for who may choose it on an invoice
-    $list = field($_GET['lista'] ?? '');
-    if (!perm('facturas', 'lista') || !in_array($list, array_column($options['listas'], 'codigo'), true)) {
+    // Another price list only for who may choose it on an invoice, or for a product saved with it on the table being opened
+    $order = field($_GET['mesa'] ?? '') === '' ? null : pos_table_order($bd, field($_GET['mesa']));
+    $list = pos_line_list($q, field($_GET['lista'] ?? ''), $order === null ? [] : (json_decode($order['Lineas'], true) ?: []), $options['lista_predeterminada']);
+    if (!in_array($list, array_column($options['listas'], 'codigo'), true)) {
         $list = $options['lista_predeterminada'];
     }
     $found = find_items($bd, $q, $list, $options['bodega_predeterminada']);
@@ -189,6 +190,7 @@ if ($post) {
                 default => ['error' => 'Acción no válida.'],
             };
             $notice(isset($r['error']) ? $r['error'] : ($action === 'masiva' ? $r['ok'] . ' producto(s) asignados.' : 'Listo.'));
+            form_keep($route, $r);
             redirect('/pos/categorias');
         case '/pos/logo':
             is_admin() || fail(403, 'Prohibido');
@@ -213,6 +215,7 @@ if ($post) {
             // The first setup is open to the cashier; changing it is for the administrator
             pos_config($bd) === null || is_admin() || fail(403, 'Prohibido');
             $error = pos_config_save($bd, field($_POST['prefijo'] ?? ''), field($_POST['tercero'] ?? ''));
+            form_keep($route, ['error' => $error]);
             $notice($error ?? 'Configuración guardada.' . (posting_setup($bd, company_code($bd), date('Y'), '0', field($_POST['prefijo'] ?? '')) ? ''
                 : ' Las ventas quedarán sin asiento: el prefijo no tiene configuración contable.'));
             break;
@@ -223,6 +226,7 @@ if ($post) {
             break;
         case '/pos/abrir':
             $r = pos_shift_open($bd, $cashier, field($_POST['base'] ?? ''), $charge_request);
+            form_keep($route, $r);
             $notice(isset($r['ok']) ? 'Turno ' . $r['ok'] . ' abierto.' : $r['error']);
             break;
         case '/pos/mesa':
@@ -238,6 +242,9 @@ if ($post) {
             if (isset($r['ok']) && ($bill ? $lines : $r['comanda'])) {
                 pos_table_print(pos_tables($bd)[$table]['nombre'] ?? 'Mesa', $cashier, $bill ? $lines : $r['comanda'], $bill);
                 exit;
+            }
+            if (isset($r['error'])) {
+                $_SESSION['pos_rechazo'] = true;
             }
             $notice($r['error'] ?? ($kitchen ? 'No hay nada nuevo para la cocina.' : 'Pedido guardado.'));
             break;
@@ -283,11 +290,13 @@ if ($post) {
             if (isset($r['ok'])) {
                 redirect('/pos/apartado?numero=' . urlencode($r['ok']));
             }
+            form_keep($route, $r);
             $notice($r['error']);
             redirect('/pos/apartados');
         case '/pos/apartado-facturar':
             $r = pos_layaway_finish($bd, $cashier, field($_POST['numero'] ?? ''));
             if (isset($r['ok'])) {
+                empty($r['aviso']) || $notice($r['aviso']);
                 redirect('/pos/tirilla?' . http_build_query(['k1' => $r['ok']['prefijo'], 'k2' => $r['ok']['numero']]));
             }
             $notice($r['error']);
@@ -302,6 +311,7 @@ if ($post) {
             if (isset($r['ok'])) {
                 redirect('/pos/vale?numero=' . urlencode($r['ok']));
             }
+            form_keep($route, $r);
             $notice($r['error']);
             redirect('/pos/vales');
         case '/pos/vale-anular':
@@ -314,6 +324,7 @@ if ($post) {
             if (isset($r['ok'])) {
                 redirect('/pos/arqueo?numero=' . urlencode($r['ok']));
             }
+            form_keep($route, $r);
             $notice($r['error']);
             redirect('/modulo/pos?arqueo=1');
         case '/pos/cerrar':
@@ -321,8 +332,9 @@ if ($post) {
             if (isset($r['ok'])) {
                 redirect('/pos/acta?turno=' . urlencode($r['ok']));
             }
+            form_keep($route, $r);
             $notice($r['error']);
-            break;
+            redirect('/modulo/pos?cerrar=1');
         default:
             fail(404, 'No encontrado');
     }

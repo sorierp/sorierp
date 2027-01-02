@@ -146,6 +146,12 @@ function vat_rate(?string $type, ?string $value): float
     return trim((string) $type) === '0' ? max(0.0, (float) $value) : 0.0;
 }
 
+// Joins as v the price list row with the tax of item c: the chosen list l or, when the item has no price in it, its first list
+const ITEM_VAT_JOIN = ' LEFT JOIN T630LISTAVALORES v ON v.T630CodEmpresa = c.T603CodEmpresa AND v.T630CodTemporada = c.T603CodTemporada
+    AND v.T630CodConcepto = c.T603Codigo AND v.T630Codigo = COALESCE(l.T630Codigo, (SELECT f.T630Codigo FROM T630LISTAVALORES f
+        WHERE f.T630CodEmpresa = c.T603CodEmpresa AND f.T630CodTemporada = c.T603CodTemporada AND f.T630CodConcepto = c.T603Codigo
+        ORDER BY CAST(f.T630Codigo AS UNSIGNED), f.T630Codigo LIMIT 1)) ';
+
 // Items found by code or name, with the selected or default price (VAT included)
 function find_items(PDO $bd, string $q, string $list = '', string $warehouse = '', string $category = ''): array
 {
@@ -154,7 +160,7 @@ function find_items(PDO $bd, string $q, string $list = '', string $warehouse = '
     $like = '%' . addcslashes($q, '%_\\') . '%';
     $st = $bd->prepare(
         "SELECT c.T603Codigo AS codigo, c.T603Nombre AS nombre, c.T603Detalle AS detalle, c.T603ActivaValor AS precio_libre,
-                c.T603ActivaDescuento AS descuento_libre, l.T630Valor AS valor, l.T630ValorIVA AS iva, l.T630CodTipoIVA AS iva_tipo,
+                c.T603ActivaDescuento AS descuento_libre, l.T630Valor AS valor, v.T630ValorIVA AS iva, v.T630CodTipoIVA AS iva_tipo,
                 (SELECT SUM(" . num_sql('s.T637CantEntrada') . ' - ' . num_sql('s.T637CantSalida') . ") FROM T637TOTALES s
                   WHERE s.T637CodEmpresa = c.T603CodEmpresa AND s.T637CodConcepto = c.T603Codigo AND s.T637CodCentro = ?) AS existencia,
                 (SELECT " . contact_name('t') . " FROM T612MOVIMIENTO m
@@ -165,7 +171,7 @@ function find_items(PDO $bd, string $q, string $list = '', string $warehouse = '
                   ORDER BY " . date_sql('h.T611Fecha') . " DESC, h.T611NumeroDoc DESC LIMIT 1) AS proveedor
          FROM T603CONCEPTO c
          LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada
-              AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
+              AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?" . ITEM_VAT_JOIN . "
          WHERE c.T603CodEmpresa = ? AND c.T603Imprimir <> 'N' AND (c.T603Codigo LIKE ? OR c.T603Nombre LIKE ? OR c.T603Detalle LIKE ?)"
         . ($category === '' ? '' : ' AND EXISTS (SELECT 1 FROM SORI_POS_PRODUCTO_CAT pc WHERE pc.Empresa = c.T603CodEmpresa AND pc.Concepto = c.T603Codigo AND pc.Categoria = ?)')
         . ' ORDER BY (c.T603Codigo = ?) DESC, ' . barcode_sql('c.T603Detalle') . ' DESC, c.T603Nombre LIMIT 20'
@@ -226,7 +232,7 @@ function doc_options(PDO $bd, string $table, string $col): array
 {
     return [
         'prefijos' => $bd->query('SELECT T629Codigo AS codigo, T629Nombre AS nombre FROM T629PREFIJO ORDER BY CAST(T629Codigo AS UNSIGNED)')->fetchAll(),
-        'pagos' => $bd->query('SELECT T616Codigo AS codigo, T616Nombre AS nombre FROM T616TIPOFORMAPAGO ORDER BY CAST(T616Codigo AS UNSIGNED)')->fetchAll(),
+        'pagos' => $bd->query('SELECT T616Codigo AS codigo, T616Nombre AS nombre, T616Cartera AS cartera FROM T616TIPOFORMAPAGO ORDER BY CAST(T616Codigo AS UNSIGNED)')->fetchAll(),
         'vendedores' => $bd->query("SELECT T625Codigo AS codigo, T625Nombre AS nombre FROM T625VENDEDOR WHERE T625Activo = 'S' ORDER BY T625Nombre")->fetchAll(),
         ...doc_line_options($bd),
         'ultimo_prefijo' => (string) $bd->query("SELECT $col FROM $table ORDER BY CAST(" . str_replace('Prefijo', 'NumFactura', $col) . ' AS UNSIGNED) DESC LIMIT 1')->fetchColumn(),
@@ -300,8 +306,8 @@ function discount_with_vat(float $quantity, float $base, float $rate, float $vat
 
 // Check the quote or invoice form and compute its items and totals.
 // Returns ['error' => message] or the data to save. Only the choices are taken from the browser:
-// totals, taxes and prices come from the database and the items.
-function doc_validate(PDO $bd, array $input, string $company_id, string $module = 'facturas', bool $from_remission = false, bool $agreed = false, array $quoted = []): array
+// totals, taxes and prices come from the database and the items. With $own_lists the server chose the price lists.
+function doc_validate(PDO $bd, array $input, string $company_id, string $module = 'facturas', bool $from_remission = false, bool $agreed = false, array $quoted = [], bool $own_lists = false): array
 {
     $doc_prefix = field($input['prefijo'] ?? '');
     $st = $bd->prepare('SELECT COUNT(*) FROM T629PREFIJO WHERE T629Codigo = ?');
@@ -379,12 +385,12 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
     }
     $line = $bd->prepare(
         "SELECT c.T603Codigo AS codigo, c.T603ActivaValor AS precio_libre, c.T603ActivaDescuento AS descuento_libre,
-                c.T603Tipo AS tipo, c.T603CostoPromedio AS costo,
-                l.T630Valor AS valor, l.T630ValorIVA AS iva, l.T630CodTipoIVA AS iva_tipo
+                c.T603Tipo AS tipo, c.T603CostoPromedio AS costo, c.T603Imprimir AS activo,
+                l.T630Valor AS valor, v.T630ValorIVA AS iva, v.T630CodTipoIVA AS iva_tipo
          FROM T603CONCEPTO c
          LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada
-              AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
-         WHERE c.T603CodEmpresa = ? AND c.T603Codigo = ? AND c.T603Imprimir <> 'N' LIMIT 1"
+              AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?" . ITEM_VAT_JOIN . "
+         WHERE c.T603CodEmpresa = ? AND c.T603Codigo = ? ORDER BY (c.T603Imprimir = 'N') LIMIT 1"
     );
     $items = [];
     $total = 0.0;
@@ -409,7 +415,7 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         if ($warehouse === '' || !in_array($warehouse, $warehouses, true)) {
             return ['error' => str_replace('{n}', (string) $n, 'Bodega no válida en el ítem {n}.')];
         }
-        $list = perm($module, 'lista') ? field($input['lista'][$i] ?? '') : '';
+        $list = $agreed || $own_lists || perm($module, 'lista') ? field($input['lista'][$i] ?? '') : '';
         $list = $list === '' ? $line_options['lista_predeterminada'] : $list;
         if ($list === '' || !in_array($list, $lists, true)) {
             return ['error' => str_replace('{n}', (string) $n, 'Lista de precios no válida en el ítem {n}.')];
@@ -418,6 +424,9 @@ function doc_validate(PDO $bd, array $input, string $company_id, string $module 
         $c = $line->fetch();
         if (!$c) {
             return ['error' => str_replace('{c}', $item_code, 'Concepto no encontrado: {c}')];
+        }
+        if ($c['activo'] === 'N') {
+            return ['error' => str_replace('{c}', $item_code, 'El producto {c} está inactivo. Actívelo en Productos para usarlo.')];
         }
         $item_code = trim((string) $c['codigo']);
         $rate = vat_rate($c['iva_tipo'], $c['iva']);
@@ -587,10 +596,11 @@ function quote_forinvoice(PDO $bd, string $doc_prefix, string $number): array
     $st->execute([$company_id, $doc_prefix, $number]);
     $form = ['cotizacion' => $doc_prefix . '-' . $number, 'tercero' => $q['T638CodTercero'],
         'pago' => trim((string) $q['T638CodFormaPago']), 'vendedor' => trim((string) $q['T638Vendedor']), 'detalle' => 'Cotización ' . $doc_prefix . '-' . $number,
-        'articulo' => [], 'cantidad' => [], 'valor' => [], 'descuento' => [], 'bodega' => []];
+        'articulo' => [], 'cantidad' => [], 'valor' => [], 'descuento' => [], 'bodega' => [], 'lista' => []];
     if ($form['pago'] === '') {
         unset($form['pago']);
     }
+    $lists = quote_lists($bd, $form['cotizacion']);
     foreach ($st->fetchAll() as $l) {
         $form['articulo'][] = trim((string) $l['T639CodConcepto']);
         $form['cantidad'][] = trim((string) $l['T639Cantidad']);
@@ -598,6 +608,7 @@ function quote_forinvoice(PDO $bd, string $doc_prefix, string $number): array
         $form['descuento'][] = num_legacy(discount_with_vat((float) $l['T639Cantidad'], (float) $l['T639Valor'], (float) $l['T639PorcIVA'], (float) $l['T639ValorIVA'], (float) $l['T639Descuento']), 2);
         $warehouse = trim((string) $l['T639CodCentro']);
         $form['bodega'][] = $warehouse === '' ? '00' : $warehouse;
+        $form['lista'][] = $lists[trim((string) $l['T639CodConcepto'])] ?? '';
     }
     return $form['articulo'] ? ['anterior' => $form] : ['error' => 'La cotización no tiene ítems.'];
 }
@@ -632,6 +643,28 @@ function quote_prices(PDO $bd, string $quote): array
         $prices[$line['codigo']] = quote_line_price($line);
     }
     return $prices;
+}
+
+// Price list of each quoted item. The quote keeps only the VAT rate, so it is the default list when its rate is
+// the quoted one, or else the list of that rate with the nearest price. Items with no such list are left out.
+function quote_lists(PDO $bd, string $quote): array
+{
+    [$doc_prefix, $number] = array_pad(explode('-', $quote, 2), 2, '');
+    $company_id = company_code($bd);
+    $st = $bd->prepare('SELECT TRIM(d.T639CodConcepto) AS codigo, d.T639PorcIVA AS tarifa, TRIM(l.T630Codigo) AS lista, l.T630ValorIVA AS iva, l.T630CodTipoIVA AS iva_tipo
+        FROM T639CONTIZADETALLE d
+        JOIN T603CONCEPTO c ON c.T603CodEmpresa = d.T639CodEmpresa AND c.T603Codigo = d.T639CodConcepto
+        JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada AND l.T630CodConcepto = c.T603Codigo
+        WHERE d.T639CodEmpresa = ? AND d.T639Prefijo = ? AND d.T639NumFactura = ?
+        ORDER BY (TRIM(l.T630Codigo) = ?) DESC, ABS(' . num_sql('l.T630Valor') . ' - ' . num_sql('d.T639Valor') . ' * (1 + ' . num_sql('d.T639PorcIVA') . ' / 100)), CAST(l.T630Codigo AS UNSIGNED)');
+    $st->execute([$company_id, $doc_prefix, $number, doc_line_options($bd, $company_id)['lista_predeterminada']]);
+    $lists = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        if (!isset($lists[$r['codigo']]) && abs(vat_rate($r['iva_tipo'], $r['iva']) - (float) $r['tarifa']) < 0.005) {
+            $lists[$r['codigo']] = $r['lista'];
+        }
+    }
+    return $lists;
 }
 
 function quote_line_price(array $line): float

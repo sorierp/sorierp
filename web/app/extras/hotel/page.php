@@ -82,11 +82,9 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
                 <td><?= e($r['cliente']) ?></td><td><?= e($r['llegada']) ?></td><td><?= e($r['salida']) ?></td><td><?= e((string) $r['habitaciones']) ?></td>
                 <td>
                 <?php if ($writes && $r['estado'] === '1'): ?>
-                    <?php if (!$r['tiene_ingresos'] && perm('hotel', 'anular')): ?>
+                    <?php if (perm('hotel', 'anular')): ?>
                         <form method="post" action="/hotel/reservas"><?= $token ?><input type="hidden" name="numero" value="<?= e($r['numero']) ?>">
-                            <button class="btn-small"><?= e('Anular') ?></button></form>
-                    <?php elseif ($r['tiene_ingresos']): ?>
-                        <?= e('La reserva ya tiene ingresos y no se puede anular.') ?>
+                            <button class="btn-small"><?= e($r['tiene_ingresos'] ? 'Anular las que no llegaron' : 'Anular') ?></button></form>
                     <?php endif; ?>
                     <a class="btn-small" href="/hotel/ingreso?reserva=<?= e(urlencode($r['numero'])) ?>"><?= e('Ingreso') ?></a>
                 <?php endif; ?>
@@ -161,7 +159,7 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         <?php endfor; ?>
         </div>
         <button type="button" class="btn-small" id="hotel-agregar-huesped" hidden><?= e('Agregar huésped') ?></button>
-        <script src="/resources/hotel_guests.js" defer></script>
+        <script src="/resources/hotel_guests.js?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/hotel_guests.js') ?>" defer></script>
         <p><?= e('Cada huésped debe existir en') ?> <?php if (perm('terceros', 'grabar')): ?><a href="/modulo/terceros/nuevo"><?= e('Terceros') ?></a><?php else: ?>Terceros<?php endif; ?>.</p>
         <button class="btn-small"><i class="fas fa-save"></i> <?= e('Registrar ingreso') ?></button>
     </form>

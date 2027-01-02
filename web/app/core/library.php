@@ -4,6 +4,7 @@
 declare(strict_types=1);
 
 const SORI_ENVFILE = '/etc/sori/sori.env';
+const SORI_SESSIONS = '/var/lib/sori';
 const SORI_CLIENTRE = '/^[a-z][a-z0-9]{1,29}$/';
 
 // Stop the request with a plain message. Details never reach the browser.
@@ -133,6 +134,12 @@ function session_open(): void
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
+    // The system cleaner applies the PHP limit to the shared folder; SORI keeps and cleans its own with SESSION_MAX
+    if (is_writable(SORI_SESSIONS)) {
+        session_save_path(SORI_SESSIONS);
+        ini_set('session.gc_maxlifetime', (string) setting('SESSION_MAX', 7200));
+        ini_set('session.gc_probability', '1');
+    }
     session_start();
     if (isset($_SESSION['ultimo']) && time() - $_SESSION['ultimo'] > setting('SESSION_MAX', 7200)) {
         $_SESSION = [];

@@ -300,23 +300,30 @@ function invoice_post(PDO $bd, array $v, string $num): void
 
 // An item without units is worth zero, and its value is never negative.
 // When goods leave, the difference passes to the warehouse of the item with the highest value: the average cost is one for all of them.
+// If units remain in a warehouse that had value, both warehouses share the value by units.
 function stock_settle(PDO $bd, string $company_id, string $item, string $center, bool $leaving = false): void
 {
     if ($leaving) {
         $amount = num_sql('T637TotalEntrada') . ' - ' . num_sql('T637TotalSalida');
         $units = num_sql('T637CantEntrada') . ' - ' . num_sql('T637CantSalida');
-        $st = $bd->prepare("SELECT $units AS units, $amount AS amount FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE");
+        $st = $bd->prepare("SELECT $units AS units, $amount AS amount, T637TotalEntrada FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE");
         $st->execute([$company_id, $item, $center]);
         $row = $st->fetch();
         $difference = $row ? round((float) $row['amount'], 4) : 0.0;
-        if ($difference < 0 || ($difference > 0 && round((float) $row['units'], 4) <= 0)) {
-            $st = $bd->prepare("SELECT T637CodCentro, T637TotalEntrada, $amount AS amount FROM T637TOTALES
+        $left = $row ? max(0.0, round((float) $row['units'], 4)) : 0.0;
+        $share = $left > 0 && $difference <= 0 && (float) $row['T637TotalEntrada'] > 0;
+        if ($difference < 0 || $share || ($difference > 0 && $left <= 0)) {
+            $st = $bd->prepare("SELECT T637CodCentro, T637TotalEntrada, $units AS units, $amount AS amount FROM T637TOTALES
                 WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro <> ? AND $units > 0 ORDER BY amount DESC LIMIT 1 FOR UPDATE");
             $st->execute([$company_id, $item, $center]);
             $other = $st->fetch();
             if ($other && (float) $other['amount'] > 0 && (float) $other['amount'] + $difference >= 0) {
-                $bd->prepare('UPDATE T637TOTALES SET T637TotalEntrada = ? WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?')
-                    ->execute([num_legacy((float) $other['T637TotalEntrada'] + $difference, 4), $company_id, $item, $other['T637CodCentro']]);
+                $kept = $share ? round(((float) $other['amount'] + $difference) * $left / ($left + (float) $other['units']), 4) : 0.0;
+                $upd = $bd->prepare('UPDATE T637TOTALES SET T637TotalEntrada = ? WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?');
+                $upd->execute([num_legacy((float) $other['T637TotalEntrada'] + $difference - $kept, 4), $company_id, $item, $other['T637CodCentro']]);
+                if ($share) {
+                    $upd->execute([num_legacy((float) $row['T637TotalEntrada'] - $difference + $kept, 4), $company_id, $item, $center]);
+                }
             }
         }
     }
@@ -327,12 +334,13 @@ function stock_settle(PDO $bd, string $company_id, string $item, string $center,
 }
 
 // Move the stock totals (T637) of each warehouse item. $side is 'out' or 'in'; $sign +1 adds, -1 takes back (never below zero, and a missing row is left alone).
+// The value that no longer fits in its column goes to the other one, so the stock gets back all its value.
 // Lines taken from a delivery note already left the warehouse and are skipped.
 function stock_move(PDO $bd, string $company_id, array $items, string $side, int $sign = 1): void
 {
-    $col = $side === 'in' ? 'Entrada' : 'Salida';
-    $sel = $bd->prepare("SELECT T637Cant$col, T637Total$col FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE");
-    $upd = $bd->prepare("UPDATE T637TOTALES SET T637Cant$col = ?, T637Total$col = ? WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?");
+    [$col, $opposite] = $side === 'in' ? ['Entrada', 'Salida'] : ['Salida', 'Entrada'];
+    $sel = $bd->prepare("SELECT T637Cant$col, T637Total$col, T637Total$opposite FROM T637TOTALES WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ? FOR UPDATE");
+    $upd = $bd->prepare("UPDATE T637TOTALES SET T637Cant$col = ?, T637Total$col = ?, T637Total$opposite = ? WHERE T637CodEmpresa = ? AND T637CodConcepto = ? AND T637CodCentro = ?");
     $ins = $bd->prepare('INSERT INTO T637TOTALES (T637CodEmpresa, T637CodConcepto, T637CodCentro, T637CantEntrada, T637TotalEntrada, T637CantSalida, T637TotalSalida) VALUES (?, ?, ?, ?, ?, ?, ?)');
     foreach ($items as $it) {
         if (trim((string) $it['tipo']) !== '1' || isset($it['remision_linea'])) {
@@ -343,7 +351,10 @@ function stock_move(PDO $bd, string $company_id, array $items, string $side, int
         $sel->execute([$company_id, $it['codigo_articulo'], $it['bodega']]);
         $r = $sel->fetch();
         if ($r) {
-            $upd->execute([num_legacy(max(0.0, (float) $r["T637Cant$col"] + $sign * $quantity), 4), num_legacy(max(0.0, (float) $r["T637Total$col"] + $sign * $value), 4),
+            $units = round((float) $r["T637Cant$col"] + $sign * $quantity, 4);
+            $amount = (float) $r["T637Total$col"] + $sign * $value;
+            $upd->execute([num_legacy(max(0.0, $units), 4), num_legacy(max(0.0, $amount), 4),
+                num_legacy((float) $r["T637Total$opposite"] + ($units >= 0 ? max(0.0, -$amount) : 0.0), 4),
                 $company_id, $it['codigo_articulo'], $it['bodega']]);
         } elseif ($sign > 0) {
             $ins->execute($side === 'in'
@@ -382,7 +393,14 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
     if (field($input['folio_hotel'] ?? '') !== '' && !perm('hotel', 'grabar')) {
         return ['error' => 'El usuario no puede facturar folios del hotel.'];
     }
-    $v = doc_validate($bd, $input, $company_id, 'facturas', $from_remission, !empty($pos['agreed']), agreed_prices($bd, $input));
+    $own_lists = !empty($pos['lists']);
+    // Who may not choose the list invoices a quote with the lists it was made with
+    if (!$own_lists && field($input['cotizacion'] ?? '') !== '' && !perm('facturas', 'lista') && is_array($input['articulo'] ?? null)) {
+        $quote_lists = quote_lists($bd, field($input['cotizacion']));
+        $input['lista'] = array_map(static fn($code) => $quote_lists[field($code)] ?? '', array_values($input['articulo']));
+        $own_lists = true;
+    }
+    $v = doc_validate($bd, $input, $company_id, 'facturas', $from_remission, !empty($pos['agreed']), agreed_prices($bd, $input), $own_lists);
     if (isset($v['error'])) {
         return $v;
     }
@@ -564,10 +582,11 @@ function invoice_save(PDO $bd, string $typed_by, array $input, ?array $pos = nul
     return ['claves' => ['k0' => $company_id, 'k1' => $v['prefijo_documento'], 'k2' => $num], 'aviso' => $notice];
 }
 
-// Give back to the stock totals what an invoice took out. The cost is the one saved in the line.
+// Give back to the stock totals what an invoice took out. The cost is the one saved in the line, so the average changes.
 function stock_restore(PDO $bd, string $company_id, array $lines): void
 {
     stock_move($bd, $company_id, $lines, 'out', -1);
+    exit_average($bd, $company_id, array_filter($lines, static fn(array $l): bool => trim((string) $l['tipo']) === '1'));
 }
 
 // Cancel a sales invoice, like the previous program: the invoice keeps its lines and total,
@@ -584,11 +603,8 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
         return ['error' => $send_error];
     }
     try {
-        $pos_enabled = extra_enabled('pos');
-        if ($pos_enabled) {
-            // Drawer totals must include movements committed before we locked the shift.
-            $bd->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-        }
+        // Drawer totals must include movements committed before we locked the shift.
+        $bd->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         $bd->beginTransaction();
         periods_lock($bd, $company_id);
         $st = $bd->prepare('SELECT T604Fecha, T604Cancelado, T604CUFE, T604ValorPagado, T604Retencion, T604ReteIVA, T604ReteICA, T604CodTercero FROM T604FACTURA WHERE T604CodEmpresa = ? AND T604Prefijo = ? AND T604NumFactura = ? FOR UPDATE');
@@ -620,21 +636,18 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => 'La factura tiene devoluciones y no se puede anular.'];
         }
-        if (extra_enabled('taller')) {
-            $st = $bd->prepare('SELECT Id FROM SORI_TEC_LIQ_LINEA WHERE Empresa = ? AND Prefijo = ? AND Factura = ? LIMIT 1 FOR UPDATE');
-            $st->execute([$company_id, $doc_prefix, $num]);
-            if ($st->fetchColumn() !== false) {
-                throw new DocError('La factura tiene una comisión liquidada: registre una devolución.');
-            }
+        // What the workshop, the hotel and the POS did stands with their module off, which only hides its pages
+        $st = $bd->prepare('SELECT Id FROM SORI_TEC_LIQ_LINEA WHERE Empresa = ? AND Prefijo = ? AND Factura = ? LIMIT 1 FOR UPDATE');
+        $st->execute([$company_id, $doc_prefix, $num]);
+        if ($st->fetchColumn() !== false) {
+            throw new DocError('La factura tiene una comisión liquidada: registre una devolución.');
         }
         // A closed hotel folio is not reopened: its room may already have another guest
-        if (extra_enabled('hotel')) {
-            $st = $bd->prepare('SELECT COUNT(*) FROM T824FOLIO WHERE T824NumFactura = ?');
-            $st->execute([$doc_prefix . '-' . $num]);
-            if ((int) $st->fetchColumn()) {
-                $bd->rollBack();
-                return ['error' => 'La factura cerró un folio de hotel y no se puede anular: registre una devolución.'];
-            }
+        $st = $bd->prepare('SELECT COUNT(*) FROM T824FOLIO WHERE T824NumFactura = ?');
+        $st->execute([$doc_prefix . '-' . $num]);
+        if ((int) $st->fetchColumn()) {
+            $bd->rollBack();
+            return ['error' => 'La factura cerró un folio de hotel y no se puede anular: registre una devolución.'];
         }
         // Take the accounting period lock before the shift, as customer returns do.
         $d = DateTimeImmutable::createFromFormat('!d/m/Y', trim((string) $f['T604Fecha']));
@@ -649,42 +662,40 @@ function invoice_cancel(PDO $bd, string $typed_by, array $input): array
         }
 
         // The closing report of a POS shift is not rewritten: a sale of a closed shift is returned, not annulled
-        if ($pos_enabled) {
-            $st = $bd->prepare('SELECT Numero FROM SORI_POS_APARTADO WHERE Empresa = ? AND Prefijo = ? AND Factura = ?');
-            $st->execute([$company_id, $doc_prefix, $num]);
-            if ($st->fetchColumn() !== false) {
-                $bd->rollBack();
-                return ['error' => 'La factura salió de un apartado y no se puede anular: registre una devolución.'];
-            }
-            $st = $bd->prepare("SELECT t.Estado, t.Numero, t.Base FROM SORI_POS_PAGO p JOIN SORI_POS_TURNO t ON t.Empresa = p.Empresa AND t.Numero = p.Turno
-                WHERE p.Empresa = ? AND p.Prefijo = ? AND p.Factura = ? LIMIT 1 FOR UPDATE");
-            $st->execute([$company_id, $doc_prefix, $num]);
-            $shift = $st->fetch();
-            if ($shift && $shift['Estado'] === 'C') {
-                $bd->rollBack();
-                return ['error' => 'La venta es de un turno cerrado y no se puede anular: registre una devolución.'];
-            }
-            require_once __DIR__ . '/../extras/pos/tips.php';
-            if ($shift) {
-                $cash = 0.0;
-                foreach (pos_payments($bd, $doc_prefix, $num) as $payment) {
-                    if ($payment['Fuente'] === 'contado') {
-                        $cash += (float) $payment['Valor'];
-                    }
-                }
-                $tip = pos_tip_of($bd, $doc_prefix, $num);
-                if (($tip['Fuente'] ?? '') === 'contado') {
-                    $cash += (float) $tip['Valor'];
-                }
-                if ($cash > 0) {
-                    $expected = pos_shift_expected($bd, $shift);
-                    if ($cash > $expected + 0.005) {
-                        throw new DocError('La anulación supera el efectivo del cajón: ' . num_format($expected, 2) . '.');
-                    }
-                }
-            }
-            pos_tip_cancel($bd, $doc_prefix, $num);
+        $st = $bd->prepare('SELECT Numero FROM SORI_POS_APARTADO WHERE Empresa = ? AND Prefijo = ? AND Factura = ?');
+        $st->execute([$company_id, $doc_prefix, $num]);
+        if ($st->fetchColumn() !== false) {
+            $bd->rollBack();
+            return ['error' => 'La factura salió de un apartado y no se puede anular: registre una devolución.'];
         }
+        $st = $bd->prepare("SELECT t.Estado, t.Numero, t.Base FROM SORI_POS_PAGO p JOIN SORI_POS_TURNO t ON t.Empresa = p.Empresa AND t.Numero = p.Turno
+            WHERE p.Empresa = ? AND p.Prefijo = ? AND p.Factura = ? LIMIT 1 FOR UPDATE");
+        $st->execute([$company_id, $doc_prefix, $num]);
+        $shift = $st->fetch();
+        if ($shift && $shift['Estado'] === 'C') {
+            $bd->rollBack();
+            return ['error' => 'La venta es de un turno cerrado y no se puede anular: registre una devolución.'];
+        }
+        require_once __DIR__ . '/../extras/pos/logic.php';
+        if ($shift) {
+            $cash = 0.0;
+            foreach (pos_payments($bd, $doc_prefix, $num) as $payment) {
+                if ($payment['Fuente'] === 'contado') {
+                    $cash += (float) $payment['Valor'];
+                }
+            }
+            $tip = pos_tip_of($bd, $doc_prefix, $num);
+            if (($tip['Fuente'] ?? '') === 'contado') {
+                $cash += (float) $tip['Valor'];
+            }
+            if ($cash > 0) {
+                $expected = pos_shift_expected($bd, $shift);
+                if ($cash > $expected + 0.005) {
+                    throw new DocError('La anulación supera el efectivo del cajón: ' . num_format($expected, 2) . '.');
+                }
+            }
+        }
+        pos_tip_cancel($bd, $doc_prefix, $num);
 
         // Stock: the invoice lines, with the cost saved in each one
         $st = $bd->prepare(

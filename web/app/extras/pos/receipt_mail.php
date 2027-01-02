@@ -32,6 +32,9 @@ function pos_receipt_mail_html(array $data, array $payments, bool $with_logo, st
             $html .= $line(trim((string) $company[$company_field]), $center);
         }
     }
+    if ($data['resolucion']) {
+        $html .= $line(invoice_resolution_text($data['resolucion']), $center);
+    }
     $html .= '<p style="' . $center . 'margin:10px 0 2px;font-weight:bold;">' . e('Venta POS ' . trim((string) $invoice['T604Prefijo']) . '-' . trim((string) $invoice['T604NumFactura'])) . '</p>';
     $html .= $line(trim((string) $invoice['T604Fecha']) . ' ' . trim((string) $invoice['T604HoraIni']), $center);
     if (trim((string) $data['cliente']['T12Nit']) !== trim($pos_customer)) {

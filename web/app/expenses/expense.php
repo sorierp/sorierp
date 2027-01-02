@@ -159,7 +159,7 @@ function expense_taxes(PDO $bd, string $year): array
     $st->execute([$company, $year]);
     $withholdings = [];
     foreach ($st->fetchAll() as $r) {
-        if (preg_match('/^VALOR_NETO\*(0(\.\d{1,4})?)$/D', $r['formula'], $m) && (float) $m[1] > 0) {
+        if (preg_match('/^VALOR_NETO\*(0(\.\d{1,6})?)$/D', $r['formula'], $m) && (float) $m[1] > 0) {
             $withholdings[] = ['codigo' => trim((string) $r['codigo']), 'nombre' => $r['nombre'], 'factor' => (float) $m[1], 'asumido' => $r['asumido'] === 'S', 'cuenta' => $accounts[trim((string) $r['codigo'])] ?? ''];
         }
     }
@@ -620,7 +620,7 @@ function expense_list(PDO $bd, string $year, string $filter = ''): array
             (SELECT CONCAT_WS('-', p.T130Agno, NULLIF(TRIM(p.T130Prefijo), ''), p.T130Numero) FROM T130PAGOCAUSACION p JOIN T129PAGO g ON g.T129CodEmpresa = p.T130CodEmpresa AND g.T129Agno = p.T130Agno AND g.T129Numero = p.T130Numero AND g.T129TipoDoc = p.T130Prefijo
               WHERE p.T130CodEmpresa = c.T125CodEmpresa AND p.T130AgnoCausacion = c.T125Agno AND p.T130NumCausacion = c.T125Numero AND p.T130PrefijoCausa = c.T125Prefijo AND COALESCE(g.T129Anulado, 'N') <> 'S' LIMIT 1) AS pago
         FROM T125CAUSACION c LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = c.T125CodEmpresa AND t.T12Nit = c.T125Nit
-        WHERE c.T125CodEmpresa = ? AND c.T125Agno = ?" . ($filter === 'pendientes' ? ' HAVING pago IS NULL' : '') . ' ORDER BY CAST(c.T125Numero AS UNSIGNED) DESC' . ($filter === 'pendientes' ? '' : ' LIMIT 300'));
+        WHERE c.T125CodEmpresa = ? AND c.T125Agno = ?" . ($filter === 'pendientes' ? ' HAVING pago IS NULL' : '') . ' ORDER BY CAST(c.T125Numero AS UNSIGNED) DESC');
     $st->execute([$company, $year]);
     return $st->fetchAll();
 }
@@ -645,7 +645,7 @@ function expense_payments(PDO $bd, string $year): array
                    AND l.T131Numero = g.T129Numero AND l.T131TipoDoc = g.T129TipoDoc
                    AND TRIM(l.T131NumCausacion) NOT IN ('', '0'))
             ) AS causacion
-        FROM T129PAGO g WHERE g.T129CodEmpresa = ? AND g.T129Agno = ? ORDER BY CAST(g.T129Numero AS UNSIGNED) DESC LIMIT 300");
+        FROM T129PAGO g WHERE g.T129CodEmpresa = ? AND g.T129Agno = ? ORDER BY CAST(g.T129Numero AS UNSIGNED) DESC");
     $st->execute([company_code($bd), $year]);
     return $st->fetchAll();
 }

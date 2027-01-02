@@ -391,7 +391,8 @@ function debitnote_save(PDO $bd, string $typed_by, array $input): array
         $withholding_amount = min($withholding_amount, $return_total);
 
         $supplier_credit = 0.0;
-        if ($purchase['credito'] === 'S') {
+        // What the return leaves over the debt. A purchase already paid has no debt: returned on credit, the supplier owes it all
+        if ($payment_row['T616Cartera'] === 'S') {
             $net_return = round($return_total - $withholding_amount, 2);
             $supplier_credit = round(max(0.0, $net_return - max(0.0, round($balance['balance'], 2))), 2);
         }

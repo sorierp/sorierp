@@ -190,7 +190,8 @@ $page_query = static fn(int $target): string => '?' . http_build_query(['p' => $
         <?php if (!$rows): ?>
             <tr><td colspan="<?= count($screen['cols']) + ($pk ? 1 : 0) ?>"><?= e($active_filters ? 'Ninguna factura coincide con los filtros. Quite un filtro o use «Limpiar».'
                 : ($q !== '' ? 'Sin resultados para «' . $q . '». Pruebe con otra palabra o borre la búsqueda.'
-                : (!empty($screen['nuevo']) && perm($module['id'], 'grabar') ? 'Aún no hay registros. Use el botón de arriba para crear el primero.' : 'Aún no hay registros.'))) ?></td></tr>
+                : ($f !== '' ? 'Ningún registro coincide con el filtro. Elija «Todos» para ver la lista completa.'
+                : (!empty($screen['nuevo']) && perm($module['id'], 'grabar') ? 'Aún no hay registros. Use el botón de arriba para crear el primero.' : 'Aún no hay registros.')))) ?></td></tr>
         <?php endif; ?>
         </tbody>
     </table>

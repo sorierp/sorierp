@@ -16,6 +16,9 @@ function purchase_balance(PDO $bd, string $company_id, array $purchase): array
     );
     $st->execute([$company_id, $purchase['tipo'], $purchase['numero'], $purchase['documento_anio']]);
     $paid = (float) $st->fetchColumn();
+    if ($purchase['credito'] !== 'S') {
+        $paid = $debt; // paid when it was bought
+    }
     $return_date = date_sql('h.T611Fecha');
     $other_date = date_sql('other.T611Fecha');
     $legacy = 'NOT EXISTS (SELECT 1 FROM SORI_DEVCOMPRADET ref WHERE ref.Empresa = h.T611CodEmpresa
@@ -75,7 +78,7 @@ function provpay_use_credit(PDO $bd, string $company_id, array $purchase, float 
     }
 }
 
-// The accounting document of a payment: debit to the supplier account, credit to the bank account of the setup.
+// The accounting document of a payment: debit to the supplier account, credit to cash or bank.
 // The row is chosen by year, accounting group of the first item and payment prefix, which is the purchase type (process 3).
 // Returns a notice when there is no setup; the payment is saved without a document, as the previous program does.
 function provpay_post(PDO $bd, string $company_id, array $purchase, string $num, string $account, DateTimeImmutable $d, float $value): ?string
@@ -96,8 +99,7 @@ function provpay_post(PDO $bd, string $company_id, array $purchase, string $num,
         return 'El pago se guardó sin asiento: no hay configuración contable para los pagos a proveedores.';
     }
     $type = trim((string) $c['T620CodTipoDocContab']);
-    // Paid from the cash account: cash. Any other account: the bank account of the setup.
-    $credit_account = $account === trim((string) $c['T620Caja']) ? trim((string) $c['T620Caja']) : trim((string) $c['T620Banco']);
+    $credit_account = payment_money_account($bd, $year, $account, $c);
     if ($credit_account === '') {
         throw new DocError('El pago no tiene una cuenta contable de caja o banco configurada.');
     }
@@ -175,7 +177,7 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
             $bd->rollBack();
             return ['error' => 'La compra está anulada.'];
         }
-        if ($purchase['credito'] !== 'S') {
+        if ($purchase['credito'] !== 'S' && !$refund) {
             $bd->rollBack();
             return ['error' => 'La compra no es a crédito: no recibe pagos.'];
         }
@@ -214,7 +216,7 @@ function provpay_save(PDO $bd, string $typed_by, array $input): array
             'T628CodTercero' => $purchase['proveedor'], 'T628Observacion' => $remark_text === '' ? ' ' : $remark_text, 'T628TotalDescuentos' => '0',
             'T628AgnoFactura' => $purchase['documento_anio'], 'T628ValorDeudaAnt' => num_legacy($s['deuda'], 2), 'T628ValorPagadoAnt' => num_legacy($s['pagado'], 2),
             'T628ValorSaloAnt' => num_legacy($s['balance'], 2), 'T628Digita' => $typed_by, 'T628FechaVence' => '0', 'T628Vendedor' => $typed_by,
-            'T628FormaPago' => substr(trim((string) $purchase['pago_nombre']), 0, 30), 'T628NumFactura' => $purchase['factura'], 'T628Retencion' => '0',
+            'T628FormaPago' => text_cut(trim((string) $purchase['pago_nombre']), 30), 'T628NumFactura' => $purchase['factura'], 'T628Retencion' => '0',
             'T628TipoAbono' => '0', 'T628RetencionICA' => '0', 'T628RetencionIVA' => '0', 'T628PrefijoAbono' => $purchase['tipo'],
             'T628PorcRetencion' => ' ', 'T628Referencia' => ' ',
         ];

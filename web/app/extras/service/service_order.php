@@ -58,6 +58,10 @@ function svcorder_save(PDO $bd, string $user, array $input, ?string $number): ar
     foreach ((array) ($input['concepto'] ?? []) as $i => $concept) {
         $concept = field($concept);
         if ($concept === '') {
+            // The page leaves the quantity of a line whose concept was cleared, but not its value or discount
+            if (field($input['valor'][$i] ?? '') !== '' || !in_array(field($input['descuento'][$i] ?? ''), ['', '0'], true)) {
+                return ['error' => 'Indique el concepto del renglón ' . ((int) $i + 1) . ', o borre su valor y su descuento.'];
+            }
             continue;
         }
         if ($invoice_flag === 'S' && count($lines) >= DOCUMENT_MAX_LINES) {

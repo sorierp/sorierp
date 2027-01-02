@@ -53,7 +53,7 @@
     <ul>
     <?php foreach ($groups as $g): ?>
         <li><a href="/seguridad?grupo=<?= (int) $g['id'] ?>"><?= e($g['nombre']) ?></a> <span class="dim"><?= e($g['usuarios'] . ' usuarios') ?></span>
-            <form method="post" action="/seguridad" class="online" data-confirmar="<?= e('¿Eliminar este grupo? Sus usuarios quedan sin él.') ?>">
+            <form method="post" action="/seguridad" class="online" data-confirmar="<?= e('¿Eliminar este grupo? Un usuario que no tenga otro grupo queda con todos los permisos de su rol.') ?>">
                 <input type="hidden" name="csrf" value="<?= e(csrf()) ?>"><input type="hidden" name="accion" value="grupo_eliminar"><input type="hidden" name="id" value="<?= (int) $g['id'] ?>">
                 <button type="submit" class="btn-small"><?= e('Eliminar') ?></button>
             </form>

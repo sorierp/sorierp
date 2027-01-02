@@ -25,7 +25,7 @@ $cash = invoice_pos_cash($data);
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title><?= e('Factura ' . trim($f['T604Prefijo']) . '-' . trim($f['T604NumFactura'])) ?></title>
-<link rel="stylesheet" href="/resources/print.css">
+<link rel="stylesheet" href="/resources/print.css?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/print.css') ?>">
 </head>
 <body class="format-<?= e($format_name) ?>">
 <div class="print-bar">
@@ -42,7 +42,7 @@ $cash = invoice_pos_cash($data);
         <?php endif; endforeach; ?>
         <?php if (trim((string) ($company['T10Resolucion'] ?? '')) !== ''): ?><p class="resolution"><?= e(trim((string) $company['T10Resolucion'])) ?></p><?php endif; ?>
         <?php if ($res): ?>
-            <p class="resolution"><?= e('Resolución N. ' . trim((string) $res['T704Resolucion']) . ' de Fecha: ' . trim((string) $res['T704FechaIni']) . '. Numeración del ' . trim((string) $res['T704NumeroIni']) . ' al ' . trim((string) $res['T704NumeroFin'])) ?></p>
+            <p class="resolution"><?= e(invoice_resolution_text($res)) ?></p>
         <?php endif; ?>
     </header>
     <h2><?= e('Factura de venta ' . trim($f['T604Prefijo']) . '-' . trim($f['T604NumFactura'])) ?></h2>
@@ -105,6 +105,6 @@ $cash = invoice_pos_cash($data);
         <?php if (trim((string) $f['T604Detalle']) !== ''): ?><p><?= e(trim((string) $f['T604Detalle'])) ?></p><?php endif; ?>
     </footer>
 </main>
-<script src="/resources/print.js"></script>
+<script src="/resources/print.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/print.js') ?>"></script>
 </body>
 </html>

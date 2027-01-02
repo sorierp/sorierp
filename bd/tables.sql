@@ -271,6 +271,18 @@ UPDATE T637TOTALES SET T637TotalSalida = T637TotalEntrada
         AND CAST(COALESCE(NULLIF(TRIM(T637TotalEntrada), ''), '0') AS DECIMAL(20,4)) <> CAST(COALESCE(NULLIF(TRIM(T637TotalSalida), ''), '0') AS DECIMAL(20,4)))
         OR CAST(COALESCE(NULLIF(TRIM(T637TotalEntrada), ''), '0') AS DECIMAL(20,4)) < CAST(COALESCE(NULLIF(TRIM(T637TotalSalida), ''), '0') AS DECIMAL(20,4));
 
+-- Payments need a payment account. A client without any starts with the cash and bank accounts of its accounting setup.
+INSERT INTO T627BANCO (T627Codigo, T627Nombre, T627Activo)
+    SELECT c.Codigo, LEFT(COALESCE(MAX(NULLIF(TRIM(a.T100Nombre), '')), CONCAT(MIN(c.Tipo), ' ', c.Codigo)), 30), 'S'
+    FROM (SELECT TRIM(T620Caja) AS Codigo, 'Caja' AS Tipo FROM T620CONCEPTOCONTAB UNION SELECT TRIM(T620Banco), 'Banco' FROM T620CONCEPTOCONTAB) c
+    LEFT JOIN T100CUENTA a ON a.T100CodCta = c.Codigo
+    WHERE c.Codigo <> '' AND NOT EXISTS (SELECT 1 FROM T627BANCO)
+    GROUP BY c.Codigo;
+
+-- Forms and entries use cost center 00 unless another one is chosen. It is not a warehouse.
+INSERT IGNORE INTO T24CENTROCOSTO (T24CodEmpresa, T24CodCentro, T24Nivel, T24Nombre, T24EsBodega)
+    SELECT T10CodEmpresa, '00', '2', 'GENERAL', 'N' FROM T10EMPRESA;
+
 -- The POS search shows the supplier of the last purchase of each product; this index keeps that lookup fast.
 CREATE INDEX IF NOT EXISTS idx_sori_mov_articulo ON T612MOVIMIENTO (T612CodEmpresa, T612CodArticulo);
 

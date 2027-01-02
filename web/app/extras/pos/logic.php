@@ -344,6 +344,20 @@ function pos_shift_close(PDO $bd, string $user, array $counts, ?string $shift_nu
     return ['ok' => (string) $shift['Numero']];
 }
 
+// Price list of a line: the one sent, when the user may choose it or the saved table order has it for that product
+function pos_line_list(string $code, string $list, array $saved, string $default): string
+{
+    if ($list !== '' && perm('facturas', 'lista')) {
+        return $list;
+    }
+    foreach ($saved as $l) {
+        if ((string) $l['codigo'] === $code && (string) $l['lista'] === $list) {
+            return $list;
+        }
+    }
+    return $default;
+}
+
 // A price other than the list price, or a discount, needs the group permission.
 // $saved holds the lines of a table order: what an authorized user left there stays valid.
 function pos_authority_error(PDO $bd, array $items, array $saved = []): ?string
@@ -365,7 +379,7 @@ function pos_authority_error(PDO $bd, array $items, array $saved = []): ?string
     $sent = [];
     foreach ($items as [$code, $quantity, $price, $discount, $list]) {
         $code = field($code);
-        $list = perm('facturas', 'lista') && field($list) !== '' ? field($list) : $default;
+        $list = pos_line_list($code, field($list), $saved, $default);
         $product->execute([$list, company_code($bd), $code]);
         $p = $product->fetch();
         if (!$p) {
@@ -413,16 +427,18 @@ function pos_sale(PDO $bd, string $user, array $items, array $payments, string $
     $input = ['prefijo' => $config['prefijo'], 'tercero' => $customer === '' ? $config['tercero'] : $customer, 'vendedor' => $seller, 'fecha' => date('d/m/Y'), 'detalle' => 'POS',
         'articulo' => [], 'cantidad' => [], 'valor' => [], 'descuento' => [], 'lista' => []];
     $order = $table !== '' && $table_version > 0 ? pos_table_order($bd, $table) : null;
-    $denied = pos_authority_error($bd, $items, $order !== null && (int) $order['Version'] === $table_version ? (json_decode($order['Lineas'], true) ?: []) : []);
+    $saved = $order !== null && (int) $order['Version'] === $table_version ? (json_decode($order['Lineas'], true) ?: []) : [];
+    $denied = pos_authority_error($bd, $items, $saved);
     if ($denied !== null) {
         return ['error' => $denied];
     }
+    $default_list = doc_line_options($bd)['lista_predeterminada'];
     foreach ($items as [$code, $quantity, $price, $discount, $list]) {
         $input['articulo'][] = field($code);
         $input['cantidad'][] = field($quantity);
         $input['valor'][] = field($price);
         $input['descuento'][] = field($discount);
-        $input['lista'][] = field($list);
+        $input['lista'][] = pos_line_list(field($code), field($list), $saved, $default_list);
     }
     $input['pago'] = PAY_CASH;
     if ($term !== '') {
@@ -447,7 +463,7 @@ function pos_sale(PDO $bd, string $user, array $items, array $payments, string $
         $input['bono'] = $bonus_number;
         $input['valor_bono'] = num_legacy($bonus, 2);
     }
-    $v = doc_validate($bd, $input, company_code($bd), 'facturas');
+    $v = doc_validate($bd, $input, company_code($bd), 'facturas', own_lists: true);
     if (isset($v['error'])) {
         return $v;
     }
@@ -538,7 +554,7 @@ function pos_sale(PDO $bd, string $user, array $items, array $payments, string $
         }
         $number = $num;
     };
-    $r = invoice_save($bd, $user, $input, ['split' => $split ?: null, 'after' => $after]);
+    $r = invoice_save($bd, $user, $input, ['split' => $split ?: null, 'after' => $after, 'lists' => true]);
     if (isset($r['error'])) {
         return $r;
     }

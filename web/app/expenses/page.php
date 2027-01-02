@@ -71,7 +71,7 @@ $yq = '?a=' . urlencode($year);
     <form method="post" action="/gastos/causar"><?= $token ?>
         <input type="hidden" name="solicitud" value="<?= e(charge_request_token(field($prior['solicitud'] ?? ''))) ?>">
         <div class="form-grid">
-            <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
+            <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', $day)) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
             <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>
             <label><?= e('Concepto') ?><select name="concepto" required><option value=""><?= e('Seleccione un concepto') ?></option><?php foreach ($concepts as $c): ?><option value="<?= e($c['codigo']) ?>"<?= $v('concepto') === $c['codigo'] ? ' selected' : '' ?>><?= e($c['codigo'] . ' ' . $c['nombre']) ?></option><?php endforeach; ?></select></label>
             <label><?= e('Valor') ?><input type="number" name="valor" value="<?= e($v('valor')) ?>" min="0.01" step="0.01" required></label>
@@ -121,7 +121,7 @@ $yq = '?a=' . urlencode($year);
         <input type="hidden" name="solicitud" value="<?= e(charge_request_token($v('solicitud'))) ?>">
         <input type="hidden" name="numero" value="<?= e($cause === null ? '' : $cause['T125Numero']) ?>"><input type="hidden" name="anio" value="<?= e($year) ?>">
         <div class="form-grid">
-            <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', date('d/m/Y'))) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
+            <label><?= e('Fecha') ?><input type="text" name="fecha" value="<?= e($v('fecha', $day)) ?>" maxlength="10" placeholder="dd/mm/aaaa" required></label>
             <label><?= e('Cuenta de banco o caja') ?><select name="banco" required><option value=""><?= e('Seleccione una cuenta') ?></option><?php foreach ($banks as $b): ?><option value="<?= e($b['codigo']) ?>"<?= $v('banco') === $b['codigo'] ? ' selected' : '' ?>><?= e($b['codigo'] . ' ' . $b['nombre']) ?></option><?php endforeach; ?></select></label>
             <?php if ($cause === null): ?>
             <label><?= e('Tercero') ?><input type="text" name="tercero" list="lista-tercero" autocomplete="off" placeholder="<?= e('Documento o nombre') ?>" value="<?= e($v('tercero')) ?>" maxlength="20" required><?= contact_hint() ?></label><?= contact_suggest() ?>

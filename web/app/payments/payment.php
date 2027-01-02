@@ -54,6 +54,13 @@ function payment_entry_last(PDO $bd, string $company_id, string $year, string $p
     return (int) $st->fetchColumn();
 }
 
+// The account where the money moves: the chosen one when it is a cash or bank account of that year, or the bank account of the setup
+function payment_money_account(PDO $bd, string $year, string $account, array $setup): string
+{
+    $known = $account === trim((string) $setup['T620Caja']) || (str_starts_with($account, '11') && expense_account_ok($bd, $year, $account));
+    return $known ? $account : trim((string) $setup['T620Banco']);
+}
+
 // The accounting document of a payment: credit to accounts receivable, debit to cash or bank.
 // The setup row is chosen by year, accounting group of the invoice and payment prefix (process 4).
 // Returns a notice when the prefix has no setup; the payment is saved without a document, as the previous program does.
@@ -75,8 +82,7 @@ function payment_post(PDO $bd, string $company_id, string $tax_id, array $f, str
         return 'El abono se guardó sin asiento: el prefijo de abono no tiene configuración contable.';
     }
     $type = trim((string) $c['T620CodTipoDocContab']);
-    // Paid in the cash account: cash. Any other account: the bank account of the setup.
-    $debit_account = $account === trim((string) $c['T620Caja']) ? trim((string) $c['T620Caja']) : trim((string) $c['T620Banco']);
+    $debit_account = payment_money_account($bd, $year, $account, $c);
     if ($debit_account === '') {
         throw new DocError('El abono no tiene una cuenta contable de caja o banco configurada.');
     }
@@ -190,7 +196,7 @@ function payment_save(PDO $bd, string $typed_by, array $input): array
             'T626AgnoFactura' => $document_date === false ? ' ' : $document_date->format('Y'), 'T626ValorDeudaAnt' => num_legacy((float) $f['total'], 2),
             'T626ValorPagadoAnt' => num_legacy((float) trim((string) $f['pagado']), 2), 'T626ValorSaloAnt' => num_legacy($f['balance'], 2),
             'T626Digita' => $typed_by, 'T626FechaVence' => (string) $days,
-            'T626Vendedor' => ' ', 'T626FormaPago' => substr(trim((string) $f['pago']), 0, 30), 'T626Retencion' => '0', 'T626Multa' => '0',
+            'T626Vendedor' => ' ', 'T626FormaPago' => text_cut(trim((string) $f['pago']), 30), 'T626Retencion' => '0', 'T626Multa' => '0',
             'T626TipoAbono' => '0', 'T626Folio' => ' ', 'T626RetencionICA' => '0', 'T626RetencionIVA' => '0', 'T626PrefijoAbono' => $payment_prefix,
             'T626Cobrador' => ' ', 'T626Hora' => date('H:i'), 'T626RetencionOtro' => '0', 'T626PorcRetencion' => '0', 'T626Referencia' => ' ',
         ];

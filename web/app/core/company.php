@@ -1,5 +1,6 @@
 <?php
 // Company data printed on invoices: read and save the single T10EMPRESA row.
+// Numbering resolutions of a prefix: read and save T704RANGOFACTURA.
 // FILE: app/core/company.php
 
 const COMPANY_FIELDS = [
@@ -44,5 +45,74 @@ function company_save(PDO $bd, string $company_id, string $typed_by, array $inpu
         }
     }
     audit($bd, $typed_by, 'Datos de la empresa actualizados');
+    return ['ok' => true];
+}
+
+// One resolution of a prefix, or null
+function resolution_read(PDO $bd, string $prefix, string $number): ?array
+{
+    $st = $bd->prepare('SELECT * FROM T704RANGOFACTURA WHERE T704CodEmpresa = ? AND T704CodPrefijo = ? AND T704Resolucion = ?');
+    $st->execute([company_code($bd), $prefix, $number]);
+    return $st->fetch() ?: null;
+}
+
+// Save a resolution. 'actual' is the number of the one being corrected, empty for a new one.
+// Returns ['ok' => true] or ['error' => message].
+function resolution_save(PDO $bd, string $typed_by, string $prefix, array $input): array
+{
+    $current = field($input['actual'] ?? '');
+    $values = [];
+    foreach (['T704Resolucion' => 100, 'T704FechaIni' => 10, 'T704FechaFin' => 10, 'T704NumeroIni' => 10, 'T704NumeroFin' => 10, 'T704Avisar' => 10, 'T704Observacion' => 255] as $column => $max) {
+        $values[$column] = field($input[$column] ?? '');
+        if (text_len($values[$column]) > $max) {
+            return ['error' => 'Un dato es demasiado largo.'];
+        }
+    }
+    if ($values['T704Resolucion'] === '') {
+        return ['error' => 'Escriba el número de la resolución.'];
+    }
+    $dates = [];
+    foreach (['T704FechaIni', 'T704FechaFin'] as $column) {
+        $date = DateTimeImmutable::createFromFormat('!d/m/Y', $values[$column]);
+        if (!$date || $date->format('d/m/Y') !== $values[$column]) {
+            return ['error' => 'Fecha no válida: use dd/mm/aaaa.'];
+        }
+        $dates[] = $date;
+    }
+    if ($dates[1] < $dates[0]) {
+        return ['error' => 'La fecha final no puede ser anterior a la inicial.'];
+    }
+    $values['T704Avisar'] = $values['T704Avisar'] === '' ? '0' : $values['T704Avisar'];
+    foreach (['T704NumeroIni', 'T704NumeroFin', 'T704Avisar'] as $column) {
+        if (!preg_match('/^[0-9]+$/D', $values[$column])) {
+            return ['error' => 'Los números del rango y del aviso deben ser enteros.'];
+        }
+        $values[$column] = (string) (int) $values[$column];
+    }
+    if ((int) $values['T704NumeroIni'] < 1 || (int) $values['T704NumeroFin'] < (int) $values['T704NumeroIni']) {
+        return ['error' => 'El número final no puede ser menor que el inicial, y el inicial debe ser 1 o más.'];
+    }
+    $values['T704Observacion'] = $values['T704Observacion'] === '' ? ' ' : $values['T704Observacion'];
+    $st = $bd->prepare('SELECT 1 FROM T629PREFIJO WHERE T629Codigo = ?');
+    $st->execute([$prefix]);
+    if (!$st->fetchColumn() || ($current !== '' && resolution_read($bd, $prefix, $current) === null)) {
+        return ['error' => 'El registro no existe.'];
+    }
+    $row = $values + ['T704CodEmpresa' => company_code($bd), 'T704CodPrefijo' => $prefix];
+    $set = implode(', ', array_map(static fn($c) => "$c = ?", array_keys($row)));
+    try {
+        if ($current === '') {
+            $bd->prepare("INSERT INTO T704RANGOFACTURA SET $set")->execute(array_values($row));
+        } else {
+            $bd->prepare("UPDATE T704RANGOFACTURA SET $set WHERE T704CodEmpresa = ? AND T704CodPrefijo = ? AND T704Resolucion = ?")
+                ->execute([...array_values($row), $row['T704CodEmpresa'], $prefix, $current]);
+        }
+    } catch (PDOException $ex) {
+        if ($ex->getCode() !== '23000') {
+            throw $ex;
+        }
+        return ['error' => 'Ese prefijo ya tiene una resolución con ese número.'];
+    }
+    audit($bd, $typed_by, 'Resolución ' . $values['T704Resolucion'] . ' del prefijo ' . $prefix, $current === '' ? '1' : '2');
     return ['ok' => true];
 }

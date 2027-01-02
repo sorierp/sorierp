@@ -165,7 +165,7 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $
 
     <?php if ($module['id'] === 'solicitudes'):
         $request_suppliers = price_request_suppliers($row);
-        if (price_request_linked($row)): ?>
+        if (price_request_has_link($row)): ?>
             <?php
             $purchase_type = field($row['T693TipoTransaccion'] ?? '');
             $purchase_number = field($row['T693NumEntrada'] ?? '');
@@ -179,7 +179,8 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $
             <?php else: ?>
                 <p><?= e($purchase_label) ?></p>
             <?php endif; ?>
-        <?php elseif ($request_suppliers && perm('compras', 'grabar')): ?>
+        <?php endif; ?>
+        <?php if ($request_suppliers && perm('compras', 'grabar') && !price_request_linked(db_client(), $row)): ?>
             <form method="get" action="/modulo/compras/nuevo">
                 <input type="hidden" name="solicitud" value="<?= e($row['T693NumeroDoc']) ?>">
                 <input type="hidden" name="anio" value="<?= e($row['T693Agno']) ?>">
@@ -298,6 +299,32 @@ $render_cancel = static function () use ($cancel_cfg, $pk, $vals, $is_invoice, $
     </table>
     </div>
     <?php endforeach; ?>
+
+    <?php if ($resolution !== null):
+        $current = field($resolution['actual'] ?? '');
+        $st = db_client()->prepare('SELECT T704Resolucion FROM T704RANGOFACTURA WHERE T704CodPrefijo = ? ORDER BY ' . date_sql('T704FechaIni') . ' DESC');
+        $st->execute([$vals[0]]);
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $number): ?>
+            <a class="btn-small" href="?<?= e(http_build_query(['k0' => $vals[0], 'r' => $number])) ?>#resolucion"><i class="fas fa-pen"></i> <?= e('Corregir ' . trim((string) $number)) ?></a>
+        <?php endforeach; ?>
+        <h3 id="resolucion"><?= e($current === '' ? 'Registrar o renovar la resolución' : 'Corregir la resolución ' . $current) ?></h3>
+        <?php if ($error): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
+        <form method="post" action="/modulo/resoluciones/ver?<?= e(http_build_query(['k0' => $vals[0]] + ($current === '' ? [] : ['r' => $current]))) ?>">
+            <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+            <input type="hidden" name="actual" value="<?= e($current) ?>">
+            <div class="form-grid">
+            <?php foreach (['T704Resolucion' => ['Número de la resolución', 100], 'T704FechaIni' => ['Desde (dd/mm/aaaa)', 10], 'T704FechaFin' => ['Hasta (dd/mm/aaaa)', 10],
+                'T704NumeroIni' => ['Número inicial', 10], 'T704NumeroFin' => ['Número final', 10], 'T704Avisar' => ['Avisar cuando queden', 10],
+                'T704Observacion' => ['Observación', 255]] as $name => [$label, $max]): ?>
+                <label><?= e($label) ?>
+                    <input type="text" name="<?= e($name) ?>" value="<?= e(field($resolution[$name] ?? '')) ?>" maxlength="<?= $max ?>"<?= in_array($name, ['T704Avisar', 'T704Observacion'], true) ? '' : ' required' ?>>
+                </label>
+            <?php endforeach; ?>
+            </div>
+            <button type="submit" class="btn-small"><i class="fas fa-save"></i> <?= e('Guardar') ?></button>
+            <?php if ($current !== ''): ?><a class="btn-small" href="?<?= e(http_build_query(['k0' => $vals[0]])) ?>#resolucion"><?= e('Registrar otra') ?></a><?php endif; ?>
+        </form>
+    <?php endif; ?>
 
     <?php
     // Fields not in the previous summary: those that are a simple column of the main table

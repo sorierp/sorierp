@@ -327,6 +327,9 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
             $st = $bd->prepare('SELECT T616DiasInc, T616Cartera FROM T616TIPOFORMAPAGO WHERE T616Codigo = ?');
             $st->execute([$payment]);
             $payment_row = $st->fetch();
+        } elseif ($payment_row['T616Cartera'] === 'S' && empty($header_row['paga_bono'])) {
+            $bd->rollBack();
+            return ['error' => 'La factura ya está pagada: elija el medio con el que devuelve el dinero, o deje saldo a favor.'];
         }
         if (trim((string) $header_row['T604CUFE']) !== '') {
             $bd->rollBack();
@@ -536,6 +539,7 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
         }
 
         stock_in($bd, $company_id, $lines);
+        exit_average($bd, $company_id, array_filter($lines, static fn(array $l): bool => trim((string) $l['tipo']) === '1'));
         $notice = null;
         $balance = null;
         if ($keep_balance) {
@@ -564,9 +568,8 @@ function creditnote_save(PDO $bd, string $typed_by, array $input): array
             $bd->prepare('INSERT INTO SORI_BONOREINTEGRO (Empresa, Agno, Numero, Bono, Importe) VALUES (?,?,?,?,?)')
                 ->execute([$company_id, $year, $num, $bonus_refund['numero'], num_legacy($bonus_refund['importe'], 2)]);
         }
-        if (extra_enabled('taller')) {
-            svctech_credit_adjustments($bd, $company_id, $doc_prefix, $invoice_num, $year, $num, $d->format('Y-m-d'), $lines);
-        }
+        require_once __DIR__ . '/../extras/service/commission.php';
+        svctech_credit_adjustments($bd, $company_id, $doc_prefix, $invoice_num, $year, $num, $d->format('Y-m-d'), $lines);
         audit($bd, $audit_user, 'DEVOLUCION CLIENTE ' . $num . ' FACTURA ' . $doc_prefix . '-' . $invoice_num);
         $bd->commit();
     } catch (DocError $ex) {
@@ -604,7 +607,7 @@ function stock_elsewhere(PDO $bd, string $company_id, string $item, string $cent
     return ['quantity' => (float) array_sum(array_column($rows, 'quantity')), 'amount' => (float) array_sum(array_column($rows, 'amount'))];
 }
 
-// After goods leave by undoing a purchase: the average is what the remaining stock of all warehouses is worth, per unit.
+// After goods leave by undoing a purchase or come back from a sale: the average is what the remaining stock of all warehouses is worth, per unit.
 // With no stock or no value left, the previous average stays.
 function exit_average(PDO $bd, string $company_id, array $lines): void
 {

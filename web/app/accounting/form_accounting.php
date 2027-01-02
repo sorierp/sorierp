@@ -83,6 +83,6 @@ $prior = $prior ?? [];
             <button id="diario-agregar" type="button" class="btn-small" hidden><?= e('Agregar línea') ?></button>
             <button class="btn-principal" type="submit"><?= e('Guardar comprobante') ?></button>
         </form>
-        <script src="/resources/accounting.js"></script>
+        <script src="/resources/accounting.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/accounting.js') ?>"></script>
     <?php endif; ?>
 </div>

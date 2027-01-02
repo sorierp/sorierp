@@ -12,7 +12,7 @@ $company = $company->fetch();
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title><?= e('Vale de anticipo ' . $voucher['Numero']) ?></title>
-<link rel="stylesheet" href="/resources/print.css">
+<link rel="stylesheet" href="/resources/print.css?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/print.css') ?>">
 </head>
 <body class="format-carta">
 <div class="print-bar">
@@ -38,6 +38,6 @@ $company = $company->fetch();
     </dl>
     <footer><p><?= e('Recibí: ____________________') ?></p></footer>
 </div>
-<script src="/resources/print.js"></script>
+<script src="/resources/print.js?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/print.js') ?>"></script>
 </body>
 </html>

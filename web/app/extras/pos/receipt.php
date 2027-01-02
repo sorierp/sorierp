@@ -13,7 +13,7 @@ $cancelled = $kind === 'venta' && ($data['factura']['T604Cancelado'] ?? 'N') ===
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title><?= e($title) ?></title>
-<link rel="stylesheet" href="/resources/print.css">
+<link rel="stylesheet" href="/resources/print.css?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/print.css') ?>">
 </head>
 <body class="format-post">
 <div class="print-bar">
@@ -40,6 +40,7 @@ $cancelled = $kind === 'venta' && ($data['factura']['T604Cancelado'] ?? 'N') ===
         <?php foreach (['T10Direccion', 'T10Telefono'] as $company_field): if (trim((string) ($company[$company_field] ?? '')) !== ''): ?>
             <p><?= e(trim((string) $company[$company_field])) ?></p>
         <?php endif; endforeach; ?>
+        <?php if ($kind === 'venta' && $data['resolucion']): ?><p><?= e(invoice_resolution_text($data['resolucion'])) ?></p><?php endif; ?>
     </header>
 <?php if ($cancelled): ?>
     <p class="void"><?= e('VENTA ANULADA') ?></p>
@@ -160,7 +161,7 @@ $cancelled = $kind === 'venta' && ($data['factura']['T604Cancelado'] ?? 'N') ===
     <?php if ($kind !== 'corte'): ?><footer><p><?= e('Firma del cajero: ____________________') ?></p></footer><?php endif; ?>
 <?php endif; ?>
 </main>
-<script src="/resources/print.js"></script>
-<script src="/resources/pos_receipt.js"></script>
+<script src="/resources/print.js?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/print.js') ?>"></script>
+<script src="/resources/pos_receipt.js?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/pos_receipt.js') ?>"></script>
 </body>
 </html>

@@ -474,11 +474,10 @@ function payroll_saveitem(PDO $bd, string $user, array $e): array
             return ['error' => 'El concepto no existe.'];
         }
         if ($type === '1') {
-            $refs = payroll_formulaitems($tree);
-            foreach ($refs as $r) {
-                if ($r === payroll_code($code)) {
-                    return ['error' => 'La fórmula no puede usar el propio concepto.'];
-                }
+            if (in_array(payroll_code($code), payroll_formulaitems($tree), true)) {
+                return ['error' => 'La fórmula no puede usar el propio concepto.'];
+            }
+            foreach (payroll_formulaitems($tree, true) as $r) {
                 // Older formulas name deleted concepts, which count as zero: one already saved keeps them
                 if (!isset($map[$r]) && ($fresh_item || $formula !== trim((string) $map[payroll_code($code)]['T137Formula']))) {
                     return ['error' => 'La fórmula usa el concepto ' . $r . ', que no existe.'];
@@ -745,16 +744,19 @@ function payroll_settle(PDO $bd, string $user, string $code, string $tax_id): ar
                 $errors[] = trim((string) $f['nombre']) . ' (' . $f['T136Nit'] . '): ' . $ex->getMessage();
             }
         }
-        if (!$errors && !$rows && $later === 0) {
-            return ['error' => 'No hay conceptos que liquidar en este período.'];
-        }
         if ($errors) {
             return ['error' => 'No se liquidó. ' . implode(' ', array_slice($errors, 0, 5)) . (count($errors) > 5 ? ' Y ' . (count($errors) - 5) . ' más.' : '')];
         }
         $bd->beginTransaction();
         $del = $bd->prepare('DELETE FROM T140LIQUIDACION WHERE T140CodEmpresa = ? AND T140CodPeriodo = ? AND T140Nit = ?');
+        $removed = 0;
         foreach ($staff as $f) {
             $del->execute([$company, $p['T138Codigo'], $f['T136Nit']]);
+            $removed += $del->rowCount();
+        }
+        if (!$rows && $later === 0 && $removed === 0) {
+            $bd->rollBack();
+            return ['error' => 'No hay conceptos que liquidar en este período.'];
         }
         $ins = $bd->prepare("INSERT INTO T140LIQUIDACION (T140CodEmpresa, T140Nit, T140CodPeriodo, T140CodConcepto, T140ValorDevengado, T140ValorDeducido,
             T140NitBeneficiario, T140ValorOtro, T140Observacion, T140Consecutivo, T140CUFE, T140CufePdf, T140FechaEmite, T140ConsecAnterior, T140DetalleEnvio)

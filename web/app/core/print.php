@@ -35,18 +35,27 @@ function invoice_forprint(PDO $bd, string $company_id, string $prefix, string $n
         FROM T605FACTURADETALLE l WHERE l.T605CodEmpresa = ? AND l.T605Prefijo = ? AND l.T605NumFactura = ? ORDER BY CAST(l.T605Consecutivo AS UNSIGNED)");
     $st->execute([$company_id, $prefix, $number]);
     $lines = $st->fetchAll();
-    // Prefer the resolution valid on the invoice date when numbering ranges overlap.
+    // Only a resolution whose range covers the number; if several do, the one valid on the invoice date.
     $start = date_sql('T704FechaIni');
     $end = date_sql('T704FechaFin');
     $issued = date_sql('?');
     $st = $bd->prepare("SELECT T704Resolucion, T704FechaIni, T704FechaFin, T704NumeroIni, T704NumeroFin FROM T704RANGOFACTURA WHERE T704CodEmpresa = ? AND T704CodPrefijo = ?
-        ORDER BY (CAST(T704NumeroIni AS UNSIGNED) <= ? AND CAST(T704NumeroFin AS UNSIGNED) >= ?) DESC,
-            ($issued BETWEEN $start AND $end) DESC, $start DESC LIMIT 1");
+        AND CAST(T704NumeroIni AS UNSIGNED) <= ? AND CAST(T704NumeroFin AS UNSIGNED) >= ?
+        ORDER BY ($issued BETWEEN $start AND $end) DESC, $start DESC LIMIT 1");
     $st->execute([$company_id, $prefix, (int) $number, (int) $number, $invoice['T604Fecha']]);
     $resolution = $st->fetch() ?: null;
     return ['factura' => $invoice, 'empresa' => $company, 'cliente' => $client, 'lineas' => $lines, 'resolucion' => $resolution,
         'pagos_pos' => pos_payments($bd, $prefix, $number, $company_id),
         'propina_pos' => pos_tip_of($bd, $prefix, $number, $company_id)];
+}
+
+// Number, validity and range of a numbering resolution, as invoices and POS receipts print it
+function invoice_resolution_text(array $resolution): string
+{
+    $end = trim((string) $resolution['T704FechaFin']);
+    return 'Resolución N. ' . trim((string) $resolution['T704Resolucion']) . ' de Fecha: ' . trim((string) $resolution['T704FechaIni'])
+        . ($end !== '' ? ', vigente hasta ' . $end : '') . '. Numeración del ' . trim((string) $resolution['T704NumeroIni'])
+        . ' al ' . trim((string) $resolution['T704NumeroFin']);
 }
 
 // Cash received and change already registered during a POS sale.

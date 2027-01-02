@@ -120,6 +120,13 @@
                 totales();
                 return;
             }
+            if (lista.disabled && c.lista !== undefined && c.lista !== lista.value) {
+                lista.value = c.lista;
+                if (lista.value === c.lista) {
+                    llenar(registro, conservar);
+                    return;
+                }
+            }
             var valor = registro.querySelector('.f-value');
             var desc = registro.querySelector('.f-disc');
             registro.querySelector('.f-name').textContent = c.nombre;

@@ -161,4 +161,4 @@ $route = $edit ? '/modulo/terceros/editar' : '/modulo/terceros/nuevo';
         <button type="submit" class="btn-principal"><?= e('Guardar tercero') ?></button>
     </form>
 </div>
-<script src="/resources/contact.js"></script>
+<script src="/resources/contact.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/contact.js') ?>"></script>

@@ -126,6 +126,7 @@ tools_src="${script_dir}/tools"
 connectors_src="${script_dir}/connectors"
 install_dir="/var/www/sori"
 conf_dir="/etc/sori"
+session_dir="/var/lib/sori"
 env_file="${conf_dir}/sori.env"
 connectors_env="${conf_dir}/connectors.env"
 vhost_file="/etc/apache2/sites-available/sori.conf"
@@ -336,6 +337,7 @@ check_sources() {
 # Copy the code. The .env and the databases are never touched here.
 copy_code() {
     install -d -m 755 "$install_dir" || abort "cannot create $install_dir -abort"
+    install -d -m 700 -o www-data -g www-data "$session_dir" || abort "cannot create $session_dir -abort"
     local stage
     stage=$(mktemp -d -- "${install_dir%/*}/.sori-code.XXXXXX") \
         || abort "cannot stage the code -abort"
@@ -725,7 +727,7 @@ do_uninstall() {
         if apache2ctl configtest >/dev/null 2>&1; then
             systemctl reload apache2 || warn "cannot reload apache2 -alert"
         fi
-        rm -rf "$install_dir" "$conf_dir"
+        rm -rf "$install_dir" "$conf_dir" "$session_dir"
     elif [ -z "$client_dbs" ]; then
         abort "SORI is not installed -abort"
     fi

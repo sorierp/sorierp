@@ -54,6 +54,8 @@ function factus_body(array $payload): array
         throw new RuntimeException('The customer document type is not a DIAN code: ' . $customer['document_type']);
     }
     $legal = $customer['document_type'] === '31';
+    // Passports and foreign documents carry letters; a NIT may be stored with its check digit after a hyphen
+    $tax_id = preg_replace('/[^0-9A-Za-z]/', '', $legal ? preg_replace('/-\d$/D', '', $customer['nit']) : $customer['nit']);
     // Factus takes one entry per means of payment
     $payments = [];
     foreach ($doc['payments'] as $paid) {
@@ -66,7 +68,7 @@ function factus_body(array $payload): array
     $body = [
         'reference_code' => $doc['prefix'] . '-' . $doc['number'], 'observation' => substr($doc['notes'], 0, 500), 'payment_details' => $payments,
         'customer' => [
-            'identification_document_code' => $customer['document_type'], 'identification' => preg_replace('/\D/', '', $customer['nit']),
+            'identification_document_code' => $customer['document_type'], 'identification' => $tax_id,
             'legal_organization_code' => $legal ? '1' : '2', 'tribute_code' => $customer['tax'] === '01' ? '01' : 'ZZ', 'address' => $customer['address'],
             'email' => $customer['email'], 'phone' => $customer['phone'], 'country_code' => 'CO',
             'municipality_code' => str_pad($customer['state_code'], 2, '0', STR_PAD_LEFT) . str_pad($customer['city_code'], 3, '0', STR_PAD_LEFT),

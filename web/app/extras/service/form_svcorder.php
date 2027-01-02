@@ -73,4 +73,4 @@ $route = $number === null ? '/modulo/ordenes_trabajo/nuevo' : '/modulo/ordenes_t
         <button type="submit" class="btn-small"><i class="fas fa-save"></i> <?= e('Guardar orden') ?></button>
     </form>
 </div>
-<script src="/resources/order.js"></script>
+<script src="/resources/order.js?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/order.js') ?>"></script>

@@ -44,7 +44,7 @@
         }
     });
 
-    // Use the current list price for fixed-price items, or fill an empty value
+    // Another concept brings its own list price; one typed while it loads stays if the item allows it
     cuerpo.addEventListener('change', function (ev) {
         if (ev.target.name !== 'concepto[]') {
             return;
@@ -53,6 +53,8 @@
         var valor = fila.querySelector('[name="valor[]"]');
         var cantidad = fila.querySelector('[name="cantidad[]"]');
         var codigo = ev.target.value.trim();
+        valor.value = '';
+        fila.querySelector('[name="descuento[]"]').value = '0';
         if (codigo !== '') {
             buscar('articulo', codigo).then(function (resultados) {
                 if (ev.target.value.trim() !== codigo) { return; }

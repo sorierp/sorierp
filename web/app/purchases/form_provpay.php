@@ -7,7 +7,7 @@ $refund = $purchase && !isset($s['error']) && round($s['balance'], 2) <= 0 && $s
 if ($purchase) {
     if ($purchase['anulado'] === 'S') {
         $message = 'La compra está anulada.';
-    } elseif ($purchase['credito'] !== 'S') {
+    } elseif ($purchase['credito'] !== 'S' && !$refund) {
         $message = 'La compra no es a crédito: no recibe pagos.';
     } elseif (isset($s['error'])) {
         $message = $s['error'];

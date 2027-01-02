@@ -258,6 +258,7 @@ if ($route === '/informes/recordatorio' && $method === 'POST') {
         $mail = connector_mail_config();
         $error = $mail === null ? 'El envío por correo no está configurado.' : reminder_send(db_client(), $mail, $nit, $to);
     }
+    form_keep($route, ['error' => $error]);
     $_SESSION['aviso'] = $error ?? 'Recordatorio enviado a ' . $to . '.';
     redirect('/informes?' . http_build_query(['informe' => field($_POST['informe'] ?? '') === 'cartera_edades' ? 'cartera_edades' : 'estado_cuenta', 'codigo' => $nit]));
 }
@@ -463,6 +464,13 @@ if ($route === '/api/buscar') {
                 $res[$i]['precio'] = $price;
             } elseif (!$item['precio_libre'] && $price > 0) {
                 $res[$i]['precio'] = $price;
+            }
+        }
+        // Who may not choose the list sees the one the invoice will use
+        if ($quote !== '' && !perm('facturas', 'lista')) {
+            $quote_lists = quote_lists(db_client(), $quote);
+            foreach ($res as $i => $item) {
+                $res[$i]['lista'] = $quote_lists[$item['codigo']] ?? doc_line_options(db_client())['lista_predeterminada'];
             }
         }
     }
@@ -1408,7 +1416,7 @@ if ($route === '/modulo/compras/nuevo' || $route === '/modulo/pedidos/nuevo') {
         if ($request === null) {
             fail(404, 'Solicitud no encontrada.');
         }
-        if (price_request_linked($request)) {
+        if (price_request_linked($bd, $request)) {
             fail(409, 'La solicitud ya está vinculada a una compra.');
         }
         $slot = field($_GET['opcion'] ?? '0');
@@ -1638,7 +1646,23 @@ if (preg_match('#^/modulo/([a-z_]+)(/ver)?$#', $route, $m)) {
         if (isset($m[2])) {
             // Detail needs the record key, so a module without a key has no detail
             $screen['pk'] ?? fail(404, 'No encontrado');
-            view('core/detail', ['u' => $u, 'module' => $module, 'screen' => $screen]);
+            $resolution = null;
+            $error = null;
+            if ($module['id'] === 'resoluciones' && perm('resoluciones', 'grabar')) {
+                $prefix = field($_GET['k0'] ?? '');
+                $resolution = resolution_read(db_client(), $prefix, field($_GET['r'] ?? '')) ?? [];
+                $resolution['actual'] = $resolution['T704Resolucion'] ?? '';
+                if ($method === 'POST') {
+                    $r = csrf_valid() ? resolution_save(db_client(), $u['usuario'], $prefix, $_POST) : ['error' => 'Sesión caducada. Intente de nuevo.'];
+                    if (isset($r['ok'])) {
+                        $_SESSION['aviso'] = 'La resolución quedó guardada.';
+                        redirect('/modulo/resoluciones/ver?' . http_build_query(['k0' => $prefix]));
+                    }
+                    $error = $r['error'];
+                    $resolution = $_POST;
+                }
+            }
+            view('core/detail', ['u' => $u, 'module' => $module, 'screen' => $screen, 'resolution' => $resolution, 'error' => $error]);
         } else {
             view('core/list', ['u' => $u, 'module' => $module, 'screen' => $screen]);
         }

@@ -136,7 +136,7 @@ function labels_page(PDO $bd): void
         <?php if ($label['precio'] > 0): ?><p class="label-price"><?= e('$ ' . num_format($label['precio'], 2)) ?></p><?php endif; ?>
     </div>
 <?php endforeach; ?>
-<?php if ($labels): ?><script src="/resources/print.js"></script><?php endif; ?>
+<?php if ($labels): ?><script src="/resources/print.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/print.js') ?>"></script><?php endif; ?>
 </body>
 </html>
 <?php

@@ -10,9 +10,10 @@ function accounting_manualtypes(PDO $bd, string $company, string $year): array
          WHERE d.T26CodEmpresa = ? AND d.T26Activo = 'S' AND d.T26Codigo <> ?
            AND NOT EXISTS (SELECT 1 FROM T620CONCEPTOCONTAB c WHERE c.T620CodEmpresa = d.T26CodEmpresa
                            AND c.T620Agno = ? AND c.T620CodTipoDocContab = d.T26Codigo)
+           AND NOT (d.T26Codigo = '16' AND EXISTS (SELECT 1 FROM T138PERIODO WHERE T138CodEmpresa = d.T26CodEmpresa))
          ORDER BY d.T26Nombre, d.T26Codigo"
     );
-    // The year-end close type is reserved: a manual voucher with it would pass as the close
+    // Types 99 and 16 are reserved: a manual voucher would pass as the year-end close, or as the payroll of the period with its number
     $st->execute([$company, CLOSE_DOCTYPE, $year]);
     return $st->fetchAll();
 }
@@ -273,8 +274,8 @@ function reconcile_archive_lookup(PDO $bd, string $account, DateTimeImmutable $t
 
 function reconcile_archive_save(PDO $bd, string $user, string $account, DateTimeImmutable $to): array
 {
-    return in_transaction($bd, function () use ($bd, $user, $account, $to) {
-        $company = company_code($bd);
+    $company = company_code($bd);
+    return in_transaction($bd, function () use ($bd, $company, $user, $account, $to) {
         periods_lock($bd, $company);
         if (reconcile_archive_lookup($bd, $account, $to) !== false) {
             return ['error' => 'Ya existe una copia archivada para esta cuenta y corte.'];
@@ -292,8 +293,8 @@ function reconcile_archive_save(PDO $bd, string $user, string $account, DateTime
 
 function reconcile_archive_delete(PDO $bd, string $user, string $account, DateTimeImmutable $to): array
 {
-    return in_transaction($bd, function () use ($bd, $user, $account, $to) {
-        $company = company_code($bd);
+    $company = company_code($bd);
+    return in_transaction($bd, function () use ($bd, $company, $user, $account, $to) {
         periods_lock($bd, $company);
         $st = $bd->prepare('DELETE FROM SORI_CONCILIACION WHERE Empresa = ? AND Cuenta = ? AND Corte = ?');
         $st->execute([$company, $account, $to->format('Y-m-d')]);

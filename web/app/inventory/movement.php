@@ -46,9 +46,9 @@ function movement_lines(PDO $bd, string $company_id, array $input, string $kind,
         return ['error' => 'Agregue al menos un ítem.'];
     }
     $warehouses = array_column(movement_warehouses($bd, $company_id), 'codigo');
-    $sel = $bd->prepare("SELECT c.T603Codigo AS codigo, TRIM(c.T603Tipo) AS tipo, c.T603CostoPromedio AS costo_promedio, l.T630CodTipoIVA AS iva_tipo, l.T630ValorIVA AS iva
+    $sel = $bd->prepare("SELECT c.T603Codigo AS codigo, TRIM(c.T603Tipo) AS tipo, c.T603CostoPromedio AS costo_promedio, v.T630CodTipoIVA AS iva_tipo, v.T630ValorIVA AS iva
         FROM T603CONCEPTO c LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada
-             AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = '1'
+             AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = '1'" . ITEM_VAT_JOIN . "
         WHERE c.T603CodEmpresa = ? AND c.T603Codigo = ? LIMIT 1");
     $lines = [];
     foreach ($codes as $i => $item_code) {

@@ -56,7 +56,7 @@ if ($invoice) {
                 <?php else: ?>
                 <label><?= e('Forma de pago') ?>
                     <select name="pago">
-                    <?php $payment_row = (string) ($o['pago'] ?? ''); foreach ($options['pagos'] as $f): ?>
+                    <?php $payment_row = (string) ($o['pago'] ?? ''); foreach ($options['pagos'] as $f): if ($f['cartera'] === 'S') { continue; } ?>
                         <option value="<?= e($f['codigo']) ?>"<?= $f['codigo'] === $payment_row ? ' selected' : '' ?>><?= e(trim($f['nombre'])) ?></option>
                     <?php endforeach; ?>
                     <?php if ($keep_balance): ?><option value="saldo"<?= $payment_row === 'saldo' ? ' selected' : '' ?>><?= e('Dejar saldo a favor (bono)') ?></option><?php endif; ?>

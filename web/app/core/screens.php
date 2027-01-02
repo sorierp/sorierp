@@ -345,7 +345,8 @@ return [
             ['Tercero', contact_name('t')],
             ['Estado', "CASE WHEN r.Anulada = 'S' THEN 'Anulada'
                 WHEN (SELECT COALESCE(SUM(" . num_sql('d.Cantidad') . ' - ' . num_sql('d.Facturado') . ' - ' . num_sql('d.Devuelto') . "), 0) FROM SORI_REMISIONDET d WHERE d.Empresa = r.Empresa AND d.Numero = r.Numero) <= 0 THEN 'Cerrada'
-                WHEN (SELECT COALESCE(SUM(" . num_sql('d.Facturado') . ' + ' . num_sql('d.Devuelto') . "), 0) FROM SORI_REMISIONDET d WHERE d.Empresa = r.Empresa AND d.Numero = r.Numero) > 0 THEN 'Facturada en parte'
+                WHEN (SELECT COALESCE(SUM(" . num_sql('d.Facturado') . "), 0) FROM SORI_REMISIONDET d WHERE d.Empresa = r.Empresa AND d.Numero = r.Numero) > 0 THEN 'Facturada en parte'
+                WHEN (SELECT COALESCE(SUM(" . num_sql('d.Devuelto') . "), 0) FROM SORI_REMISIONDET d WHERE d.Empresa = r.Empresa AND d.Numero = r.Numero) > 0 THEN 'Devuelta en parte'
                 ELSE 'Pendiente' END"],
             ['Total', '(SELECT COALESCE(SUM(' . num_sql('d.Cantidad') . ' * ' . num_sql('d.Valor') . ' + ' . num_sql('d.ValorIVA') . ' - ' . num_sql('d.Descuento') . '), 0) FROM SORI_REMISIONDET d WHERE d.Empresa = r.Empresa AND d.Numero = r.Numero)', 'dinero'],
         ],
@@ -641,7 +642,7 @@ return [
     ],
 
     'nomina' => [
-        'enlaces' => [['/nomina/periodos', 'Períodos'], ['/nomina/conceptos', 'Conceptos'], ['/nomina/funcionarios', 'Funcionarios'], ['/nomina/novedades', 'Novedades'], ['/nomina/liquidar', 'Liquidación periódica'], ['/nomina/contable', 'Parametrización contable']],
+        'enlaces' => [['/nomina/periodos', 'Períodos'], ['/nomina/conceptos', 'Conceptos'], ['/nomina/funcionarios', 'Funcionarios'], ['/nomina/novedades', 'Novedades'], ['/nomina/vales', 'Vales de anticipo'], ['/nomina/liquidar', 'Liquidación periódica'], ['/nomina/contable', 'Parametrización contable']],
         'alias' => 'l',
         'tablas' => 'T140LIQUIDACION l '
             . 'LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = l.T140CodEmpresa AND t.T12Nit = l.T140Nit '

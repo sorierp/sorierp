@@ -38,4 +38,4 @@ $due = invoice_due($f);
     </form>
     <p class="dim"><?= e('Con «Pantalla o impresora» la factura se abre en una pestaña nueva para imprimirla o guardarla como PDF. Con Excel o Word se descarga un archivo.') ?></p>
 </div>
-<script src="/resources/cashier.js"></script>
+<script src="/resources/cashier.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/resources/cashier.js') ?>"></script>

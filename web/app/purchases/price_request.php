@@ -126,9 +126,15 @@ function price_request_header(PDO $bd, string $company, string $year, string $nu
     return $st->fetch() ?: null;
 }
 
-function price_request_linked(array $header): bool
+function price_request_has_link(array $header): bool
 {
     return field($header['T693TipoTransaccion'] ?? '') !== '' || field($header['T693NumEntrada'] ?? '') !== '';
+}
+
+// A request whose purchase was annulled can be bought again
+function price_request_linked(PDO $bd, array $header): bool
+{
+    return price_request_has_link($header) && (price_request_linked_purchase($bd, $header)['anulada'] ?? '') !== 'S';
 }
 
 function price_request_linked_purchase(PDO $bd, array $header): ?array

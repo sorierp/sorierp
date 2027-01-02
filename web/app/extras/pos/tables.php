@@ -77,8 +77,12 @@ function pos_table_save(PDO $bd, string $user, string $table, int $version, arra
             $bd->rollBack();
             return $changed;
         }
-        $denied = pos_authority_error($bd, array_map(static fn($l) => [$l['codigo'], (string) $l['cantidad'], (string) $l['precio'], (string) $l['descuento'], $l['lista']], $lines),
-            $order === null ? [] : (json_decode($order['Lineas'], true) ?: []));
+        $saved = $order === null ? [] : (json_decode($order['Lineas'], true) ?: []);
+        $default_list = doc_line_options($bd)['lista_predeterminada'];
+        foreach ($lines as $i => $l) {
+            $lines[$i]['lista'] = pos_line_list($l['codigo'], $l['lista'], $saved, $default_list);
+        }
+        $denied = pos_authority_error($bd, array_map(static fn($l) => [$l['codigo'], (string) $l['cantidad'], (string) $l['precio'], (string) $l['descuento'], $l['lista']], $lines), $saved);
         if ($denied !== null) {
             $bd->rollBack();
             return ['error' => $denied];
@@ -151,7 +155,7 @@ function pos_table_print(string $table_name, string $waiter, array $items, bool 
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title><?= e($title) ?></title>
-<link rel="stylesheet" href="/resources/print.css">
+<link rel="stylesheet" href="/resources/print.css?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/print.css') ?>">
 </head>
 <body class="format-post">
 <div class="print-bar">
@@ -173,8 +177,8 @@ function pos_table_print(string $table_name, string $waiter, array $items, bool 
     <?php endforeach; ?>
     <?php if ($bill): ?><dl class="totals"><dt class="total"><?= e('Total') ?></dt><dd class="total"><?= e(num_format(round($total + 1e-7, 2), 2)) ?></dd></dl><?php endif; ?>
 </main>
-<script src="/resources/print.js"></script>
-<script src="/resources/pos_receipt.js"></script>
+<script src="/resources/print.js?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/print.js') ?>"></script>
+<script src="/resources/pos_receipt.js?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/pos_receipt.js') ?>"></script>
 </body>
 </html>
 <?php

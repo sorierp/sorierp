@@ -22,9 +22,9 @@ Usage: sudo php sori_imp.php --client CODE --name "NAME" --source PATH [--replac
                    a folder with .DBF files         Agil: the folder of the installation (with COMUNES and the company folder)
                                                     or the COMUNES folder itself
     --replace    First drop the client database if it already exists
+    --company    Company code to import (default 1); the other companies of the source are skipped
 
   PuntoSoftware
-    --company    Company code to keep (default 1); rows of other companies are skipped
     --anonymize  Demo only: replaces identity and contact data of third parties,
                  blanks the secrets and skips the users, the audit log and the report tables.
                  Without this option, every table is copied as is.
@@ -1350,12 +1350,22 @@ if (is_file($source) && preg_match('/\.mdb$/i', $source)) {
         stop('the folder has no Agil .DBF files (TERCEROS.DBF was not found in it or in its COMUNES folder)');
     }
     $agil_data = isset($o['datos']) ? rtrim((string) $o['datos'], '/') : null;
-    // The company folder with the sales: given, or the first folder inside the source that has VENTAS.DBF
+    $other_company = false;
+    // The company folder with the sales: given, or the first folder inside the source that has VENTAS.DBF.
+    // Agil keeps each company in its own folder: EMP001, EMP002...
     foreach ($agil_data === null ? [$source, ...glob("$source/*", GLOB_ONLYDIR) ?: [], ...glob("$source/*/*", GLOB_ONLYDIR) ?: []] : [] as $candidate) {
-        if (find_ci($candidate, 'VENTAS.DBF') !== null) {
-            $agil_data = $candidate;
-            break;
+        if (find_ci($candidate, 'VENTAS.DBF') === null) {
+            continue;
         }
+        if (preg_match('~/EMP(\d+)(/|$)~i', substr($candidate, strlen($source)), $m) && (int) $m[1] !== (int) $company) {
+            $other_company = true;
+            continue;
+        }
+        $agil_data = $candidate;
+        break;
+    }
+    if ($agil_data === null && $other_company) {
+        stop("the source has no folder with sales for company $company; choose another with --company");
     }
     $mdb = dirname(__DIR__) . '/bd/template.mdb';
 } else {
@@ -1421,6 +1431,7 @@ if (!preg_match('/^[0-9]{1,5}$/', $company)) {
 }
 $agil_company = [];
 if ($template) {
+    $company = (string) (int) $company;
     $company_file = find_ci($source, 'EMPRESA.DBF') ?? find_ci(dirname($agil_dir), 'EMPRESA.DBF');
     foreach ($company_file === null ? [] : dbf_rows($company_file) as $row) {
         $code = $row['empcod'];
@@ -1613,8 +1624,12 @@ foreach ($mdb_tablas as $table) {
             if ($skipped > 0) {
                 $row = array_map(static fn($i) => $row[$i], $keep);
             }
-            if ($company_id !== null && $row[$company_id] !== $company) {
-                continue;
+            if ($company_id !== null) {
+                // The technical catalogs belong to company 1 of the template
+                if ($row[$company_id] !== ($template ? '1' : $company)) {
+                    continue;
+                }
+                $row[$company_id] = $company;
             }
             $nulls = [];
             if ($sori_table) {

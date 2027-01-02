@@ -19,6 +19,19 @@ $screen = $route === '/modulo/gastos' || $route === '/gastos' ? '' : substr($rou
 $year = preg_match('/^20\d\d$/D', field($_GET['a'] ?? $_POST['anio'] ?? '')) ? field($_GET['a'] ?? $_POST['anio']) : date('Y');
 $data = ['module' => $module, 'writes' => $writes, 'error' => null, 'year' => $year, 'prior' => null];
 
+// Day and concepts of a new cause or direct payment: today, or the last day of the earlier year chosen when only that year has concepts
+$form_start = static function (bool $cause) use ($bd, $year): array {
+    $usable = static fn(string $y): array => array_values(array_filter(expense_concepts($bd, $y),
+        static fn($c) => $c['cuentas'] !== null && $c['cuentas']['cause'] === $cause && (!$cause || $c['causa'] === 'S')));
+    $typed = expense_date(field($_POST['fecha'] ?? ''));
+    $day = $typed ?? new DateTimeImmutable('today');
+    $concepts = $usable($day->format('Y'));
+    if ($typed === null && !$concepts && $year < $day->format('Y') && ($earlier = $usable($year))) {
+        return [new DateTimeImmutable($year . '-12-31'), $earlier];
+    }
+    return [$day, $concepts];
+};
+
 switch ($screen) {
     case '':
         $data += ['causes' => expense_list($bd, $year, field($_GET['f'] ?? '')), 'filter' => field($_GET['f'] ?? '')];
@@ -41,9 +54,9 @@ switch ($screen) {
             $data['error'] = $r['error'];
             $data['prior'] = $_POST;
         }
-        $cause_year = (expense_date(field($_POST['fecha'] ?? '')) ?? new DateTimeImmutable('today'))->format('Y');
-        $data['year'] = $cause_year;
-        $data += ['concepts' => array_values(array_filter(expense_concepts($bd, $cause_year), static fn($c) => $c['causa'] === 'S' && ($c['cuentas']['cause'] ?? false))), 'taxes' => expense_taxes($bd, $cause_year)];
+        [$day, $concepts] = $form_start(true);
+        $data['year'] = $day->format('Y');
+        $data += ['day' => $day->format('d/m/Y'), 'concepts' => $concepts, 'taxes' => expense_taxes($bd, $data['year'])];
         break;
 
     case 'ver':
@@ -76,12 +89,11 @@ switch ($screen) {
             $data['error'] = $r['error'];
             $data['prior'] = $_POST;
         }
-        $pay_year = (expense_date(field($_POST['fecha'] ?? '')) ?? new DateTimeImmutable('today'))->format('Y');
+        [$day, $concepts] = $cause === null ? $form_start(false) : [expense_date(field($_POST['fecha'] ?? '')) ?? new DateTimeImmutable('today'), []];
         if ($cause === null) {
-            $data['year'] = $pay_year;
+            $data['year'] = $day->format('Y');
         }
-        $data += ['cause' => $cause, 'banks' => expense_banks($bd, $pay_year),
-            'concepts' => array_values(array_filter(expense_concepts($bd, $pay_year), static fn($c) => $c['cuentas'] !== null && !$c['cuentas']['cause']))];
+        $data += ['cause' => $cause, 'day' => $day->format('d/m/Y'), 'banks' => expense_banks($bd, $day->format('Y')), 'concepts' => $concepts];
         break;
 
     case 'anular':

@@ -304,7 +304,7 @@ function pos_layaway_finish(PDO $bd, string $user, string $number): array
     };
     $r = invoice_save($bd, $user, $input, ['after' => $after, 'agreed' => true,
         'advance' => ['cuenta' => $layaway['Cuenta'], 'importe' => $total, 'apartado' => $number]]);
-    return isset($r['error']) ? $r : ['ok' => ['prefijo' => $config['prefijo'], 'numero' => $r['claves']['k2']]];
+    return isset($r['error']) ? $r : ['ok' => ['prefijo' => $config['prefijo'], 'numero' => $r['claves']['k2']], 'aviso' => $r['aviso']];
 }
 
 // One layaway with its customer name, lines, payments and amount paid
@@ -329,13 +329,15 @@ function pos_layaway_get(PDO $bd, string $number): ?array
     return $layaway;
 }
 
-// Active layaways first, then the last closed ones
+// Every active layaway first, then the last 200 closed ones
 function pos_layaway_list(PDO $bd): array
 {
+    $active = $bd->prepare("SELECT COUNT(*) FROM SORI_POS_APARTADO WHERE Empresa = ? AND Estado = 'A'");
+    $active->execute([company_code($bd)]);
     $st = $bd->prepare('SELECT a.Numero, a.Fecha, a.Cliente, a.Total, a.Estado, a.Prefijo, a.Factura, ' . contact_name('t') . ' AS nombre,
             (SELECT COALESCE(SUM(' . num_sql('p.Valor') . '), 0) FROM SORI_POS_ABONO p WHERE p.Empresa = a.Empresa AND p.Apartado = a.Numero) AS abonado
         FROM SORI_POS_APARTADO a LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = a.Empresa AND t.T12Nit = a.Cliente
-        WHERE a.Empresa = ? ORDER BY a.Estado = \'A\' DESC, CAST(a.Numero AS UNSIGNED) DESC LIMIT 200');
+        WHERE a.Empresa = ? ORDER BY a.Estado = \'A\' DESC, CAST(a.Numero AS UNSIGNED) DESC LIMIT ' . ((int) $active->fetchColumn() + 200));
     $st->execute([company_code($bd)]);
     return $st->fetchAll();
 }

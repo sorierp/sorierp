@@ -315,7 +315,7 @@ function purchase_save(PDO $bd, string $typed_by, array $input): array
         $request_year = field($input['solicitud_anio'] ?? '');
         if ($request_number !== '') {
             $request = price_request_header($bd, $company_id, $request_year, $request_number, true);
-            if ($request === null || price_request_linked($request)) {
+            if ($request === null || price_request_linked($bd, $request)) {
                 throw new DocError('La solicitud no existe o ya está vinculada a una compra.');
             }
             $slot = field($input['solicitud_proveedor'] ?? '');

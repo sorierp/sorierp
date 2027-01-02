@@ -49,9 +49,19 @@ function hotel_unlock(PDO $bd): void
     $bd->query("SELECT RELEASE_LOCK('sori_hotel')")->fetchColumn();
 }
 
-// Create the room states if the table is empty
+// Create the room states, types, classes and plans if their table is empty: no screen creates them
 function hotel_prepare(PDO $bd): void
 {
+    foreach ([
+        'T800TIPOHABITACION (T800Codigo, T800Nombre)' => "('1', 'SENCILLA'), ('2', 'DOBLE'), ('3', 'TRIPLE'), ('4', 'FAMILIAR'), ('5', 'SUITE')",
+        'T801CLASEHABITACION (T801Codigo, T801Nombre, T801CantPersonas)' => "('1', 'ESTANDAR', '2')",
+        'T804PLAN (T804Codigo, T804Nombre, T804CodTarifa, T804ValorAdicional, T804ValorNino, T804CodEstado, T804Observacion)'
+            => "('1', 'SOLO ALOJAMIENTO', ' ', '0', '0', '5', ' '), ('2', 'ALOJAMIENTO Y DESAYUNO', ' ', '0', '0', '5', ' ')",
+    ] as $table => $rows) {
+        if ((int) $bd->query('SELECT COUNT(*) FROM ' . strtok($table, ' '))->fetchColumn() === 0) {
+            $bd->exec("INSERT IGNORE INTO $table VALUES $rows");
+        }
+    }
     if ((int) $bd->query('SELECT COUNT(*) FROM T807ESTADO')->fetchColumn() === 0) {
         $ins = $bd->prepare("INSERT INTO T807ESTADO (T807Codigo, T807Nombre, T807Imagen) VALUES (?, ?, ' ')");
         foreach (HOTEL_STATES as $code => [$name]) {
@@ -198,18 +208,18 @@ function hotel_readbooking(PDO $bd, string $number): ?array
     return $r;
 }
 
-// Valid bookings and recent cancelled ones
+// Every valid booking and the last 100 of any state, newest first
 function hotel_bookings(PDO $bd, string $q = ''): array
 {
     $like = '%' . addcslashes($q, '%_\\') . '%';
     $st = $bd->prepare(
-        'SELECT r.T822Numero AS numero, r.T822Estado AS estado, r.T822FechaLlegada AS llegada, r.T822FechaSalida AS salida,
+        'SELECT * FROM (SELECT ROW_NUMBER() OVER (ORDER BY CAST(r.T822Numero AS UNSIGNED) DESC) AS puesto, r.T822Numero AS numero, r.T822Estado AS estado, r.T822FechaLlegada AS llegada, r.T822FechaSalida AS salida,
                 EXISTS (SELECT 1 FROM T808REGISTRO g WHERE g.T808NumReserva = r.T822Numero) AS tiene_ingresos,
                 ' . contact_name('t') . ' AS cliente, GROUP_CONCAT(h.T806Nombre SEPARATOR \', \') AS habitaciones
          FROM T822RESERVA r LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = COALESCE(NULLIF(TRIM(r.T822Empresa), \'\'), ?) AND t.T12Nit = r.T822CodTercero
          LEFT JOIN T823RESERVAHABITACION l ON l.T823Numero = r.T822Numero LEFT JOIN T806HABITACION h ON h.T806Codigo = l.T823CodHabitacion
          WHERE (? = \'%%\' OR r.T822Numero LIKE ? OR r.T822CodTercero LIKE ? OR ' . contact_name('t') . ' LIKE ?)
-         GROUP BY r.T822Numero ORDER BY CAST(r.T822Numero AS UNSIGNED) DESC LIMIT 100'
+         GROUP BY r.T822Numero) x WHERE estado = \'1\' OR puesto <= 100 ORDER BY puesto'
     );
     $st->execute([company_code($bd), $like, $like, $like, $like]);
     return $st->fetchAll();
@@ -249,6 +259,9 @@ function hotel_savebooking(PDO $bd, string $user, array $e): array
     foreach ((array) ($e['habitacion'] ?? []) as $i => $room) {
         $room = field($room);
         if ($room === '') {
+            if (field($e['adultos'][$i] ?? '') !== '' || field($e['valor'][$i] ?? '') !== '' || !in_array(field($e['ninos'][$i] ?? ''), ['', '0'], true)) {
+                return ['error' => 'Elija la habitación de la línea ' . ((int) $i + 1) . ', o borre sus datos.'];
+            }
             continue;
         }
         $type = hotel_one($bd, 'SELECT T806CodTipoHabitacion FROM T806HABITACION WHERE T806Codigo = ?', [$room]);
@@ -321,7 +334,7 @@ function hotel_savebooking(PDO $bd, string $user, array $e): array
     return ['numero' => $number];
 }
 
-// Cancel a valid booking without check-ins. Rooms booked only by it become free.
+// Cancel a valid booking. With check-ins, only the rooms that have not arrived leave it. Rooms booked only by it become free.
 function hotel_cancelbooking(PDO $bd, string $user, string $number): array
 {
     if (!hotel_lock($bd)) {
@@ -336,13 +349,18 @@ function hotel_cancelbooking(PDO $bd, string $user, string $number): array
             if ($r['T822Estado'] !== '1') {
                 return ['error' => 'Solo se anula una reserva vigente.'];
             }
-            if (hotel_one($bd, 'SELECT 1 FROM T808REGISTRO WHERE T808NumReserva = ? LIMIT 1', [$number]) !== null) {
-                return ['error' => 'La reserva ya tiene ingresos: no se puede anular.'];
+            $pending = array_filter($r['lineas'], static fn(array $l): bool => !$l['tiene_ingreso']);
+            $partial = count($pending) < count($r['lineas']);
+            if ($partial) {
+                $del = $bd->prepare('DELETE FROM T823RESERVAHABITACION WHERE T823Numero = ? AND T823Consecutivo = ?');
+                foreach ($pending as $l) {
+                    $del->execute([$number, $l['T823Consecutivo']]);
+                }
             }
-            $bd->prepare("UPDATE T822RESERVA SET T822Estado = '3' WHERE T822Numero = ?")->execute([$number]);
-            hotel_freebooked($bd, array_column($r['lineas'], 'T823CodHabitacion'));
+            $bd->prepare('UPDATE T822RESERVA SET T822Estado = ? WHERE T822Numero = ?')->execute([$partial ? '2' : '3', $number]);
+            hotel_freebooked($bd, array_column($pending, 'T823CodHabitacion'));
             audit($bd, $user, 'MODULO T822RESERVA', '3');
-            return ['ok' => 'La reserva quedó anulada.'];
+            return ['ok' => $partial ? 'Las habitaciones sin ingreso quedaron fuera de la reserva.' : 'La reserva quedó anulada.'];
         }, 'No se pudo anular la reserva.');
     } finally {
         hotel_unlock($bd);
@@ -535,6 +553,13 @@ function hotel_cancelcheckin(PDO $bd, string $user, string $folio): array
             // Without its booking number the record no longer counts as the arrival of that booking
             $bd->prepare("UPDATE T808REGISTRO SET T808NumReserva = ' ' WHERE T808Numero = ?")->execute([$f['T824NumRegistro']]);
             if ($booking !== '') {
+                // The booking takes its nights back: another one may have them if the check-in left earlier
+                $r = hotel_readbooking($bd, $booking);
+                $start = hotel_date(trim((string) ($r['T822FechaLlegada'] ?? '')));
+                $finish = hotel_date(trim((string) ($r['T822FechaSalida'] ?? '')));
+                if ($start !== null && $finish !== null && ($clash = hotel_clash($bd, $f['T824CodHabitacion'], $start, $finish, $booking)) !== null) {
+                    return ['error' => "No se puede anular el ingreso: las noches de la reserva $booking ya están tomadas por $clash."];
+                }
                 $bd->prepare("UPDATE T822RESERVA SET T822Estado = '1' WHERE T822Numero = ? AND T822Estado = '2'")->execute([$booking]);
             }
             $state = hotel_pending_booking($bd, $f['T824CodHabitacion']) ? '2' : '1';
@@ -583,15 +608,18 @@ function hotel_readfolio(PDO $bd, string $folio, bool $lock = false): ?array
 function hotel_line(PDO $bd, string $company, string $concept, float $quantity, ?float $value): array
 {
     $st = $bd->prepare(
-        "SELECT c.T603ActivaValor AS libre, l.T630Valor AS valor, l.T630ValorIVA AS iva, l.T630CodTipoIVA AS iva_tipo
+        "SELECT c.T603ActivaValor AS libre, c.T603Imprimir AS activo, l.T630Valor AS valor, v.T630ValorIVA AS iva, v.T630CodTipoIVA AS iva_tipo
          FROM T603CONCEPTO c LEFT JOIN T630LISTAVALORES l ON l.T630CodEmpresa = c.T603CodEmpresa AND l.T630CodTemporada = c.T603CodTemporada
-              AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?
-         WHERE c.T603CodEmpresa = ? AND c.T603Codigo = ? AND c.T603Imprimir <> 'N' LIMIT 1");
+              AND l.T630CodConcepto = c.T603Codigo AND l.T630Codigo = ?" . ITEM_VAT_JOIN . "
+         WHERE c.T603CodEmpresa = ? AND c.T603Codigo = ? ORDER BY (c.T603Imprimir = 'N') LIMIT 1");
     $list = doc_line_options($bd, $company)['lista_predeterminada'];
     $st->execute([$list, $company, $concept]);
     $c = $st->fetch();
     if (!$c) {
         return ['error' => "Concepto no encontrado: $concept"];
+    }
+    if ($c['activo'] === 'N') {
+        return ['error' => "El producto $concept está inactivo. Actívelo en Productos para usarlo."];
     }
     // Charged in cents, as the invoice does: an imported price may have more decimals
     $price = round((float) $c['valor'], 2);

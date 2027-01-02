@@ -1367,9 +1367,9 @@ function report_data(PDO $bd, string $kind, string $from, string $to, string $co
             }
         }
     }
-    // Prices without VAT keep four decimals in the database: money is shown in cents, quantities as they are
+    // Prices without VAT keep four decimals in the database: money is shown in cents, rates and quantities as they are
     foreach ($columns as $j => $column) {
-        if (($column[1] ?? '') !== 'numero' || in_array($column[0], ['Cantidad', 'Entradas', 'Salidas', 'Existencias', 'Vendido', 'Devuelto', 'Neto'], true)) {
+        if (($column[1] ?? '') !== 'numero' || str_starts_with($column[0], '%') || in_array($column[0], ['Cantidad', 'Entradas', 'Salidas', 'Existencias', 'Vendido', 'Devuelto', 'Neto'], true)) {
             continue;
         }
         foreach ($rows as $index => $row) {

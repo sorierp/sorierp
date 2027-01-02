@@ -193,5 +193,5 @@ $token = '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
         <?php endif; ?>
     <?php endif; ?>
 </div>
-<link rel="stylesheet" href="/resources/pos.css">
+<link rel="stylesheet" href="/resources/pos.css?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/pos.css') ?>">
 <script src="/resources/pos.js?v=<?= (int) @filemtime(__DIR__ . '/../../../public/resources/pos.js') ?>"></script>

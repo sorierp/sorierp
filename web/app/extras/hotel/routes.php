@@ -138,7 +138,7 @@ switch ($screen) {
             $r = hotel_checkout($bd, $u['usuario'], $number, $_POST);
             if (isset($r['claves'])) {
                 $notice('Salida registrada. La factura quedó guardada y la habitación está en limpieza.'
-                    . (isset($r['sobrante']) ? ' El cliente tiene ' . num_format($r['sobrante'], 2) . ' a favor: devuélvalo en Cobros, «Nuevo abono», con esta factura.' : ''));
+                    . (isset($r['sobrante']) ? ' El cliente tiene ' . num_format($r['sobrante'], 2) . ' a favor: devuélvalo en Cobros, «Nuevo abono», con esta factura.' : '') . rtrim(' ' . $r['aviso']));
                 redirect('/modulo/facturas/ver?' . http_build_query($r['claves']));
             }
             $data['error'] = $r['error'];

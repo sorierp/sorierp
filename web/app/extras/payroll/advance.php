@@ -232,7 +232,7 @@ function payroll_advance_list(PDO $bd, string $number = ''): array
     $st = $bd->prepare('SELECT v.*, ' . contact_name('t') . ' AS nombre, TRIM(p.T138Nombre) AS periodo_nombre FROM SORI_NOMINA_VALE v
         LEFT JOIN T12TERCERO t ON t.T12CodEmpresa = v.Empresa AND t.T12Nit = v.Nit
         LEFT JOIN T138PERIODO p ON p.T138CodEmpresa = v.Empresa AND p.T138Codigo = v.Periodo
-        WHERE v.Empresa = ?' . ($number === '' ? '' : ' AND v.Numero = ?') . ' ORDER BY CAST(v.Numero AS UNSIGNED) DESC LIMIT 200');
+        WHERE v.Empresa = ?' . ($number === '' ? '' : ' AND v.Numero = ?') . ' ORDER BY CAST(v.Numero AS UNSIGNED) DESC');
     $st->execute($number === '' ? [company_code($bd)] : [company_code($bd), $number]);
     return $st->fetchAll();
 }
